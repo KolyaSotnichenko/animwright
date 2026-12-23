@@ -3,39 +3,19 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use crate::rig::Bone;
+use crate::rig::Rig;
 use crate::{Error, Result};
 
-/// Everything a pose can set. Directions and offsets are `[left, forward, up]`,
-/// turns are `[pitch forward, yaw left, roll left]` in degrees.
-pub const CHANNELS: &[(&str, &[f64])] = &[
-    // Offset of the hips from the rest pose, in model units.
-    ("hips", &[0.0, 0.0, 0.0]),
-    ("hips_turn", &[0.0, 0.0, 0.0]),
-    ("spine", &[0.0, 0.0, 0.0]),
-    ("chest", &[0.0, 0.0, 0.0]),
-    ("head", &[0.0, 0.0, 0.0]),
-    // Direction from shoulder to wrist, relative to the chest.
-    ("arm_r", &[-0.45, 0.1, -1.0]),
-    ("arm_l", &[0.45, 0.1, -1.0]),
-    // Arm extension: 1 is fully straight.
-    ("reach_r", &[0.93]),
-    ("reach_l", &[0.93]),
-    // Where the elbow points while the arm hangs down.
-    ("elbow_r", &[-0.5, -1.0, -0.3]),
-    ("elbow_l", &[0.5, -1.0, -0.3]),
-    // Direction of the weapon, relative to the chest.
-    ("weapon", &[-0.1, 1.0, 0.1]),
-    ("hand_l", &[0.0, 0.0, 0.0]),
-    // Offset of the foot from its rest place on the ground.
-    ("foot_r", &[0.0, 0.0, 0.0]),
-    ("foot_l", &[0.0, 0.0, 0.0]),
-    // [heel lift (negative lifts the toes), yaw left] in degrees.
-    ("foot_r_turn", &[0.0, 0.0]),
-    ("foot_l_turn", &[0.0, 0.0]),
-    ("knee_r", &[-0.15, 1.0, 0.0]),
-    ("knee_l", &[0.15, 1.0, 0.0]),
-];
+/// One thing that a pose can set. Which ones there are depends on the character.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Channel {
+    pub name: String,
+    pub default: Vec<f64>,
+    /// Names of the numbers, such as "left" or "yaw". Empty when there is only one number.
+    pub parts: Vec<&'static str>,
+    /// The row of the timeline that shows its keys. None for those that move the whole body.
+    pub row: Option<String>,
+}
 
 pub type Pose = BTreeMap<String, Value>;
 
@@ -141,31 +121,20 @@ pub enum Change {
     Move,
 }
 
-/// Finds `"hips_turn.yaw"`: the channel and the index of its component.
-pub fn component(path: &str) -> Option<(&str, usize)> {
-    let Some((name, part)) = path.split_once('.') else {
-        return (channel(path)?.len() == 1).then_some((path, 0));
-    };
-    let parts: &[&str] = match name {
-        "foot_r_turn" | "foot_l_turn" => &["pitch", "yaw"],
-        "hips_turn" | "spine" | "chest" | "head" | "hand_l" => &["pitch", "yaw", "roll"],
-        "reach_r" | "reach_l" => return None,
-        _ => &["left", "forward", "up"],
-    };
-    channel(name)?;
-    Some((name, parts.iter().position(|p| *p == part)?))
-}
-
 fn default_fps() -> f64 {
     30.0
 }
 
 impl Clip {
-    pub fn load(path: &Path) -> Result<Self> {
+    /// Reads a clip for a character. The error says what is wrong and in which file.
+    pub fn load(path: &Path, rig: &Rig) -> Result<Self> {
         let text = crate::read_text(path)?;
-        Self::parse(&text).map_err(|e| Error::Invalid(format!("{}: {e}", path.display())))
+        Self::parse(&text)
+            .and_then(|clip| clip.fits(rig).map(|()| clip))
+            .map_err(|e| Error::Invalid(format!("{}: {e}", path.display())))
     }
 
+    /// Reads a clip without knowing whose it is. Call `fits` before solving it.
     pub fn parse(text: &str) -> Result<Self> {
         let clip: Self = toml::from_str(text)?;
         clip.validate()?;
@@ -187,19 +156,6 @@ impl Clip {
         if self.keys.is_empty() {
             return invalid("the clip has no [[key]]".into());
         }
-        for (name, pose) in &self.pose {
-            validate_pose(&format!("pose \"{name}\""), pose)?;
-        }
-        if let Some(name) = &self.require.hit_with
-            && name != "weapon"
-            && Bone::named(name).is_none()
-        {
-            let known: Vec<_> = Bone::all().iter().map(|b| b.name()).collect();
-            return invalid(format!("require: hit_with \"{name}\" is not weapon or one of: {}", known.join(", ")));
-        }
-        for name in self.lag.keys() {
-            channel(name).ok_or_else(|| unknown_channel("lag", name))?;
-        }
         for vary in &self.vary {
             let place = format!("vary \"{}\"", vary.name);
             if vary.range.iter().any(|v| !v.is_finite()) || vary.range[0] > vary.range[1] {
@@ -209,11 +165,6 @@ impl Clip {
                 if !self.keys.iter().any(|k| k.frame == *frame) {
                     return invalid(format!("{place}: there is no key at frame {frame}"));
                 }
-            }
-            if let Some(bad) = vary.channels.iter().find(|c| component(c).is_none()) {
-                return invalid(format!(
-                    "{place}: unknown channel part \"{bad}\". Write it like \"hips.up\", \"chest.yaw\" or \"reach_r\""
-                ));
             }
             if vary.keys.is_empty() || (vary.channels.is_empty() != (vary.change == Change::Move)) {
                 return invalid(format!("{place}: needs keys, and channels unless change is \"move\""));
@@ -239,7 +190,38 @@ impl Clip {
                 let known: Vec<_> = self.pose.keys().map(String::as_str).collect();
                 return invalid(format!("{place}: no pose \"{name}\", there are: {}", known.join(", ")));
             }
-            validate_pose(&place, &key.set)?;
+        }
+        Ok(())
+    }
+
+    /// Whether everything that the clip names exists in this character.
+    pub fn fits(&self, rig: &Rig) -> Result<()> {
+        if let Some(name) = &self.require.hit_with
+            && name != "weapon"
+            && rig.find(name).is_none()
+        {
+            let known: Vec<_> = rig.bones.iter().map(|b| b.name.as_str()).collect();
+            return Err(Error::Invalid(format!(
+                "require: hit_with \"{name}\" is not weapon or one of: {}",
+                known.join(", ")
+            )));
+        }
+        for (name, pose) in &self.pose {
+            fits(&format!("pose \"{name}\""), pose, rig)?;
+        }
+        for key in &self.keys {
+            fits(&format!("key at frame {}", key.frame), &key.set, rig)?;
+        }
+        for name in self.lag.keys() {
+            rig.channel(name).ok_or_else(|| unknown_channel("lag", name, rig))?;
+        }
+        for vary in &self.vary {
+            if let Some(bad) = vary.channels.iter().find(|c| rig.component(c).is_none()) {
+                return Err(Error::Invalid(format!(
+                    "vary \"{}\": unknown channel part \"{bad}\". Write it like \"hips.up\", \"chest.yaw\" or \"reach_r\"",
+                    vary.name
+                )));
+            }
         }
         Ok(())
     }
@@ -251,36 +233,32 @@ impl Clip {
 
     /// Keys of one channel, with the named pose and its overrides merged. A named pose is a whole
     /// pose: a channel that it leaves out is at its default there, not on the way between other keys.
-    pub fn channel_keys(&self, name: &str) -> Vec<(f64, Vec<f64>)> {
+    pub fn channel_keys(&self, channel: &Channel) -> Vec<(f64, Vec<f64>)> {
         self.keys
             .iter()
             .filter_map(|key| {
-                if let Some(value) = key.set.get(name) {
+                if let Some(value) = key.set.get(&channel.name) {
                     return Some((key.frame, value.to_vec()));
                 }
                 let pose = &self.pose[key.pose.as_ref()?];
-                let value = pose.get(name).map(Value::to_vec).or_else(|| channel(name).map(<[f64]>::to_vec))?;
+                let value = pose.get(&channel.name).map_or_else(|| channel.default.clone(), Value::to_vec);
                 Some((key.frame, value))
             })
             .collect()
     }
 }
 
-pub fn channel(name: &str) -> Option<&'static [f64]> {
-    CHANNELS.iter().find(|(n, _)| *n == name).map(|(_, default)| *default)
-}
-
-fn unknown_channel(place: &str, name: &str) -> Error {
-    let known: Vec<_> = CHANNELS.iter().map(|(n, _)| *n).collect();
+fn unknown_channel(place: &str, name: &str, rig: &Rig) -> Error {
+    let known: Vec<_> = rig.channels.iter().map(|c| c.name.as_str()).collect();
     Error::Invalid(format!("{place}: unknown channel \"{name}\", there are: {}", known.join(", ")))
 }
 
-fn validate_pose(place: &str, pose: &Pose) -> Result<()> {
+fn fits(place: &str, pose: &Pose, rig: &Rig) -> Result<()> {
     for (name, value) in pose {
-        let default = channel(name).ok_or_else(|| unknown_channel(place, name))?;
+        let count = rig.channel(name).ok_or_else(|| unknown_channel(place, name, rig))?.default.len();
         let value = value.to_vec();
-        if value.len() != default.len() || value.iter().any(|v| !v.is_finite()) {
-            return Err(Error::Invalid(format!("{place}: {name} needs {} finite number(s)", default.len())));
+        if value.len() != count || value.iter().any(|v| !v.is_finite()) {
+            return Err(Error::Invalid(format!("{place}: {name} needs {count} finite number(s)")));
         }
     }
     Ok(())

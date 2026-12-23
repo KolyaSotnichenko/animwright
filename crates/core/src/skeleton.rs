@@ -1,0 +1,163 @@
+//! The model's own nodes, read so that every model stands on the ground and faces the same way.
+
+use std::collections::{BTreeSet, HashMap};
+
+use glam::{DMat3, DMat4, DQuat, DVec3};
+
+use crate::rig::{Bone, Character};
+use crate::{Error, Result, biped};
+
+/// The model's nodes at rest, in glTF's space.
+pub(crate) struct Skeleton {
+    pub parents: Vec<Option<usize>>,
+    /// Where each node is in the scene.
+    pub rest: Vec<DMat4>,
+    /// Nodes that move the skin.
+    pub joints: BTreeSet<usize>,
+    /// Places the vertices of each skin when every joint is at rest.
+    pub skins: Vec<DMat4>,
+    pub bones: HashMap<Bone, usize>,
+    /// Bones that a character of this kind needs and that were not found.
+    pub missing: Vec<Bone>,
+}
+
+/// Names and family of the joints, for finding out which is which.
+pub(crate) struct Joints<'a> {
+    pub names: Vec<&'a str>,
+    pub parents: &'a [Option<usize>],
+    pub all: &'a BTreeSet<usize>,
+}
+
+impl Joints<'_> {
+    /// The node itself, its parent, and so on up to the top.
+    pub fn line(&self, node: usize) -> impl Iterator<Item = usize> {
+        std::iter::successors(Some(node), |i| self.parents[*i])
+    }
+
+    /// The closest joint that all these nodes hang from.
+    pub fn common(&self, nodes: &[usize]) -> Option<usize> {
+        let (first, others) = nodes.split_first()?;
+        self.line(*first)
+            .skip(1)
+            .find(|a| self.all.contains(a) && others.iter().all(|n| self.line(*n).skip(1).any(|b| b == *a)))
+    }
+}
+
+impl Skeleton {
+    pub fn read(document: &gltf::Document, blob: &[u8], character: &Character) -> Result<Self> {
+        let nodes: Vec<_> = document.nodes().collect();
+        let mut parents = vec![None; nodes.len()];
+        for node in &nodes {
+            for child in node.children() {
+                parents[child.index()] = Some(node.index());
+            }
+        }
+        let own: Vec<DMat4> =
+            nodes.iter().map(|n| glam::Mat4::from_cols_array_2d(&n.transform().matrix()).as_dmat4()).collect();
+        let in_scene =
+            |i: usize| std::iter::successors(Some(i), |i| parents[*i]).fold(DMat4::IDENTITY, |m, i| own[i] * m);
+
+        // Joints take their place from the bind pose, because the nodes may be
+        // saved in the middle of an animation.
+        let mut bind: HashMap<usize, DMat4> = HashMap::new();
+        let mut skins = Vec::new();
+        for skin in document.skins() {
+            let reader = skin.reader(|buffer| (buffer.index() == 0).then_some(blob));
+            let joints: Vec<usize> = skin.joints().map(|j| j.index()).collect();
+            let inverse: Vec<DMat4> = match reader.read_inverse_bind_matrices() {
+                Some(all) => all.map(|m| glam::Mat4::from_cols_array_2d(&m).as_dmat4()).collect(),
+                None => joints.iter().map(|_| DMat4::IDENTITY).collect(),
+            };
+            let place = joints
+                .iter()
+                .zip(&inverse)
+                .find(|(j, _)| !std::iter::successors(parents[**j], |i| parents[*i]).any(|p| joints.contains(&p)))
+                .map_or(DMat4::IDENTITY, |(j, m)| upright(in_scene(*j) * *m));
+            let place = DMat4::from_scale(DVec3::splat(character.scale.unwrap_or(1.0))) * place;
+            for (joint, m) in joints.into_iter().zip(inverse) {
+                bind.entry(joint).or_insert(place * m.inverse());
+            }
+            skins.push(place);
+        }
+        if bind.is_empty() {
+            return Err(Error::Invalid("the model has no skeleton".into()));
+        }
+
+        let joints: BTreeSet<usize> = bind.keys().copied().collect();
+        let known = Joints {
+            names: nodes.iter().map(|n| n.name().unwrap_or_default()).collect(),
+            parents: &parents,
+            all: &joints,
+        };
+        let (bones, missing) = biped::find(&known, &character.bones)?;
+
+        let at = |bone: Bone| bones.get(&bone).map(|i| bind[i].w_axis.truncate());
+        let mut fix = DMat4::from_mat3(biped::facing(&at));
+        fix = DMat4::from_translation(DVec3::Y * -ground(document, blob, character, &skins, fix)) * fix;
+        skins.iter_mut().for_each(|m| *m = fix * *m);
+        bind.values_mut().for_each(|m| *m = fix * *m);
+
+        let rest = (0..nodes.len())
+            .map(|i| {
+                let mut m = DMat4::IDENTITY;
+                let mut at = Some(i);
+                while let Some(i) = at {
+                    if let Some(b) = bind.get(&i) {
+                        return *b * m;
+                    }
+                    m = own[i] * m;
+                    at = parents[i];
+                }
+                m
+            })
+            .collect();
+        Ok(Self { parents, rest, joints, skins, bones, missing })
+    }
+
+    pub fn role(&self, node: usize) -> Option<Bone> {
+        self.bones.iter().find(|(_, i)| **i == node).map(|(b, _)| *b)
+    }
+}
+
+/// Keeps the size and the quarter turns of a placement. The rest of it is the pose
+/// in which the model happened to be saved.
+fn upright(m: DMat4) -> DMat4 {
+    let (scale, turn, _) = m.to_scale_rotation_translation();
+    let size = (scale.x * scale.y * scale.z).abs().cbrt();
+    DMat4::from_scale(DVec3::splat(if size > 0.0 { size } else { 1.0 })) * DMat4::from_mat3(quarter(turn))
+}
+
+/// The nearest turn that maps axes to axes.
+fn quarter(turn: DQuat) -> DMat3 {
+    let x = nearest_axis(turn * DVec3::X, |_| true);
+    let y = nearest_axis(turn * DVec3::Y, |a| a.dot(x) == 0.0);
+    DMat3::from_cols(x, y, x.cross(y))
+}
+
+pub(crate) fn nearest_axis(v: DVec3, allowed: impl Fn(DVec3) -> bool) -> DVec3 {
+    [DVec3::X, DVec3::Y, DVec3::Z, DVec3::NEG_X, DVec3::NEG_Y, DVec3::NEG_Z]
+        .into_iter()
+        .filter(|a| allowed(*a))
+        .max_by(|a, b| a.dot(v).total_cmp(&b.dot(v)))
+        .unwrap_or(DVec3::X)
+}
+
+/// How far below the character's soles the model has its zero. Small differences are the artist's choice.
+fn ground(document: &gltf::Document, blob: &[u8], character: &Character, skins: &[DMat4], fix: DMat4) -> f64 {
+    let (mut low, mut high) = (f64::INFINITY, f64::NEG_INFINITY);
+    for node in document.nodes() {
+        let (Some(mesh), Some(skin)) = (node.mesh(), node.skin()) else { continue };
+        if character.hide.iter().any(|h| Some(h.as_str()) == node.name()) {
+            continue;
+        }
+        let place = fix * skins[skin.index()];
+        for primitive in mesh.primitives() {
+            let reader = primitive.reader(|buffer| (buffer.index() == 0).then_some(blob));
+            for p in reader.read_positions().into_iter().flatten() {
+                let y = place.transform_point3(glam::Vec3::from(p).as_dvec3()).y;
+                (low, high) = (low.min(y), high.max(y));
+            }
+        }
+    }
+    if low.is_finite() && low.abs() > (high - low) * 0.02 { low } else { 0.0 }
+}

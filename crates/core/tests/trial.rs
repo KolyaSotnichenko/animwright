@@ -16,9 +16,14 @@ fn knight() -> Rig {
     Character::load(&example("character.toml")).unwrap().1
 }
 
+fn read(text: &str) -> aviato_core::Result<Clip> {
+    let clip = Clip::parse(text)?;
+    clip.fits(&knight()).map(|()| clip)
+}
+
 /// The clips as they were in the trial. The ones in `examples` have moved on.
 fn trial(name: &str) -> Clip {
-    Clip::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("tests/trial/{name}.toml"))).unwrap()
+    Clip::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("tests/trial/{name}.toml")), &knight()).unwrap()
 }
 
 #[test]
@@ -29,7 +34,7 @@ fn joints_match_the_trial() {
     for (name, frames) in expected {
         let motion = solve(&trial(&name), &rig);
         for (frame, bones) in frames {
-            for bone in Bone::all() {
+            for bone in Bone::biped() {
                 let got = motion.frames[frame].bones[&bone].position;
                 let off = got.distance(bones[&bone.name()]);
                 assert!(off < 1e-3, "{name} frame {frame} {}: {off} away", bone.name());
@@ -42,9 +47,9 @@ fn joints_match_the_trial() {
 fn loops_close() {
     let rig = knight();
     for name in ["idle", "run"] {
-        let motion = solve(&Clip::load(&example(&format!("{name}.toml"))).unwrap(), &rig);
+        let motion = solve(&Clip::load(&example(&format!("{name}.toml")), &rig).unwrap(), &rig);
         let (first, last) = (&motion.frames[0], motion.frames.last().unwrap());
-        for bone in Bone::all() {
+        for bone in Bone::biped() {
             assert!(first.bones[&bone].position.distance(last.bones[&bone].position) < 1e-9);
         }
     }
@@ -100,7 +105,7 @@ fn a_strike_at_the_wrong_frame_is_found() {
 
 #[test]
 fn mistakes_in_a_clip_are_explained() {
-    let error = |keys: &str| Clip::parse(&format!("{STANDING}{keys}")).unwrap_err().to_string();
+    let error = |keys: &str| read(&format!("{STANDING}{keys}")).unwrap_err().to_string();
     assert!(error("[[key]]\nframe = 0\npose = \"stnd\"").contains("no pose \"stnd\", there are: stand"));
     assert!(error("[[key]]\nframe = 0\n[key.set]\nelbow = [0, 0, 0]").contains("unknown channel \"elbow\""));
     assert!(error("[[key]]\nframe = 0\n[key.set]\nhips = [0, 0]").contains("hips needs 3 finite number(s)"));
@@ -112,7 +117,7 @@ fn mistakes_in_a_clip_are_explained() {
 fn every_example_passes_its_checks() {
     let rig = knight();
     for name in ["idle", "run", "attack", "hit", "death", "jump"] {
-        let clip = Clip::load(&example(&format!("{name}.toml"))).unwrap();
+        let clip = Clip::load(&example(&format!("{name}.toml")), &rig).unwrap();
         let report = check(&clip, &rig, &solve(&clip, &rig));
         assert!(report.passed(), "{name}: {:?}", report.issues().collect::<Vec<_>>());
     }
@@ -121,7 +126,7 @@ fn every_example_passes_its_checks() {
 #[test]
 fn variants_pass_differ_and_repeat() {
     let rig = knight();
-    let clip = Clip::load(&example("attack.toml")).unwrap();
+    let clip = Clip::load(&example("attack.toml"), &rig).unwrap();
     let run = |seed| search(&clip, &rig, 80, 4, seed).unwrap();
     let (first, again, other) = (run(1), run(1), run(2));
     assert_eq!(first.best.len(), 4);
@@ -147,14 +152,17 @@ fn a_pose_that_leaves_out_the_feet_stands_on_the_ground() {
          [[key]]\nframe = 0\npose = 'stand'\n[[key]]\nframe = 5\npose = 'air'\n[[key]]\nframe = 10\npose = 'stand'",
     )
     .unwrap();
-    assert_eq!(clip.channel_keys("foot_r"), [(0.0, vec![0.0; 3]), (5.0, vec![0.0, 0.0, 0.4]), (10.0, vec![0.0; 3])]);
+    assert_eq!(
+        clip.channel_keys(knight().channel("foot_r").unwrap()),
+        [(0.0, vec![0.0; 3]), (5.0, vec![0.0, 0.0, 0.4]), (10.0, vec![0.0; 3])]
+    );
 }
 
 #[test]
 fn a_foot_can_strike_and_a_weak_kick_is_found() {
     let rig = knight();
     let kick = |reach: f64, hit_with: &str| {
-        let clip = Clip::parse(&format!(
+        let clip = read(&format!(
             "name = 'kick'\nframes = 24\nfps = 24\n[require]\nhit_frame = 12\nhit_with = '{hit_with}'\nmax_reach_miss = 1\n\
              [pose.stand]\nhips = [0, 0, -0.05]\n[pose.lift]\nfoot_r = [0, 0.05, 0.25]\n[pose.kick]\nfoot_r = [0, {reach}, 0.3]\n\
              [[key]]\nframe = 0\npose = 'stand'\n[[key]]\nframe = 6\npose = 'lift'\n[[key]]\nframe = 10\npose = 'lift'\n\

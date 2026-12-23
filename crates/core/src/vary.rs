@@ -1,8 +1,8 @@
 use rayon::prelude::*;
 
 use crate::check::{Kind, Report, check};
-use crate::clip::{Change, Clip, Value, component};
-use crate::rig::{Bone, Rig};
+use crate::clip::{Change, Clip, Value};
+use crate::rig::Rig;
 use crate::solve::{Motion, solve};
 use crate::{Error, Result};
 
@@ -39,7 +39,7 @@ pub fn search(clip: &Clip, rig: &Rig, count: usize, keep: usize, seed: u64) -> R
             let values: Vec<f64> =
                 clip.vary.iter().zip(unit).map(|(v, u)| v.range[0] + (v.range[1] - v.range[0]) * u).collect();
             // Moving keys past each other makes an invalid clip, which is no variant.
-            let clip = apply(clip, &values).ok()?;
+            let clip = apply(clip, rig, &values).ok()?;
             let motion = solve(&clip, rig);
             let report = check(&clip, rig, &motion);
             Some(Variant { values, clip, motion, report })
@@ -73,14 +73,13 @@ fn distinct(mut variants: Vec<Variant>, keep: usize, rig: &Rig) -> Vec<Variant> 
     if variants.is_empty() || keep == 0 {
         return Vec::new();
     }
-    let height = rig.joints[&Bone::Head].z;
     let mut nearest = vec![f64::INFINITY; variants.len()];
     let mut taken = vec![0];
     while taken.len() < keep.min(variants.len()) {
         let latest = &variants[taken[taken.len() - 1]].motion;
         nearest.par_iter_mut().zip(&variants).for_each(|(n, v)| *n = n.min(difference(latest, &v.motion)));
         let Some(next) = (0..variants.len()).max_by(|a, b| nearest[*a].total_cmp(&nearest[*b])) else { break };
-        if nearest[next] < height * 0.005 {
+        if nearest[next] < rig.height * 0.005 {
             break;
         }
         taken.push(next);
@@ -107,7 +106,7 @@ pub fn difference(a: &Motion, b: &Motion) -> f64 {
     sum / count
 }
 
-pub fn apply(clip: &Clip, values: &[f64]) -> Result<Clip> {
+pub fn apply(clip: &Clip, rig: &Rig, values: &[f64]) -> Result<Clip> {
     let mut out = clip.clone();
     for (vary, value) in clip.vary.iter().zip(values) {
         for (index, key) in clip.keys.iter().enumerate().filter(|(_, k)| vary.keys.contains(&k.frame)) {
@@ -117,7 +116,7 @@ pub fn apply(clip: &Clip, values: &[f64]) -> Result<Clip> {
             }
             for path in &vary.channels {
                 let (name, part) =
-                    component(path).ok_or_else(|| Error::Invalid(format!("unknown channel part \"{path}\"")))?;
+                    rig.component(path).ok_or_else(|| Error::Invalid(format!("unknown channel part \"{path}\"")))?;
                 let named = key.pose.as_ref().and_then(|p| clip.pose[p].get(name));
                 let Some(mut numbers) = out.keys[index].set.get(name).or(named).map(Value::to_vec) else {
                     return Err(Error::Invalid(format!(

@@ -53,11 +53,11 @@ aviato unreal character.toml for-unreal --to /Game/Characters/Knight
 
 It takes the accepted version of every clip and writes a folder with the character, the clips and `aviato_import.py`. In the editor, run that script with Tools > Execute Python Script (the Python Editor Script Plugin must be on). It makes:
 
-- the skeletal mesh, or only animations if `--skeleton` names the skeleton that the project already has;
+- the skeletal mesh, or only animations if `--skeleton` names a skeleton that this script made before;
 - a sequence for each clip, with the notifies `Hit`, `Step_L` and `Step_R`, and sync markers for the steps of a loop;
 - a montage for each clip that does not loop. `Play Montage` hears its `Hit`. After a clip that ends in another pose, such as a death, the montage stays in that pose.
 
-One model unit is one metre, so a model that is 1.8 units tall is 180 cm in Unreal. Running the script again updates the same assets and leaves your own notify tracks alone. The script also compares the joints in Unreal with Aviato's; `aviato imported for-unreal` shows the result.
+One model unit is one metre, so a model that is 1.8 units tall is 180 cm in Unreal. `scale` in `character.toml` changes the size. Running the script again updates the same assets and leaves your own notify tracks alone. The script also compares the joints in Unreal with Aviato's; `aviato imported for-unreal` shows the result.
 
 ## Layout
 

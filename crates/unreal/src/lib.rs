@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use aviato_core::export::{Exporter, travel};
-use aviato_core::{Bone, Character, Clip, Motion, Report, Rig, check, solve};
+use aviato_core::{Character, Clip, Motion, Report, Rig, check, solve};
 use aviato_project::Project;
 use glam::DVec3;
 use serde::{Deserialize, Serialize};
@@ -127,7 +127,7 @@ pub fn export(character_file: &Path, clips: &[PathBuf], out: &Path, options: &Op
             Some((number, file)) => (Some(number), file),
             None => (None, path.clone()),
         };
-        let clip = Clip::load(&source)?;
+        let clip = Clip::load(&source, &rig)?;
         let name = asset_name(&stem(path));
         // Unreal does not tell apart names that differ only in case.
         if !names.insert(name.to_lowercase()) {
@@ -169,13 +169,13 @@ fn accepted(project: Option<&Project>, path: &Path) -> Result<Option<(u32, PathB
 
 fn describe(name: String, version: Option<u32>, clip: &Clip, rig: &Rig, motion: &Motion, can_travel: bool) -> Item {
     let report = check(clip, rig, motion);
-    let height = rig.mesh.vertices.iter().map(|v| v.position.z).fold(0.0, f64::max);
     let last = motion.frames.len() - 1;
-    let farthest = Bone::all()
+    let farthest = rig
+        .bones
         .iter()
-        .map(|b| motion.frames[0].bones[b].position.distance(motion.frames[last].bones[b].position))
+        .map(|b| motion.frames[0].bones[&b.bone].position.distance(motion.frames[last].bones[&b.bone].position))
         .fold(0.0, f64::max);
-    let events = events(clip, &report);
+    let events = events(clip, rig, &report);
     Item {
         file: format!("A_{name}.glb"),
         name,
@@ -183,8 +183,8 @@ fn describe(name: String, version: Option<u32>, clip: &Clip, rig: &Rig, motion: 
         fps: clip.fps,
         frames: clip.frames,
         looped: clip.looped,
-        root_motion: can_travel && !clip.looped && !clip.in_place && travel(motion) > 0.1 * height,
-        hold_end: !clip.looped && farthest > 0.3 * height,
+        root_motion: can_travel && !clip.looped && !clip.in_place && travel(motion) > 0.1 * rig.height,
+        hold_end: !clip.looped && farthest > 0.3 * rig.height,
         joints: samples(rig, motion, &events),
         events,
         problems: report.issues().map(|i| i.what.clone()).collect(),
@@ -192,10 +192,11 @@ fn describe(name: String, version: Option<u32>, clip: &Clip, rig: &Rig, motion: 
 }
 
 /// The strike that the clip promises, and each moment when a foot comes down.
-fn events(clip: &Clip, report: &Report) -> Vec<Event> {
+fn events(clip: &Clip, rig: &Rig, report: &Report) -> Vec<Event> {
     let mut events: Vec<Event> =
         clip.require.hit_frame.iter().map(|f| Event { name: "Hit".into(), frame: *f, step: false }).collect();
-    for (side, on) in &report.contacts {
+    for (foot, on) in rig.feet.iter().zip(&report.contacts) {
+        let side = foot.name.split_once('_').map_or(foot.name.as_str(), |(_, side)| side).to_uppercase();
         // The last frame of a loop is the first one again.
         let frames = if clip.looped { clip.frames } else { on.len() };
         let before = |i: usize, back: usize| match i.checked_sub(back) {
@@ -206,7 +207,7 @@ fn events(clip: &Clip, report: &Report) -> Vec<Event> {
         for i in 0..frames {
             // One frame off the ground is noise, not a step.
             if on[i] && !before(i, 1) && !before(i, 2) {
-                events.push(Event { name: format!("Step_{}", side.suffix().to_uppercase()), frame: i, step: true });
+                events.push(Event { name: format!("Step_{side}"), frame: i, step: true });
             }
         }
     }
@@ -224,7 +225,11 @@ fn samples(rig: &Rig, motion: &Motion, events: &[Event]) -> Vec<Sample> {
         .into_iter()
         .map(|frame| Sample {
             frame,
-            at: motion.frames[frame].bones.iter().map(|(b, p)| (rig.names[b].clone(), place(p.position))).collect(),
+            at: rig
+                .bones
+                .iter()
+                .filter_map(|b| Some((b.node.clone()?, place(motion.frames[frame].bones[&b.bone].position))))
+                .collect(),
         })
         .collect()
 }

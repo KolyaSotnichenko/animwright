@@ -56,7 +56,7 @@ struct UnrealInput {
     clips: Option<Vec<PathBuf>>,
     /// Unreal folder for the assets, such as "/Game/Characters/Knight".
     to: Option<String>,
-    /// Skeleton of the same model that is already in the Unreal project, such as
+    /// Skeleton that an earlier export of this character made in the Unreal project, such as
     /// "/Game/Characters/Knight/SK_Knight_Skeleton". Then only animations are imported.
     skeleton: Option<String>,
     /// Export clips that the person has not accepted too. Only if they asked for it.
@@ -182,7 +182,7 @@ impl Server {
             let mut reports = Vec::new();
             for path in &input.clips {
                 let (clip, report) = work::check_clip(&rig, path)?;
-                reports.push(work::describe_report(&clip, &report));
+                reports.push(work::describe_report(&clip, &rig, &report));
             }
             Ok(vec![ContentBlock::text(reports.join("\n"))])
         })

@@ -3,11 +3,13 @@
 //! Engine space is right-handed and Z-up: +X is the character's left, -Y is
 //! forward. Clip files use the friendlier `[left, forward, up]` order.
 
+pub mod biped;
 pub mod check;
 pub mod clip;
 pub mod export;
 pub mod math;
 pub mod rig;
+mod skeleton;
 pub mod solve;
 pub mod vary;
 

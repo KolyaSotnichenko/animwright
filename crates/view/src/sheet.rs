@@ -1,6 +1,6 @@
 use aviato_core::check::{strike_path, strike_speeds};
 use aviato_core::vary::Variant;
-use aviato_core::{Bone, Clip, Motion, Report, Side};
+use aviato_core::{Clip, Motion, Report, Rig};
 use image::{GenericImage, Rgb, RgbImage};
 use rayon::prelude::*;
 
@@ -33,7 +33,7 @@ pub fn overview(
 ) -> RgbImage {
     let frames = key_moments(clip, report);
     let mut rows = vec![(View::Front, frames.clone()), (side, frames)];
-    if let Some((fastest, _)) = report.fastest.filter(|_| has_strike(clip, motion)) {
+    if let Some((fastest, _)) = report.fastest.filter(|_| has_strike(clip, renderer.rig, motion)) {
         let start = fastest.saturating_sub(5).min((clip.frames + 1).saturating_sub(COLUMNS));
         let close: Vec<usize> = (start..=clip.frames).take(COLUMNS).collect();
         rows.push((View::Front, close.clone()));
@@ -78,7 +78,7 @@ pub fn overview(
         y += ROW_LABEL + CELL + GAP;
     }
     if graph > 0 {
-        speed_graph(&mut sheet, clip, motion, report, y, graph);
+        speed_graph(&mut sheet, clip, renderer.rig, motion, report, y, graph);
         y += graph;
     }
     y += 6;
@@ -169,15 +169,15 @@ fn cell(
         let [x, y, _] = framing.project(p);
         [x * f64::from(size), y * f64::from(size)]
     };
-    let path = strike_path(clip, motion);
+    let path = strike_path(clip, renderer.rig, motion);
     for pair in path.get(frame.saturating_sub(5)..=frame).unwrap_or_default().windows(2) {
         line(&mut image, at(pair[0]), at(pair[1]), 2, PATH);
     }
     // A foot that stands is underlined, which a small picture does not show.
-    for (side, on) in &report.contacts {
+    for (i, (foot, on)) in renderer.rig.feet.iter().zip(&report.contacts).enumerate() {
         if on[frame] {
-            let foot = at(motion.frames[frame].bones[&Bone::Toes(*side)].position);
-            let color = if *side == Side::Right { GOOD } else { [40, 140, 210] };
+            let foot = at(motion.frames[frame].bones[&foot.bone].position);
+            let color = if i % 2 == 0 { GOOD } else { [40, 140, 210] };
             line(&mut image, [foot[0] - 7.0, foot[1] + 7.0], [foot[0] + 7.0, foot[1] + 7.0], 3, color);
         }
     }
@@ -214,8 +214,8 @@ fn key_moments(clip: &Clip, report: &Report) -> Vec<usize> {
 }
 
 /// A strike is named in the clip, or is a short burst: the peak is far above the usual speed.
-fn has_strike(clip: &Clip, motion: &Motion) -> bool {
-    let mut speeds = strike_speeds(clip, motion);
+fn has_strike(clip: &Clip, rig: &Rig, motion: &Motion) -> bool {
+    let mut speeds = strike_speeds(clip, rig, motion);
     if clip.looped || speeds.len() < COLUMNS {
         return false;
     }
@@ -226,8 +226,8 @@ fn has_strike(clip: &Clip, motion: &Motion) -> bool {
     speeds[speeds.len() - 1] > 4.0 * speeds[speeds.len() / 2].max(1e-6)
 }
 
-fn speed_graph(sheet: &mut RgbImage, clip: &Clip, motion: &Motion, report: &Report, y: u32, height: u32) {
-    let speeds = strike_speeds(clip, motion);
+fn speed_graph(sheet: &mut RgbImage, clip: &Clip, rig: &Rig, motion: &Motion, report: &Report, y: u32, height: u32) {
+    let speeds = strike_speeds(clip, rig, motion);
     let top = speeds.iter().copied().fold(1e-9, f64::max);
     let (left, right) = (8.0, f64::from(sheet.width()) - 12.0);
     let base = f64::from(y + height - 18);

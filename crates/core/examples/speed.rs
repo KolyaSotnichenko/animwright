@@ -12,7 +12,7 @@ fn main() -> aviato_core::Result<()> {
         std::process::exit(2);
     };
     let (_, rig) = Character::load(Path::new(character))?;
-    let clip = Clip::load(Path::new(clip))?;
+    let clip = Clip::load(Path::new(clip), &rig)?;
     const RUNS: u32 = 2000;
     let start = Instant::now();
     for _ in 0..RUNS {
