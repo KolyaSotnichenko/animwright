@@ -20,10 +20,11 @@ let done = () => {};
 
 /**
  * Lets the person pick a model file. `show` is called unless they changed their mind.
+ * `given` is a file that was dropped on the window.
  * `moves` is the open character and how many clips it has, and `carry` whether they go along at first.
  */
-export async function pick(whenDone, show, moves, carry = false) {
-  const path = await invoke('choose_model');
+export async function pick(whenDone, show, moves, carry = false, given = null) {
+  const path = given ?? await invoke('choose_model');
   if (!path) return;
   const file = path.split(/[\\/]/).at(-1);
   const name = file.replace(/\.[^.]+$/, '').replace(/[\\/:*?"<>|.]+/g, ' ').trim() || 'Персонаж';

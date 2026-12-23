@@ -4,6 +4,7 @@
 mod adopt;
 mod agents;
 mod flat;
+mod recent;
 mod rigging;
 mod session;
 
@@ -66,6 +67,8 @@ impl App {
 fn open(app: &AppHandle, root: &Path) -> Result<()> {
     let session = Session::open(root)?;
     let root = session.project.root().to_owned();
+    // The list is a convenience, so it never keeps a character from opening.
+    let _ = recent_list(app).and_then(|list| recent::add(&list, &root, session.portrait().unwrap_or_default()));
     let (send, receive) = channel();
     let mut watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
         // Reading a file is an event too on Linux, and must not cause another read.
@@ -79,10 +82,6 @@ fn open(app: &AppHandle, root: &Path) -> Result<()> {
     let state = app.state::<App>();
     *state.session.lock().unwrap() = Some(session);
     *state.watcher.lock().unwrap() = Some(watcher);
-    if let Ok(path) = last_project(app) {
-        let _ = std::fs::create_dir_all(path.parent().unwrap_or(Path::new("")))
-            .and_then(|()| std::fs::write(path, root.to_string_lossy().as_bytes()));
-    }
     Ok(())
 }
 
@@ -97,22 +96,28 @@ fn tell_changes<E>(receive: &Receiver<()>, tell: impl Fn() -> std::result::Resul
     }
 }
 
-fn last_project(app: &AppHandle) -> Result<PathBuf> {
-    Ok(app.path().app_config_dir()?.join("last-project"))
+fn recent_list(app: &AppHandle) -> Result<PathBuf> {
+    Ok(app.path().app_config_dir()?.join("recent.json"))
 }
 
-/// Opens the folder given on the command line, or the last one. False when there is none.
+#[tauri::command]
+async fn recent_characters(app: AppHandle) -> Answer<Vec<Value>> {
+    answer(recent_list(&app).map(|list| recent::show(&list)))
+}
+
+#[tauri::command]
+async fn open_folder(app: AppHandle, root: PathBuf) -> Answer<()> {
+    answer(open(&app, &root))
+}
+
+/// Opens the folder given on the command line. False when the person has to choose.
 #[tauri::command]
 async fn start(app: AppHandle) -> Answer<bool> {
     if app.state::<App>().session.lock().unwrap().is_some() {
         return Ok(true);
     }
-    if let Some(folder) = std::env::args_os().nth(1) {
-        return answer(open(&app, Path::new(&folder)).map(|()| true));
-    }
-    let last = last_project(&app).ok().and_then(|p| std::fs::read_to_string(p).ok());
-    // A folder that was moved or deleted is no reason to fail at the start.
-    Ok(last.is_some_and(|folder| open(&app, Path::new(&folder)).is_ok()))
+    let Some(folder) = std::env::args_os().nth(1) else { return Ok(false) };
+    answer(open(&app, Path::new(&folder)).map(|()| true))
 }
 
 #[tauri::command]
@@ -403,6 +408,8 @@ fn main() {
             agents::disconnect_agent,
             agents::launch_agent,
             choose_folder,
+            recent_characters,
+            open_folder,
             take_knight,
             choose_model,
             choose_place,

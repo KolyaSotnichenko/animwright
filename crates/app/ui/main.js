@@ -23,6 +23,7 @@ const S = {
   time: 0, playing: false, speed: 1, tool: 'look', side: 'over', follow: true, compare: false,
   grid: false, cells: [], picked: null, rejecting: false, query: '', pending: null, cell: null,
   mode: 'main', made: null, spriteError: '',
+  home: false, recent: [], // the launch screen, also while a character is open
 };
 const kept = new Map(); // motion and pictures that were read already
 let stage; // the view that suits the open character: `solid` or `flat`
@@ -277,11 +278,11 @@ async function addMark(event) {
 
 let picking = false;
 /** Opens the screen for a new model, once one is picked. */
-async function addModel(carry = false) {
+async function addModel(carry = false, file = null) {
   if (picking) return;
   picking = true;
   try {
-    await character.pick(leaveModel, () => { S.tab = 'model'; render(); }, S.data && !S.data.flat && { name: S.data.name, count: S.data.clips.length, kind: S.data.kind }, carry);
+    await character.pick(leaveModel, () => { S.tab = 'model'; render(); }, S.data && !S.home && !S.data.flat && { name: S.data.name, count: S.data.clips.length, kind: S.data.kind }, carry, file);
   } catch (error) {
     toast(String(error), true);
   } finally {
@@ -293,6 +294,7 @@ async function addModel(carry = false) {
 async function leaveModel(fresh, carried, left = []) {
   S.tab = carried ? 'tests' : 'clip';
   if (fresh === null) return render();
+  S.home = false;
   await refresh();
   if (carried) {
     const good = S.data.clips.filter((c) => c.passed).length;
@@ -305,12 +307,12 @@ async function leaveModel(fresh, carried, left = []) {
 // ---- Drawing ----
 
 function render() {
-  const open = !!S.data;
+  const open = !!S.data && !S.home;
   $('first').hidden = open || S.tab === 'model';
   $('work').hidden = !open || S.tab !== 'clip';
   $('tests').hidden = !open || S.tab !== 'tests';
   $('model').hidden = S.tab !== 'model';
-  $('open').hidden = !open;
+  document.querySelector('header').hidden = document.querySelector('footer').hidden = !open && S.tab !== 'model';
   header();
   if (S.tab === 'model') return character.draw();
   if (!open) return first();
@@ -424,7 +426,7 @@ function grid() {
 function bar() {
   const rows = [];
   const { activity, hold } = S.data;
-  if (S.compare && S.before && !S.grid) rows.push(h('div', { style: { color: '#8fc1ff', paddingRight: '12px' } }, `Синім v${S.beforeVersion}`));
+  if (S.compare && S.before && !S.grid) rows.push(h('div', { style: { color: 'var(--ghost)', paddingRight: '12px' } }, `Синім v${S.beforeVersion}`));
   if (S.error) rows.push(h('div', { cls: 'live warn' }, h('span', { cls: 'grow' }, S.error)));
   if ((working() || hold) && activity.clip && !S.grid) {
     const doing = { look: 'дивиться', vary: 'перебирає варіанти', varied: 'показує варіанти', close_mark: 'виправив позначку' }[activity.tool] ?? 'працює';
@@ -590,21 +592,49 @@ function tests() {
       }))));
 }
 
+async function goHome() {
+  play(false);
+  S.recent = await invoke('recent_characters').catch(() => []);
+  S.home = true;
+  S.tab = 'clip';
+  render();
+}
+
+/** Runs a command that opens a character. It answers false when the person changed their mind. */
+async function openWith(command, input) {
+  if (await ask(command, input) === false) return;
+  Object.assign(S, { home: false, tab: 'clip', mode: 'main' });
+  await refresh();
+}
+
 function first() {
-  const go = (command) => async () => { if (await ask(command)) await refresh(); };
   const place = h('div', { cls: 'agents' });
   agentPanel(place).catch((error) => toast(String(error.text ?? error), true));
-  fill($('first'), h('section', {},
-    h('h1', {}, 'Перший рух за три кроки'),
-    h('h2', {}, 'Підключи агента'), place,
-    h('h2', {}, 'Обери персонажа'), h('p', {}, 'Візьми свою модель GLB, VRM чи FBX зі скелетом або готового лицаря.'),
-    h('div', { cls: 'buttons' }, h('button', { type: 'button', cls: 'b p', onclick: () => addModel() }, 'Моя модель'), h('button', { type: 'button', cls: 'b', onclick: go('take_knight') }, 'Взяти лицаря'), h('button', { type: 'button', cls: 'b', onclick: go('choose_folder') }, 'Відкрити папку')),
-    h('h2', {}, 'Попроси рух'), h('p', {}, 'Коли персонаж відкриється, натисни вгорі на назву агента, запусти його й напиши: «Зроби лицарю удар ногою, влучання на кадрі 8». Тут одразу видно, як він ставить пози.')));
-  footer();
+  const logo = h('div', { cls: 'logo' }, 'Aviato');
+  const some = S.recent.length > 0;
+  fill($('first'),
+    some && h('aside', { cls: 'recent', 'aria-label': 'Останні' }, logo, h('h2', {}, 'Останні'), S.recent.map((r) =>
+      h('button', { type: 'button', 'data-tip': r.root, onclick: () => openWith('open_folder', { root: r.root }) },
+        h('span', { cls: 'thumb', style: { backgroundImage: r.picture ? `url(${r.picture})` : '' } }), h('b', { cls: 'grow' }, r.name), h('span', { cls: 'm' }, r.clips ? count(r.clips, 'рух', 'рухи', 'рухів') : 'ще без рухів')))),
+    h('div', { cls: 'start' }, !some && logo, h('div', {},
+      h('div', { cls: 'hero', 'aria-hidden': true }),
+      h('h1', {}, 'Що сьогодні оживимо?'),
+      h('div', { cls: 'ways' },
+        h('button', { type: 'button', cls: 'drop', onclick: () => addModel() }, icon('cube'), h('span', {}, 'Кинь сюди модель', h('small', {}, 'GLB, VRM або FBX'))),
+        h('button', { type: 'button', 'data-tip': 'Готовий приклад із шістьма рухами', onclick: () => openWith('take_knight') }, 'Взяти лицаря'),
+        h('button', { type: 'button', 'aria-label': 'Відкрити папку', 'data-tip': 'Персонаж, з яким уже працювали', onclick: () => openWith('choose_folder') }, icon('folder'))),
+      h('h2', {}, 'Твій агент'), place)));
+}
+
+/** A model or a folder of a character, dropped anywhere on the window. */
+async function dropped(path) {
+  if (S.tab === 'model') return;
+  if (/\.(glb|vrm|fbx)$/i.test(path)) await addModel(false, path);
+  else await openWith('open_folder', { root: path.replace(/[\\/]character\.toml$/, '') }).catch(() => toast('Сюди можна кинути модель GLB, VRM чи FBX або папку персонажа.', true));
 }
 
 const agentPanel = (place) => agents.panel(place, {
-  open: Boolean(S.data), copy, connected: (name) => { localStorage.setItem('agent', name); header(); },
+  open: Boolean(S.data) && !S.home, copy, connected: (name) => { localStorage.setItem('agent', name); header(); },
 });
 
 async function dialog() {
@@ -666,7 +696,7 @@ function tick(now) {
 
 function keys(event) {
   if (event.key === 'Escape') { $('dialog').hidden = true; closeNote(); return; }
-  if (S.tab !== 'clip' || !S.data || event.metaKey || event.ctrlKey || event.altKey) return;
+  if (S.tab !== 'clip' || !S.data || S.home || event.metaKey || event.ctrlKey || event.altKey) return;
   if (/^(TEXTAREA|SELECT)$/.test(event.target.tagName) || (event.target.tagName === 'INPUT' && event.target.id !== 'scrub')) return;
   if (event.key === ' ') { if (event.target.tagName === 'BUTTON') return; play(); }
   else if (event.key === 'ArrowLeft') seek(frame() - 1);
@@ -693,7 +723,8 @@ async function begin() {
   $('note-text').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) addMark(e); });
   $('note-cancel').addEventListener('click', closeNote);
   $('scrub').addEventListener('input', (e) => seek(+e.target.value));
-  $('open').addEventListener('click', async () => { if (await ask('choose_folder')) await refresh(); });
+  $('open').addEventListener('click', () => openWith('choose_folder'));
+  $('home').addEventListener('click', goHome);
   $('add').addEventListener('click', () => addModel());
   $('agent').addEventListener('click', dialog);
   fill($('open'), icon('folder'));
@@ -701,13 +732,17 @@ async function begin() {
   tips();
   document.addEventListener('keydown', keys);
   new ResizeObserver(() => { poses(); dirty = true; }).observe($('view'));
-  setInterval(() => { if (S.data) { header(); bar(); } }, 15_000);
+  setInterval(() => { if (S.data && !S.home) { header(); bar(); } }, 15_000);
+  const over = (on) => () => document.body.classList.toggle('dropping', on && S.tab !== 'model');
+  await listen('tauri://drag-enter', over(true));
+  await listen('tauri://drag-leave', over(false));
+  await listen('tauri://drag-drop', ({ payload }) => { over(false)(); if (payload.paths[0]) dropped(payload.paths[0]); });
   await listen('changed', () => refresh().catch(() => {}));
   requestAnimationFrame(tick);
   if (await ask('start').catch(() => false)) {
     S.playing = !calm.matches;
     await refresh();
-  } else render();
+  } else await goHome();
 }
 
 begin().catch((error) => { console.error(error); toast(String(error), true); });

@@ -239,26 +239,48 @@ impl Session {
         Ok(block(&header, &numbers))
     }
 
-    /// Small pictures of some frames, side by side in one JPEG.
+    /// Small pictures of some frames, side by side.
     pub fn strip(&self, id: &str, version: Option<u32>, frames: &[usize], size: usize) -> Result<String> {
         let path = self.file(id, version)?;
-        let mut strip = image::RgbImage::new((size * frames.len().max(1)) as u32, size as u32);
+        let mut strip = image::RgbaImage::new((size * frames.len().max(1)) as u32, size as u32);
         let rig = match &self.figure {
             Figure::Solid(rig) => rig,
             Figure::Flat(puppet) => {
                 flat::strip(puppet, &puppet.clip(&path)?, frames, size as u32, &mut strip);
-                return jpeg(&strip);
+                return picture(&strip);
             }
         };
-        let motion = solve(&Clip::load(&path, rig)?, rig);
+        let mut motion = solve(&Clip::load(&path, rig)?, rig);
+        // Only what is shown decides the size, so that small pictures stay readable.
+        motion.frames = frames.iter().map(|i| motion.frames[(*i).min(motion.frames.len() - 1)].clone()).collect();
         let renderer = Renderer::new(rig)?;
         let framing = renderer.framing(View::ThreeQuarter, &[&motion]);
-        for (i, frame) in frames.iter().enumerate() {
-            let frame = &motion.frames[(*frame).min(motion.frames.len() - 1)];
-            let cell = renderer.draw(&framing, frame, None, size);
+        for (i, frame) in motion.frames.iter().enumerate() {
+            let cell = renderer.cutout(&framing, frame, size as u32, false, None);
             image::imageops::replace(&mut strip, &cell, (i * size) as i64, 0);
         }
-        jpeg(&strip)
+        picture(&strip)
+    }
+
+    /// A small picture for the list of characters.
+    pub fn portrait(&self) -> Result<String> {
+        const SIZE: usize = 80;
+        let first = self.project.clips()?.into_iter().find_map(|id| self.strip(&id, None, &[0], SIZE).ok());
+        match (&self.figure, first) {
+            (_, Some(picture)) => Ok(picture),
+            (Figure::Solid(rig), None) => {
+                let motion = Motion::at_rest(rig);
+                let renderer = Renderer::new(rig)?;
+                picture(&renderer.cutout(
+                    &renderer.framing(View::ThreeQuarter, &[&motion]),
+                    &motion.frames[0],
+                    SIZE as u32,
+                    false,
+                    None,
+                ))
+            }
+            (Figure::Flat(_), None) => Ok(String::new()),
+        }
     }
 
     pub fn use_variant(&self, id: &str, index: usize) -> Result<u32> {
@@ -422,7 +444,7 @@ mod tests {
         let clip = session.clip("attack.toml", None).unwrap();
         assert_eq!(clip["motion"].as_array().unwrap().len(), clip["frames"].as_u64().unwrap() as usize + 1);
         assert!(session.model().unwrap().len() > 1000);
-        assert!(session.strip("attack.toml", None, &[0, 11], 80).unwrap().starts_with("data:image/jpeg"));
+        assert!(session.strip("attack.toml", None, &[0, 11], 80).unwrap().starts_with("data:image/png"));
         let sprites = session.sprites("attack.toml", None, &Settings::default()).unwrap();
         assert_eq!(sprites["data"]["animations"].as_array().unwrap().len(), 1);
         assert!(session.save_sprites("attack.toml", None).unwrap().is_file());
