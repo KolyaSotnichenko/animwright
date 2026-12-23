@@ -9,6 +9,7 @@ pub mod parts;
 mod picture;
 pub mod settings;
 mod sheet;
+pub mod vary;
 
 pub use align::{Aligned, Job, align};
 pub use atlas::{Atlas, Strip};
@@ -16,3 +17,4 @@ pub use bake::bake;
 pub use cut::cut;
 pub use parts::{Puppet, PuppetClip, PuppetReport};
 pub use settings::{Direction, Settings};
+pub use vary::{PuppetSearch, PuppetVariant};

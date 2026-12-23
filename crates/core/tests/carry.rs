@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use aviato_core::carry::carry;
-use aviato_core::{Character, Clip, Rig, check, solve};
+use aviato_core::{Bone, Character, Clip, Rig, check, solve};
 
 fn example(file: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/knight").join(file)
@@ -24,9 +24,11 @@ fn a_giant_moves_like_the_knight() {
         let clip = Clip::parse(&carry(&text, &small, &large).unwrap()).unwrap();
         let motion = solve(&clip, &large);
         let before = solve(&Clip::parse(&text).unwrap(), &small);
-        assert!(check(&clip, &large, &motion).passed(), "{name}");
+        let report = check(&clip, &large, &motion);
+        assert!(report.passed(), "{name}: {:?}", report.issues().collect::<Vec<_>>());
         for (a, b) in before.frames.iter().zip(&motion.frames) {
-            for (bone, place) in &a.bones {
+            // The cape is not posed. It may fall into other folds after the smallest difference.
+            for (bone, place) in a.bones.iter().filter(|(b, _)| !matches!(b, Bone::Part(_))) {
                 let off = (place.position * 3.0).distance(b.bones[bone].position);
                 assert!(off < 0.01, "{name}, {bone:?}: {off} away");
             }

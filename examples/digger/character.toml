@@ -1,0 +1,101 @@
+# The model was made for Aviato and is in the public domain (CC0).
+kind = "object"
+model = "Digger.glb"
+
+# The treads and the wheels roll by themselves when the digger drives: they follow `body.forward`.
+[[part]]
+name = "tread_l"
+kind = "track"
+bones = ["Link_L_*"]
+slide = { follows = "body.forward", ratio = -1 }
+
+[[part]]
+name = "tread_r"
+kind = "track"
+bones = ["Link_R_*"]
+slide = { follows = "body.forward", ratio = -1 }
+
+[[part]]
+name = "house"
+bones = ["House"]
+turn = { axis = [0, 0, 1] }
+
+[[part]]
+name = "boom"
+bones = ["Boom"]
+turn = { axis = [1, 0, 0], limits = [-35, 25] }
+
+[[part]]
+name = "stick"
+bones = ["Stick"]
+turn = { axis = [1, 0, 0], limits = [-50, 30] }
+
+[[part]]
+name = "bucket"
+bones = ["Bucket"]
+turn = { axis = [1, 0, 0], limits = [-60, 80] }
+
+# Each cylinder and its rod point at each other, whatever the arm does.
+[[part]]
+name = "boom_barrel"
+bones = ["BoomBarrel"]
+aim = "boom_rod"
+through = ["boom_rod", "house", "boom"]
+
+[[part]]
+name = "boom_rod"
+bones = ["BoomRod"]
+aim = "boom_barrel"
+through = ["boom", "house"]
+
+[[part]]
+name = "stick_barrel"
+bones = ["StickBarrel"]
+aim = "stick_rod"
+through = ["stick_rod", "boom"]
+
+[[part]]
+name = "stick_rod"
+bones = ["StickRod"]
+aim = "stick_barrel"
+through = ["stick", "boom"]
+
+[[part]]
+name = "wheel_l_1"
+bones = ["Wheel_L_1"]
+turn = { axis = [1, 0, 0], follows = "body.forward", ratio = 197.6 }
+
+[[part]]
+name = "wheel_l_2"
+bones = ["Wheel_L_2"]
+turn = { axis = [1, 0, 0], follows = "body.forward", ratio = 212.2 }
+
+[[part]]
+name = "wheel_l_3"
+bones = ["Wheel_L_3"]
+turn = { axis = [1, 0, 0], follows = "body.forward", ratio = 212.2 }
+
+[[part]]
+name = "wheel_l_4"
+bones = ["Wheel_L_4"]
+turn = { axis = [1, 0, 0], follows = "body.forward", ratio = 197.6 }
+
+[[part]]
+name = "wheel_r_1"
+bones = ["Wheel_R_1"]
+turn = { axis = [1, 0, 0], follows = "body.forward", ratio = 197.6 }
+
+[[part]]
+name = "wheel_r_2"
+bones = ["Wheel_R_2"]
+turn = { axis = [1, 0, 0], follows = "body.forward", ratio = 212.2 }
+
+[[part]]
+name = "wheel_r_3"
+bones = ["Wheel_R_3"]
+turn = { axis = [1, 0, 0], follows = "body.forward", ratio = 212.2 }
+
+[[part]]
+name = "wheel_r_4"
+bones = ["Wheel_R_4"]
+turn = { axis = [1, 0, 0], follows = "body.forward", ratio = 197.6 }

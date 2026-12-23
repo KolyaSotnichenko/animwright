@@ -2,6 +2,9 @@ name = "death"
 frames = 34
 fps = 24
 
+[require]
+max_cloth_overlap = 0.06 # the cape is crushed when the back lands on it
+
 [lag]
 arm_r = 1.0
 arm_l = 1.5

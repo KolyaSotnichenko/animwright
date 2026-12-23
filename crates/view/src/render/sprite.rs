@@ -21,6 +21,7 @@ impl Framing {
             center: [(half - pivot[0]) / pixels_per_unit, (pivot[1] - half) / pixels_per_unit],
             size: f64::from(cell) / pixels_per_unit,
             light: DMat3::from_rotation_z(-turn.to_radians()) * light(),
+            only: None,
         }
     }
 }
