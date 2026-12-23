@@ -7,6 +7,8 @@ use image::{Rgb, RgbImage, RgbaImage};
 use crate::align::Aligned;
 use crate::atlas::Atlas;
 use crate::parts::{Puppet, PuppetClip, PuppetFrame, PuppetReport};
+use crate::settings::thin;
+use crate::vary::PuppetVariant;
 
 const PAPER: Color = [24, 26, 29];
 const INK: Color = [226, 229, 233];
@@ -106,7 +108,64 @@ impl Aligned {
     }
 }
 
+/// Where the figure stands in the cells of a sheet.
+struct Stage {
+    cell: u32,
+    scale: f64,
+    pivot: DVec2,
+}
+
 impl Puppet {
+    /// The largest scale at which all these frames fit in a cell.
+    fn stage(&self, frames: &[&PuppetFrame], cell: u32) -> Stage {
+        let [left, right, up, down] = self.reach_of(frames);
+        let scale = f64::from(cell - 12) / (left + right).max(up + down);
+        let pivot =
+            DVec2::new(f64::from(cell) / 2.0 + (left - right) / 2.0 * scale, f64::from(cell) - 6.0 - down * scale);
+        Stage { cell, scale, pivot }
+    }
+
+    /// Puts a drawn cell on the sheet with the ground and the last steps of the striking `path`.
+    fn finish_cell(&self, sheet: &mut RgbImage, picture: &RgbaImage, stage: &Stage, [x, y]: [u32; 2], path: &[DVec2]) {
+        place(sheet, picture, x, y, 1.0);
+        block(sheet, x, y + stage.pivot.y as u32, stage.cell, 1, GROUND);
+        let at = |p: DVec2| {
+            let p = (p - self.ground) * stage.scale + stage.pivot;
+            [p.x + f64::from(x), p.y + f64::from(y)]
+        };
+        for w in path.windows(2).rev().take(5) {
+            line(sheet, at(w[0]), at(w[1]), 2, PATH);
+        }
+    }
+
+    /// One row per variant, so the agent can choose by eye.
+    pub fn variants(&self, clip: &PuppetClip, variants: &[PuppetVariant]) -> RgbImage {
+        const COLUMNS: u32 = 8;
+        let cell = (WIDEST - 8) / COLUMNS - GAP;
+        let row = LABEL + cell + GAP;
+        let every: Vec<&PuppetFrame> = variants.iter().flat_map(|v| &v.frames).collect();
+        let stage = self.stage(&every, cell);
+        let mut sheet = RgbImage::from_pixel(WIDEST, 4 + variants.len() as u32 * row, Rgb(PAPER));
+        for (i, variant) in variants.iter().enumerate() {
+            let y = 4 + i as u32 * row;
+            let values: Vec<String> =
+                clip.vary.iter().zip(&variant.values).map(|(v, x)| format!("{} {x:.2}", v.name)).collect();
+            text(&mut sheet, 8, y + 6, 1, INK, &format!("#{}  {}", i + 1, values.join("  ")));
+            let path = self.strike_path(&variant.clip, &variant.frames);
+            let phases = variant.clip.keys.iter().filter(|k| k.phase.is_some()).map(|k| k.frame.round() as usize);
+            let important: Vec<usize> = variant.report.fastest.into_iter().chain(phases).collect();
+            let shown = thin(variant.clip.frames, variant.clip.looped, COLUMNS as usize, &important);
+            for (column, (frame, _)) in shown.into_iter().enumerate() {
+                let picture = self.draw(&variant.frames[frame], cell, stage.pivot, stage.scale, false);
+                let color = if variant.report.fastest == Some(frame) { PATH } else { INK };
+                let at = [8 + column as u32 * (cell + GAP), y + LABEL];
+                self.finish_cell(&mut sheet, &picture, &stage, at, &path[..path.len().min(frame + 1)]);
+                text(&mut sheet, at[0] + 4, at[1] + 4, 1, color, &frame.to_string());
+            }
+        }
+        sheet
+    }
+
     /// The whole clip, or only `chosen` frames, with the ground, the path of what strikes and every problem.
     /// `before` is an earlier version, shown pale behind.
     pub fn sheet(
@@ -131,16 +190,8 @@ impl Puppet {
         let columns = if chosen.is_empty() { 8 } else { (shown.len() as u32).clamp(1, 4) };
         let cell = (WIDEST - 8) / if chosen.is_empty() { 8 } else { 4 } - GAP;
         let every: Vec<&PuppetFrame> = frames.iter().chain(before.unwrap_or_default()).collect();
-        let ground = |scale: f64, reach: [f64; 4]| {
-            DVec2::new(
-                f64::from(cell) / 2.0 + (reach[0] - reach[1]) / 2.0 * scale,
-                f64::from(cell) - 6.0 - reach[3] * scale,
-            )
-        };
-        let reach = self.reach_of(&every);
-        let scale = f64::from(cell - 12) / (reach[0] + reach[1]).max(reach[2] + reach[3]);
-        let pivot = ground(scale, reach);
-        let on_page = |p: DVec2| ((p - self.ground) * scale + pivot).to_array();
+        let stage = self.stage(&every, cell);
+        let Stage { scale, pivot, .. } = stage;
 
         let failed: Vec<String> = report
             .checks
@@ -166,15 +217,7 @@ impl Puppet {
                 picture.pixels_mut().for_each(|p| *p = image::Rgba([p[0] / 3 + 40, p[1] / 3 + 80, 230, p[3] / 2]));
             }
             image::imageops::overlay(&mut picture, &self.draw(&frames[*frame], cell, pivot, scale, false), 0, 0);
-            place(&mut sheet, &picture, x, y + LABEL, 1.0);
-            block(&mut sheet, x, y + LABEL + pivot.y as u32, cell, 1, GROUND);
-            for w in path[..path.len().min(frame + 1)].windows(2).rev().take(5) {
-                let at = |p: DVec2| {
-                    let [px, py] = on_page(p);
-                    [px + f64::from(x), py + f64::from(y + LABEL)]
-                };
-                line(&mut sheet, at(w[0]), at(w[1]), 2, PATH);
-            }
+            self.finish_cell(&mut sheet, &picture, &stage, [x, y + LABEL], &path[..path.len().min(frame + 1)]);
         }
         let mut y = 34 + rows * (cell + LABEL + GAP) + 6;
         if failed.is_empty() {

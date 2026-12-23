@@ -1,0 +1,76 @@
+# Turns to the target, stops with a small overswing, and fires each barrel once.
+name = "fire"
+frames = 48
+fps = 30
+
+[[key]]
+frame = 0
+phase = "ready"
+[key.set]
+head_turn = 0
+barrel_l_slide = 0
+barrel_r_slide = 0
+
+[[key]]
+frame = 14
+[key.set]
+head_turn = 63
+
+[[key]]
+frame = 18
+phase = "aimed"
+[key.set]
+head_turn = 60
+
+[[key]]
+frame = 22
+ease = "out"
+[key.set]
+barrel_l_slide = 0
+
+[[key]]
+frame = 24
+phase = "left fires"
+[key.set]
+barrel_l_slide = -0.07
+head_turn = 60
+
+[[key]]
+frame = 26
+[key.set]
+head_turn = 61.5
+
+[[key]]
+frame = 30
+ease = "out"
+[key.set]
+barrel_r_slide = 0
+head_turn = 60
+
+[[key]]
+frame = 32
+phase = "right fires"
+[key.set]
+barrel_r_slide = -0.07
+
+[[key]]
+frame = 34
+[key.set]
+barrel_l_slide = 0
+head_turn = 58.5
+
+[[key]]
+frame = 40
+[key.set]
+head_turn = 60
+
+[[key]]
+frame = 42
+[key.set]
+barrel_r_slide = 0
+
+[[key]]
+frame = 48
+phase = "end"
+[key.set]
+head_turn = 60

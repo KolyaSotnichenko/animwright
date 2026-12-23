@@ -153,7 +153,7 @@ fn a_pose_that_leaves_out_the_feet_stands_on_the_ground() {
     )
     .unwrap();
     assert_eq!(
-        clip.channel_keys(knight().channel("foot_r").unwrap()),
+        clip.channel_keys(knight().channel("foot_r").unwrap()).into_iter().map(|(f, v, _)| (f, v)).collect::<Vec<_>>(),
         [(0.0, vec![0.0; 3]), (5.0, vec![0.0, 0.0, 0.4]), (10.0, vec![0.0; 3])]
     );
 }

@@ -1,7 +1,7 @@
 [workspace]
-members = ["crates/core", "crates/agents", "crates/project", "crates/cli", "crates/view", "crates/sprites", "crates/app"]
+members = ["crates/autorig", "crates/core", "crates/agents", "crates/project", "crates/cli", "crates/view", "crates/sprites", "crates/unreal", "crates/app"]
 # The window needs more system libraries, so it is built only when asked for: `-p aviato-app`.
-default-members = ["crates/core", "crates/agents", "crates/project", "crates/view", "crates/sprites", "crates/cli"]
+default-members = ["crates/autorig", "crates/core", "crates/agents", "crates/project", "crates/view", "crates/sprites", "crates/unreal", "crates/cli"]
 resolver = "3"
 
 [workspace.package]
@@ -12,7 +12,7 @@ license = "GPL-3.0-only"
 [workspace.dependencies]
 anyhow = "1"
 glam = { version = "0.30", features = ["serde"] }
-gltf = { version = "1", default-features = false, features = ["utils", "names"] }
+gltf = { version = "1", default-features = false, features = ["utils", "names", "extras"] }
 rayon = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

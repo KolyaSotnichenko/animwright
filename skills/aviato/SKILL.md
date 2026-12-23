@@ -1,19 +1,24 @@
 ---
 name: aviato
-description: Make, change or check game character animations with Aviato, in 3D or 2D. Use it whenever someone wants a character to move (idle, walk, run, jump, attack, hit, death or any other clip), says that a motion looks weak, stiff, floaty or slides, works in a folder with a character.toml, wants sprites of a clip, or has a sprite sheet that trembles, even if they do not name Aviato. Not for animating web pages, interfaces or video.
+description: Make, change or check game animations with Aviato, in 3D or 2D, of a person, an animal, any other creature or an object. Use it whenever someone wants something in a game to move (idle, walk, run, flight, jump, attack, hit, death, a door, turret, vehicle, reload or pickup), says that a motion looks weak, stiff, floaty or slides, works in a folder with a character.toml, has a model without a skeleton, wants clips in Unreal or as sprites, or has a sprite sheet that trembles, even if they do not name Aviato. Not for animating web pages, interfaces or video.
 ---
 
 # Making an animation with Aviato
 
 A clip is a TOML file of named poses and timed keys. You write poses; the engine solves the joints. You are the animator: look at every result before you go on.
 
-`look`, `check`, `vary`, `rig`, `sprites`, `align` and `cut` exist as MCP tools and as commands (`aviato help`). `feedback`, `close_mark` and `guide` are MCP tools. The MCP tools show pictures directly. After a command, open the PNG it wrote.
+`look`, `check`, `vary`, `rig`, `joints`, `bind`, `sprites`, `align`, `cut`, `unreal`, `unreal_sprites` and `imported` exist as MCP tools and as commands (`aviato help`). `feedback`, `close_mark` and `guide` are MCP tools. The MCP tools show pictures directly. After a command, open the PNG it wrote.
 
 Read a topic only when the work needs it. Each is a file beside this one; without the files, call `guide` with the topic, or run `aviato guide <topic>`.
 
 | Topic | Read it when |
 | --- | --- |
-| [moves](references/moves.md) | you make a new 3D clip: recipes with timing and poses for a walk, run, strike, jump, hit, fall, idle, and a pose to start from |
+| [moves](references/moves.md) | you make a new 3D clip of a two-legged character: recipes with timing and poses for a walk, run, strike, jump, hit, fall, idle, and a pose to start from |
+| [creatures](references/creatures.md) | `character.toml` has `kind = "creature"`, or the body is not a person on two legs |
+| [objects](references/objects.md) | `kind = "object"`, or a door, machine, vehicle, weapon or pickup must move |
+| [details](references/details.md) | fingers, a grip, a face, speech or cloth matter |
+| [autorig](references/autorig.md) | the model has no skeleton, or a bad one |
+| [unreal](references/unreal.md) | clips or sprites go into Unreal Engine |
 | [sprites](references/sprites.md) | a clip must become sprites |
 | [parts](references/parts.md) | `character.toml` has `kind = "parts"`, or a 2D character is wanted |
 | [align](references/align.md) | ready-made sprites tremble or stand unevenly |
@@ -22,7 +27,7 @@ Read a topic only when the work needs it. Each is a file beside this one; withou
 
 If you have the MCP tools, start with `feedback`: the person's open marks, what they accepted and what they like. They may be watching in the Aviato window, so pass `note` to `look`: what you saw and what you changed, in their language. If a tool says that the person asked you to stop, stop.
 
-1. **Plan.** Run `rig` for the size of the model. Name the phases and the frame of each, for example ready 0, wind-up 7, hit 12, follow-through 14, ready 26. Start from the nearest clip of this character, or else from the recipe in `moves`.
+1. **Plan.** Run `rig`: it lists the bones, channels and size of this model. If its first bone is `body`, it is a creature or an object, with other channels than those below. Name the phases and the frame of each, for example ready 0, wind-up 7, hit 12, follow-through 14, ready 26. Start from the nearest clip of this character, or else from the recipe in `moves`.
 2. **Main poses only.** Write one key per phase, then `look`. Each pose must read as a silhouette. Do not add in-between keys until it does.
 3. **Look close.** `look` with `frames` for the two to four poses that matter most, twice as large. A raised arm can be inside the head, and a hand or the weapon inside the body or leg, while every check passes: nothing measures that, and on the small pictures you will miss it.
 4. **Timing.** Set what must hold in `[require]`, such as `hit_frame`. Let the wind-up take longer than the strike. Hold the end pose a few frames. Use `[lag]` so the arms, head and weapon trail the body.
@@ -39,6 +44,7 @@ Passing checks means nothing is broken. It does not mean that the motion looks a
 - Orange line: path of the weapon tip, or of what `hit_with` names, over the last five frames, one point per frame. It should follow an arc and not turn back on itself.
 - Green and blue marks, and `#` in the text: the right and the left foot stand on the ground.
 - Blue shape behind: the version before.
+- The sheet is too small for fingers, a face or a cape. After changing them ask for `zoom`: `face`, `hand_r`, `hand_l` or `cloth`.
 - A problem names its worst stretch of frames only. The same fault can be in other frames, so fix it in every key that shares the pose.
 
 ## Clip file
@@ -53,7 +59,8 @@ fps = 24
 [require]
 hit_frame = 12       # the striking part is fastest here, give or take one frame
 # hit_with = "foot_r" # what strikes, if not the weapon: any bone that `rig` lists, such as foot_r or hand_l
-# max_foot_slide, max_below_ground, max_reach_miss (model units), max_limb_turn (degrees per frame)
+# max_foot_slide, max_below_ground, max_reach_miss (model units), max_limb_turn (degrees per frame),
+# max_finger_bend, max_eye_turn (degrees), max_cloth_overlap (model units)
 
 [lag]                # frames by which a channel trails the body: any channel name
 arm_l = 1.0
@@ -79,7 +86,9 @@ A pose is the whole body: a channel that it leaves out is at rest there (arms do
 
 **Between keys** a channel follows a smooth curve that never goes past a key. Where its direction turns back, and at the first and last key of a clip that does not loop, its speed is zero. So a movement is fastest in the middle between two such keys, not on a key. To be fastest at the hit, the hit pose must be passed through: key the follow-through further along the same path one to three frames later.
 
-## Channels
+A key can also say how it goes on to the next: `ease = "linear"`, `"in"` (gathers speed, as in a fall), `"out"` (runs out of speed) or `"hold"` (stays, then jumps), or only for some channels, `ease = { hips = "in" }`.
+
+## Channels of a two-legged character
 
 Vectors are `[left, forward, up]`, so the character's right is negative. Turns are `[pitch, yaw, roll]` in degrees: positive bends forward, turns left, leans left.
 
@@ -134,6 +143,7 @@ channels = ["hips_turn.yaw", "chest.yaw"]
 - **Out of reach:** lower the hips, move them towards the foot, or shorten the step.
 - **Limb snaps round:** two keys are too far apart in too few frames. Add a frame or a key on the way.
 - **Weapon or hand below the ground:** the chest leans, see above. Or `[lag]` still carries it down after the body has stopped: lower its lag, and key it a little higher at the landing.
-- **Jump or step in the air:** raise the feet together with the hips. On landing, put the feet down first and let the hips sink after them.
+- **Jump or step in the air:** raise the feet together with the hips, or use `legs_hang` on a creature. On landing, put the feet down first and let the hips sink after them.
+- **Body comes through the cloth, or the cloth stretches:** the body moves too far in one frame there. Give it a frame more, or make the cloth stiffer. If it is crushed where nobody sees it, set `max_cloth_overlap`.
 - **Strike at the wrong frame:** a key stands on the hit and the motion slows into it. Read "Between keys". `hit_frame` allows one frame either way; when the person named an exact frame, read the frame that `check` prints. If it is too early, key the weapon one frame before the hit, only a little past the top of its path; if too late, shorten what follows the hit.
 - **Strike has no force:** "the strike is weak" means that the same limb moves almost as fast at another moment, often while it is lifted. Slow that part down or give the strike fewer frames. Then the hips should lead, then the chest, then the arm, and the body must move into the blow.

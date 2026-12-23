@@ -1,4 +1,5 @@
 use glam::{DMat3, DVec3};
+use serde::{Deserialize, Serialize};
 
 /// Converts an authored `[left, forward, up]` vector to engine space.
 pub fn authored(v: &[f64]) -> DVec3 {
@@ -46,25 +47,51 @@ pub fn two_bone(root: DVec3, target: DVec3, upper: f64, lower: f64, pole: DVec3)
     Limb { middle: root + u * along + bend * height, end: root + u * reach, missed_by: distance - reach }
 }
 
+/// How a value goes from one key to the next.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Ease {
+    /// Through the keys without a corner, and without going past them.
+    #[default]
+    Smooth,
+    /// At an even speed, as a motor turns.
+    Linear,
+    /// Faster and faster, as something falls or slams shut.
+    In,
+    /// Slower and slower, as something runs out of speed.
+    Out,
+    /// Stays, and jumps at the next key.
+    Hold,
+}
+
 /// Shape-preserving cubic interpolation (Fritsch-Carlson): it never overshoots
 /// a key, so a planted foot stays planted.
 pub struct Curve {
     frames: Vec<f64>,
     values: Vec<Vec<f64>>,
     slopes: Vec<Vec<f64>>,
+    eases: Vec<Ease>,
 }
 
 impl Curve {
-    /// `keys` must be sorted by frame, without duplicates. `period` makes the
-    /// curve repeat.
+    /// A smooth curve. `keys` must be sorted by frame, without duplicates. `period` makes it repeat.
     pub fn new(keys: &[(f64, Vec<f64>)], period: Option<f64>) -> Self {
+        let keys: Vec<_> = keys.iter().map(|(frame, value)| (*frame, value.clone(), Ease::Smooth)).collect();
+        Self::eased(&keys, period, None)
+    }
+
+    /// `advance` is how much the curve grows with every period.
+    pub fn eased(keys: &[(f64, Vec<f64>, Ease)], period: Option<f64>, advance: Option<&[f64]>) -> Self {
         let mut frames = Vec::new();
-        let mut values = Vec::new();
-        let shifts: &[f64] = if period.is_some() { &[-1.0, 0.0, 1.0] } else { &[0.0] };
+        let mut values: Vec<Vec<f64>> = Vec::new();
+        let mut eases = Vec::new();
+        let shifts: &[f64] = if period.is_some() { &[-1.0, 0.0, 1.0, 2.0] } else { &[0.0] };
         for shift in shifts {
-            for (frame, value) in keys {
+            for (frame, value, ease) in keys {
                 frames.push(frame + shift * period.unwrap_or(0.0));
-                values.push(value.clone());
+                let grown = |d: usize| shift * advance.map_or(0.0, |a| a[d]);
+                values.push(value.iter().enumerate().map(|(d, v)| v + grown(d)).collect());
+                eases.push(*ease);
             }
         }
         let n = frames.len();
@@ -82,7 +109,7 @@ impl Curve {
                 }
             }
         }
-        Self { frames, values, slopes }
+        Self { frames, values, slopes, eases }
     }
 
     pub fn at(&self, frame: f64) -> Vec<f64> {
@@ -93,6 +120,16 @@ impl Curve {
         let i = self.frames.partition_point(|f| *f <= frame).saturating_sub(1).min(n - 2);
         let h = self.frames[i + 1] - self.frames[i];
         let t = ((frame - self.frames[i]) / h).clamp(0.0, 1.0);
+        let share = match self.eases[i] {
+            Ease::Smooth => None,
+            Ease::Linear => Some(t),
+            Ease::In => Some(t * t),
+            Ease::Out => Some(t * (2.0 - t)),
+            Ease::Hold => Some(if t < 1.0 { 0.0 } else { 1.0 }),
+        };
+        if let Some(share) = share {
+            return self.values[i].iter().zip(&self.values[i + 1]).map(|(a, b)| a + (b - a) * share).collect();
+        }
         let (t2, t3) = (t * t, t * t * t);
         (0..self.values[i].len())
             .map(|d| {

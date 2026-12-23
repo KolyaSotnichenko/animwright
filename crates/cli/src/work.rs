@@ -4,19 +4,36 @@ use std::fmt::Write;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
+use aviato_core::object::Plan;
 use aviato_core::{Character, Clip, Report, Rig, check, search, solve};
 use aviato_project::VariantFile;
 use aviato_sprites::parts::is_puppet;
 use aviato_sprites::{Atlas, Job, Puppet, PuppetClip, PuppetReport, Settings, align, bake, cut};
-use aviato_view::{Renderer, View, closeup, overview, variants};
+use aviato_view::{Renderer, View, Zoom, closeup, overview, variants, zoomed};
+use glam::DVec3;
 use image::RgbImage;
 use serde_json::{Value, json};
 
 const SKILL: &str = include_str!("../../../skills/aviato/SKILL.md");
 
+pub const NOT_IMPORTED: &str =
+    "Unreal has not imported this export yet: run the aviato_*.py script of the folder there first";
+
+/// Prepares a folder of sprite sheets for Unreal and says what to do next.
+pub fn unreal_sprites(folder: &Path, to: Option<&str>) -> Result<String> {
+    let (script, sheets) = aviato_unreal::add_sprite_import(folder, to)?;
+    let sheets = sheets.join(", ");
+    Ok(format!("sheets: {sheets}\nIn Unreal, run {} (Tools > Execute Python Script).", script.display()))
+}
+
 /// The files that the skill refers to, for agents that cannot open them.
-const TOPICS: [(&str, &str); 4] = [
+const TOPICS: [(&str, &str); 9] = [
     ("moves", include_str!("../../../skills/aviato/references/moves.md")),
+    ("creatures", include_str!("../../../skills/aviato/references/creatures.md")),
+    ("objects", include_str!("../../../skills/aviato/references/objects.md")),
+    ("details", include_str!("../../../skills/aviato/references/details.md")),
+    ("autorig", include_str!("../../../skills/aviato/references/autorig.md")),
+    ("unreal", include_str!("../../../skills/aviato/references/unreal.md")),
     ("sprites", include_str!("../../../skills/aviato/references/sprites.md")),
     ("parts", include_str!("../../../skills/aviato/references/parts.md")),
     ("align", include_str!("../../../skills/aviato/references/align.md")),
@@ -75,9 +92,17 @@ impl Figure {
         }
     }
 
-    pub fn look(&self, path: &Path, before: Option<&Path>, side: View, frames: &[usize]) -> Result<Look> {
+    pub fn look(
+        &self,
+        path: &Path,
+        before: Option<&Path>,
+        side: View,
+        zoom: Option<Zoom>,
+        frames: &[usize],
+    ) -> Result<Look> {
         match self {
-            Self::Solid(rig) => look(rig, path, before, side, frames),
+            Self::Solid(rig) => look(rig, path, before, side, zoom, frames),
+            Self::Flat(_) if zoom.is_some() => bail!("a flat character has no close pictures, name up to four frames"),
             Self::Flat(puppet) => {
                 let clip = puppet.clip(path)?;
                 let motion = puppet.solve(&clip);
@@ -163,10 +188,80 @@ pub fn describe_rig(rig: &Rig) -> String {
             p.z
         );
     }
+    if let Some(plan) = &rig.object {
+        return describe_object(rig, plan);
+    }
+    if let Some(plan) = &rig.plan {
+        let name = |bone| rig.name(bone);
+        for part in &plan.parts {
+            let bones: Vec<&str> =
+                part.bones.iter().chain(part.paw.iter().map(|p| &p.bone)).map(|b| name(*b)).collect();
+            let kind = format!("{:?}", part.kind).to_lowercase();
+            let _ = writeln!(out, "{kind:<6} {:<14} on {:<12} {}", part.name, name(part.parent), bones.join(" "));
+        }
+        let channels: Vec<&str> = rig.channels.iter().map(|c| c.name.as_str()).collect();
+        let _ = write!(out, "size         {:.3}\nchannels     {}", rig.height, channels.join(" "));
+        return out;
+    }
     let _ = match &rig.weapon {
         Some(w) => write!(out, "weapon       length {:.3}", w.tip.distance(w.grip)),
         None => write!(out, "weapon       none"),
     };
+    for (row, title) in [("hand_r", "right hand"), ("hand_l", "left hand"), ("face", "face"), ("cloth", "cloth")] {
+        let of_row = || rig.channels.iter().filter(|c| c.row.as_deref() == Some(row));
+        let known: Vec<String> = of_row()
+            .filter(|c| !c.name.starts_with("shape_"))
+            .map(|c| if c.parts.is_empty() { c.name.clone() } else { format!("{} [{}]", c.name, c.parts.join(", ")) })
+            .collect();
+        if !known.is_empty() {
+            let _ = write!(out, "\n{title:<12} {}", known.join(", "));
+        }
+        let shapes: Vec<&str> = of_row().filter(|c| c.name.starts_with("shape_")).map(|c| c.name.as_str()).collect();
+        if !shapes.is_empty() {
+            let _ = write!(out, "\nshapes       {}", shapes.join(", "));
+        }
+    }
+    out
+}
+
+fn describe_object(rig: &Rig, plan: &Plan) -> String {
+    let show = |p: DVec3| format!("{:.3} {:.3} {:.3}", p.x, -p.y, p.z).replace("-0.000", "0.000");
+    let mut out = format!("size {:.3}. Everything below is [left, forward, up]\n", rig.height);
+    for piece in &plan.pieces {
+        let _ = write!(out, "{}  pivot {}", piece.name, show(piece.pivot));
+        if piece.low != piece.high {
+            // The front has the smallest y.
+            let (low, high) = (piece.low.with_y(piece.high.y), piece.high.with_y(piece.low.y));
+            let _ = write!(out, "  from {} to {}", show(low), show(high));
+        }
+        if let Some(parent) = piece.parent {
+            let _ = write!(out, "  on {}", plan.pieces[parent].name);
+        }
+        if let Some(aim) = piece.aim {
+            let _ = write!(out, "  aims at {}", plan.pieces[aim].name);
+        }
+        if let Some((path, _)) = &piece.track {
+            let _ = write!(out, "  {} links on a way of {:.3}", piece.bones.len(), path.length());
+        }
+        for (motor, what) in [(&piece.slide, "slides"), (&piece.turn, "turns"), (&piece.size, "grows")] {
+            let Some(motor) = motor else { continue };
+            let _ = write!(out, "\n    {what} with {}", motor.source(rig));
+            if let Some([low, high]) = motor.limits {
+                let _ = write!(out, ", {low} to {high}");
+            }
+        }
+        out.push('\n');
+    }
+    if !plan.others.is_empty() {
+        let others: Vec<String> = plan.others.iter().map(|(node, part)| format!("{node} ({part})")).collect();
+        let _ = writeln!(out, "nodes that are no part, and what they move with: {}", others.join(", "));
+    }
+    let channels: Vec<String> = rig
+        .channels
+        .iter()
+        .map(|c| if c.parts.is_empty() { c.name.clone() } else { format!("{} [{}]", c.name, c.parts.join(", ")) })
+        .collect();
+    let _ = write!(out, "channels: {}", channels.join(", "));
     out
 }
 
@@ -187,7 +282,7 @@ pub fn describe_report(clip: &Clip, rig: &Rig, report: &Report) -> String {
     }
     for i in report.issues() {
         let (from, to) = (i.frames.start(), i.frames.end());
-        let _ = write!(out, "\n     frames {from}-{to}: {} ({:.3}, limit {})", i.what, i.value, i.limit);
+        let _ = write!(out, "\n     frames {from}-{to}: {} ({:.3}, limit {:.3})", i.what, i.value, i.limit);
     }
     out
 }
@@ -209,15 +304,24 @@ pub struct Look {
     pub report: String,
 }
 
-pub fn look(rig: &Rig, path: &Path, before: Option<&Path>, side: View, frames: &[usize]) -> Result<Look> {
+pub fn look(
+    rig: &Rig,
+    path: &Path,
+    before: Option<&Path>,
+    side: View,
+    zoom: Option<Zoom>,
+    frames: &[usize],
+) -> Result<Look> {
     let clip = Clip::load(path, rig)?;
     let motion = solve(&clip, rig);
     let report = check(&clip, rig, &motion);
     let before = before.map(|path| Clip::load(path, rig)).transpose()?.map(|old| solve(&old, rig));
     let renderer = Renderer::new(rig)?;
-    let sheet = match frames {
-        [] => overview(&renderer, &clip, &motion, &report, before.as_ref(), side),
-        some => closeup(&renderer, &clip, &motion, &report, before.as_ref(), side, some),
+    let sheet = match (zoom, frames) {
+        (Some(zoom), frames) => zoomed(&renderer, &clip, &motion, &report, before.as_ref(), side, zoom, frames)
+            .map_err(anyhow::Error::msg)?,
+        (None, []) => overview(&renderer, &clip, &motion, &report, before.as_ref(), side),
+        (None, some) => closeup(&renderer, &clip, &motion, &report, before.as_ref(), side, some),
     };
     Ok(Look { sheet, report: describe_report(&clip, rig, &report) })
 }
@@ -227,7 +331,17 @@ pub fn side(name: Option<&str>) -> Result<View> {
     match name {
         None | Some("right") => Ok(View::Right),
         Some("left") => Ok(View::Left),
-        Some(other) => bail!("side must be right or left, not \"{other}\""),
+        Some("top") => Ok(View::Top),
+        Some(other) => bail!("side must be right, left or top, not \"{other}\""),
+    }
+}
+
+/// The part to look at closely.
+pub fn zoom(name: Option<&str>) -> Result<Option<Zoom>> {
+    let Some(name) = name else { return Ok(None) };
+    match Zoom::named(name) {
+        Some(zoom) => Ok(Some(zoom)),
+        None => bail!("zoom must be face, hand_r, hand_l or cloth, not \"{name}\""),
     }
 }
 
@@ -241,28 +355,48 @@ pub struct Varied {
 }
 
 /// Writes the kept variants as `1.toml`, `2.toml`... in `out`.
-pub fn vary(rig: &Rig, path: &Path, out: &Path, count: usize, keep: usize, seed: u64) -> Result<Varied> {
-    let clip = Clip::load(path, rig)?;
-    let found = search(&clip, rig, count, keep, seed)?;
-    let mut summary = format!("tried {}, {} met every requirement", found.tried, found.passed);
-    for (what, times) in &found.discarded {
+pub fn vary(figure: &Figure, path: &Path, out: &Path, count: usize, keep: usize, seed: u64) -> Result<Varied> {
+    // The names in [[vary]], and each kept variant as its values and its clip.
+    let names: Vec<String>;
+    let best: Vec<(Vec<f64>, String)>;
+    let (tried, passed, discarded);
+    let sheet: Option<RgbImage>;
+    match figure {
+        Figure::Solid(rig) => {
+            let clip = Clip::load(path, rig)?;
+            let found = search(&clip, rig, count, keep, seed)?;
+            (tried, passed, discarded) = (found.tried, found.passed, found.discarded);
+            names = clip.vary.iter().map(|v| v.name.clone()).collect();
+            let draw = || anyhow::Ok(variants(&Renderer::new(rig)?, &clip, &found.best));
+            sheet = (!found.best.is_empty()).then(draw).transpose()?;
+            best = found.best.into_iter().map(|v| Ok((v.values, v.clip.to_toml()?))).collect::<Result<_>>()?;
+        }
+        Figure::Flat(puppet) => {
+            let clip = puppet.clip(path)?;
+            let found = puppet.search(&clip, count, keep, seed)?;
+            (tried, passed, discarded) = (found.tried, found.passed, found.discarded);
+            names = clip.vary.iter().map(|v| v.name.clone()).collect();
+            sheet = (!found.best.is_empty()).then(|| puppet.variants(&clip, &found.best));
+            best = found.best.into_iter().map(|v| Ok((v.values, v.clip.to_toml()?))).collect::<Result<_>>()?;
+        }
+    }
+    let mut summary = format!("tried {tried}, {passed} met every requirement");
+    for (what, times) in &discarded {
         let _ = write!(summary, "\n     {times} discarded: {what}");
     }
-    if found.best.is_empty() {
+    if best.is_empty() {
         summary.push_str("\nnothing to choose from: change the ranges in [[vary]] or fix the poses first");
-        return Ok(Varied { items: vec![], tried: found.tried, passed: found.passed, sheet: None, summary });
+        return Ok(Varied { items: vec![], tried, passed, sheet: None, summary });
     }
     std::fs::create_dir_all(out).with_context(|| format!("cannot create {}", out.display()))?;
     let mut items = Vec::new();
-    for (i, variant) in found.best.iter().enumerate() {
+    for (i, (values, text)) in best.into_iter().enumerate() {
         let file: PathBuf = out.join(format!("{}.toml", i + 1));
-        std::fs::write(&file, variant.clip.to_toml()?).with_context(|| format!("cannot write {}", file.display()))?;
-        let values: Vec<(String, f64)> =
-            clip.vary.iter().zip(&variant.values).map(|(v, x)| (v.name.clone(), *x)).collect();
+        std::fs::write(&file, text).with_context(|| format!("cannot write {}", file.display()))?;
+        let values: Vec<(String, f64)> = names.iter().cloned().zip(values).collect();
         let listed: Vec<String> = values.iter().map(|(name, x)| format!("{name} {x:.2}")).collect();
         let _ = write!(summary, "\n#{}  {}  {}", i + 1, file.display(), listed.join("  "));
         items.push(VariantFile { file, values, rejected: None });
     }
-    let sheet = Some(variants(&Renderer::new(rig)?, &clip, &found.best));
-    Ok(Varied { items, tried: found.tried, passed: found.passed, sheet, summary })
+    Ok(Varied { items, tried, passed, sheet, summary })
 }

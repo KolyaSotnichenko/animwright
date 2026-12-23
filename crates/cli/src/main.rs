@@ -5,10 +5,11 @@ use anyhow::{Context, Result, bail};
 use aviato_agents::{Computer, Kind};
 use aviato_cli::carry::carry_set;
 use aviato_cli::work::{Figure, load_rig};
-use aviato_cli::{mcp, work};
+use aviato_cli::{body, mcp, work};
 use aviato_core::{Clip, Rig, solve};
 use aviato_project::{CHARACTER, Project};
-use aviato_view::View;
+use aviato_unreal::Options;
+use aviato_view::{View, Zoom};
 use serde_json::json;
 
 const HELP: &str = "\
@@ -16,10 +17,19 @@ aviato: check game animations written as text
 
   aviato rig <character.toml>                      show the bones found in a model
   aviato check <character.toml> <clip.toml>...     solve the clips and check them
-  aviato look <character.toml> <clip.toml> <out.png> [--before <old-clip.toml>] [--side left] [--frames 7,12]
+  aviato look <character.toml> <clip.toml> <out.png> [--before <old-clip.toml>] [--side left|top] [--frames 7,12]
+                                                   [--zoom face|hand_r|hand_l|cloth]
                                                    draw what the motion looks like
   aviato vary <character.toml> <clip.toml> <out-folder> [--count 300] [--keep 6] [--seed 1]
                                                    try variants of the [[vary]] section
+  aviato unreal <character.toml> <out-folder> [<clip.toml>...] [--to /Game/Folder] [--skeleton /Game/Path]
+                                                   write accepted clips for Unreal Engine, with an import script
+  aviato unreal-sprites <folder> [--to /Game/Folder]
+                                                   add an Unreal import script to a folder of sprite sheets
+  aviato imported <out-folder>                     what Unreal made of them, after the script has run
+  aviato joints <model.glb | model.rig.toml> <out.png> [--kind creature] [--guess] [--near hand_l]
+                                                   mark the joints of a model without a skeleton
+  aviato bind <model.rig.toml> <out.png>           give it the skeleton and show test poses
   aviato sprites <character.toml> <clip.toml> [<out-folder>]
                                                    draw the clip as sprites, as sprites.toml beside the character says
   aviato align <job.toml> [<out-folder>]           put ready-made sprites in line
@@ -27,7 +37,7 @@ aviato: check game animations written as text
                                                    make a 2D character of parts from a 3D model
   aviato carry <character.toml> <other/character.toml>
                                                    take all clips to another character and check them there
-  aviato guide [moves|sprites|parts|align]         how to write a clip, for agents
+  aviato guide [<topic>]                           how to write a clip, for agents; it lists its topics
   aviato connect [claude|codex|cursor|gemini|vscode]
                                                    make agents start this program and know the guide; all that are
                                                    found on this computer, or only the one named
@@ -38,6 +48,8 @@ aviato: check game animations written as text
 `sprites` and `align` write a PNG and a JSON. Add --sheet <out.png> to see them with numbers and the ground.
 Add --json to `check` for machine-readable output, with every measured value.
 `vary` writes sheet.png with one row per variant, and each variant as a clip.
+`unreal` takes every accepted clip if none is named. --drafts also takes clips that are not accepted,
+--no-root-motion keeps the travel of the body in the hips.
 `check` exits with 1 when any clip has a problem, 2 when a file cannot be used.";
 
 fn main() -> ExitCode {
@@ -55,8 +67,23 @@ fn run() -> Result<bool> {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     let json = args.iter().any(|a| a == "--json");
     args.retain(|a| a != "--json");
+    let mut flag = |name: &str| {
+        let count = args.len();
+        args.retain(|a| a != name);
+        args.len() < count
+    };
+    let (drafts, still_root, guess) = (flag("--drafts"), flag("--no-root-motion"), flag("--guess"));
+    let for_unreal = Options {
+        to: option(&mut args, "--to")?,
+        skeleton: option(&mut args, "--skeleton")?,
+        root_motion: !still_root,
+        drafts,
+    };
+    let kind = body::kind(option(&mut args, "--kind")?.as_deref())?;
+    let near = option(&mut args, "--near")?;
     let before = option(&mut args, "--before")?.map(PathBuf::from);
     let side = work::side(option(&mut args, "--side")?.as_deref())?;
+    let zoom = work::zoom(option(&mut args, "--zoom")?.as_deref())?;
     let frames = match option(&mut args, "--frames")? {
         Some(list) => list
             .split(',')
@@ -86,11 +113,24 @@ fn run() -> Result<bool> {
             return check_all(&Figure::load(character)?, clips, json);
         }
         (Some("look"), [character, clip, out]) => {
-            look(&Figure::load(character)?, clip, out, before.as_deref(), side, &frames)?
+            look(&Figure::load(character)?, clip, out, before.as_deref(), side, zoom, &frames)?
         }
         (Some("vary"), [character, clip, out]) => {
-            return vary(&load_rig(character)?, clip, out, count as usize, keep as usize, seed);
+            return vary(&Figure::load(character)?, clip, out, count as usize, keep as usize, seed);
         }
+        (Some("unreal"), [character, out, clips @ ..]) => {
+            println!("{}", aviato_unreal::export(character, clips, out, &for_unreal)?.summary());
+        }
+        (Some("unreal-sprites"), [folder]) => {
+            println!("{}", work::unreal_sprites(folder, for_unreal.to.as_deref())?);
+        }
+        (Some("imported"), [out]) => {
+            let Some((passed, found)) = aviato_unreal::result(out)? else { bail!("{}", work::NOT_IMPORTED) };
+            println!("{found}");
+            return Ok(passed);
+        }
+        (Some("joints"), [model, out]) => show_body(body::joints(model, kind, guess, near.as_deref())?, out)?,
+        (Some("bind"), [model, out]) => show_body(body::bind(model)?, out)?,
         (Some("sprites"), [character, clip, out @ ..]) if out.len() < 2 => {
             show(&work::sprites(character, clip, out.first().map(PathBuf::as_path))?, &sheet)?;
         }
@@ -160,10 +200,24 @@ fn check_all(figure: &Figure, clips: &[PathBuf], as_json: bool) -> Result<bool> 
     Ok(passed)
 }
 
-fn look(figure: &Figure, clip: &Path, out: &Path, before: Option<&Path>, side: View, frames: &[usize]) -> Result<()> {
-    let look = figure.look(clip, before, side, frames)?;
+fn look(
+    figure: &Figure,
+    clip: &Path,
+    out: &Path,
+    before: Option<&Path>,
+    side: View,
+    zoom: Option<Zoom>,
+    frames: &[usize],
+) -> Result<()> {
+    let look = figure.look(clip, before, side, zoom, frames)?;
     look.sheet.save(out).with_context(|| format!("cannot write {}", out.display()))?;
     println!("{}\n{}", look.report, out.display());
+    Ok(())
+}
+
+fn show_body(picture: body::Picture, out: &Path) -> Result<()> {
+    picture.image.save(out).with_context(|| format!("cannot write {}", out.display()))?;
+    println!("{}\n{}", picture.text, out.display());
     Ok(())
 }
 
@@ -177,8 +231,8 @@ fn show(look: &work::Look, sheet: &Option<PathBuf>) -> Result<()> {
     Ok(())
 }
 
-fn vary(rig: &Rig, clip: &Path, out: &Path, count: usize, keep: usize, seed: u64) -> Result<bool> {
-    let varied = work::vary(rig, clip, out, count, keep, seed)?;
+fn vary(figure: &Figure, clip: &Path, out: &Path, count: usize, keep: usize, seed: u64) -> Result<bool> {
+    let varied = work::vary(figure, clip, out, count, keep, seed)?;
     println!("{}", varied.summary);
     let Some(sheet) = varied.sheet else { return Ok(false) };
     let path = out.join("sheet.png");

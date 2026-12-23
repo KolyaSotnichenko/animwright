@@ -121,22 +121,43 @@ dependencies = [
 ]
 
 [[package]]
+name = "aviato-autorig"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "aviato-core",
+ "aviato-view",
+ "glam",
+ "gltf",
+ "image",
+ "rayon",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toml 0.9.12+spec-1.1.0",
+]
+
+[[package]]
 name = "aviato-cli"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "aviato-agents",
+ "aviato-autorig",
  "aviato-core",
  "aviato-project",
  "aviato-sprites",
+ "aviato-unreal",
  "aviato-view",
  "base64 0.22.1",
+ "glam",
  "image",
  "rmcp",
  "serde",
  "serde_json",
  "tempfile",
  "tokio",
+ "toml 0.9.12+spec-1.1.0",
 ]
 
 [[package]]
@@ -177,6 +198,19 @@ dependencies = [
  "serde_json",
  "tempfile",
  "toml 0.9.12+spec-1.1.0",
+]
+
+[[package]]
+name = "aviato-unreal"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "aviato-core",
+ "aviato-project",
+ "glam",
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

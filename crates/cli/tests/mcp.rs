@@ -85,7 +85,9 @@ fn an_agent_can_look_check_and_vary() {
     let tools = agent.ask("tools/list", json!({}));
     let mut names: Vec<_> = tools["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
     names.sort_unstable();
-    assert_eq!(names, ["align", "check", "close_mark", "cut", "feedback", "guide", "look", "rig", "sprites", "vary"]);
+    let expected =
+        "align bind check close_mark cut feedback guide imported joints look rig sprites unreal unreal_sprites vary";
+    assert_eq!(names.join(" "), expected);
 
     let look = agent.call("look", json!({"character": "character.toml", "clip": "attack.toml"}));
     assert_eq!(look["isError"], false);
@@ -128,6 +130,17 @@ fn an_agent_makes_sprites_and_a_character_of_parts() {
     std::fs::write(folder.path().join("flat/nod.toml"), clip).unwrap();
     let look = agent.call("look", json!({"character": "flat/character.toml", "clip": "flat/nod.toml"}));
     assert!(text(&look, 1).starts_with("ok   nod"), "{look}");
+    let ranges = "[[vary]]\nname = \"deep\"\nchange = \"add\"\nrange = [-10, 30]\nkeys = [8]\nchannels = [\"head\"]\n";
+    std::fs::write(folder.path().join("flat/nod.toml"), format!("{clip}{ranges}")).unwrap();
+    let out = folder.path().join("tries");
+    let vary = agent.call(
+        "vary",
+        json!({"character": "flat/character.toml", "clip": "flat/nod.toml", "out": out, "count": 20, "keep": 2}),
+    );
+    assert_eq!(vary["content"][0]["type"], "image", "{vary}");
+    assert!(out.join("1.toml").exists() && out.join("2.toml").exists());
+    let project = Project::open(&folder.path().join("flat")).unwrap();
+    assert_eq!(project.variants("nod.toml").unwrap().unwrap().items.len(), 2);
     std::fs::write(folder.path().join("flat/nod.toml"), clip.replace("head", "tail")).unwrap();
     let wrong = agent.call("look", json!({"character": "flat/character.toml", "clip": "flat/nod.toml"}));
     assert!(wrong["isError"] == true && text(&wrong, 0).contains("no \"tail\""), "{wrong}");
@@ -145,7 +158,7 @@ fn a_mistake_is_explained_and_the_server_keeps_running() {
     assert!(moves["content"][0]["text"].as_str().unwrap().starts_with("# Recipes for moves"));
     let unknown = agent.call("guide", json!({"topic": "dance"}));
     assert_eq!(unknown["isError"], true);
-    assert!(unknown["content"][0]["text"].as_str().unwrap().contains("moves, sprites, parts, align"));
+    assert!(unknown["content"][0]["text"].as_str().unwrap().contains("moves, creatures, objects"));
 }
 
 #[test]
@@ -174,4 +187,32 @@ fn an_agent_reads_and_closes_the_marks_of_the_person() {
     assert!(text.contains("mark 1: attack.toml, frame 12 (hit), hand_r: reach further"), "{text}");
     agent.call("close_mark", json!({"character": "character.toml", "id": 1, "answer": "reaches"}));
     assert_eq!(project.marks().unwrap()[0].answer.as_deref(), Some("reaches"));
+}
+
+#[test]
+fn an_agent_gives_a_skeleton_to_a_model() {
+    let folder = tempfile::tempdir().unwrap();
+    std::fs::copy(Path::new(EXAMPLE).join("Knight.glb"), folder.path().join("hero.glb")).unwrap();
+    std::fs::write(
+        folder.path().join("hero.rig.toml"),
+        "model = \"hero.glb\"\noutput = \"hero-rigged.glb\"\nreplace_skeleton = true\n\
+         hide = [\"1H_Sword\", \"1H_Sword_Offhand\", \"2H_Sword\", \"Badge_Shield\", \"Rectangle_Shield\", \
+         \"Round_Shield\", \"Spike_Shield\"]\n",
+    )
+    .unwrap();
+    let (mut agent, _) = Agent::connect_in(folder.path());
+    let text = |answer: &Value| answer["content"][1]["text"].as_str().unwrap().to_owned();
+
+    let joints = agent.call("joints", json!({"model": "hero.glb"}));
+    assert_eq!(joints["content"][0]["mimeType"], "image/jpeg");
+    assert!(text(&joints).contains("not marked yet: hips"), "{joints}");
+    assert_eq!(agent.call("bind", json!({"rig": "hero.rig.toml"}))["isError"], true);
+    let joints = agent.call("joints", json!({"model": "hero.glb", "guess": true, "near": "hand_l"}));
+    assert!(text(&joints).contains("go on with `bind`"), "{}", text(&joints));
+
+    let bind = agent.call("bind", json!({"rig": "hero.rig.toml"}));
+    assert_eq!(bind["content"][0]["mimeType"], "image/jpeg");
+    assert!(text(&bind).contains("can be animated now"), "{}", text(&bind));
+    let rig = agent.call("rig", json!({"character": "character.toml"}));
+    assert!(rig["content"][0]["text"].as_str().unwrap().contains("upperarm_l"), "{rig}");
 }

@@ -1,0 +1,90 @@
+name = "roar"
+frames = 48
+fps = 24
+
+[trail]
+tail = 2.0
+wing_l = 1.0
+wing_r = 1.0
+
+[lag]
+head = 1.0
+
+[pose.rest]
+body = [0, 0, -0.08]
+body_turn = [4, 0, 0]
+wing_l = [-12, -20, 0]
+wing_r = [-12, -20, 0]
+tail = [10, 14, 0]
+leg_l = [0.05, 0.12, 0]
+leg_r = [-0.05, -0.12, 0]
+
+[[key]]
+frame = 0
+pose = "rest"
+phase = "ready"
+
+[[key]]
+frame = 12
+pose = "rest"
+phase = "breath in"
+[key.set]
+body = [0, -0.12, -0.2]
+body_turn = [-4, 0, 0]
+spine = [-12, 0, 0]
+neck = [-20, 0, 0]
+head = [34, 0, 0]
+wing_l = [-30, -45, 0]
+wing_r = [-30, -45, 0]
+tail = [34, -14, 0]
+
+[[key]]
+frame = 18
+pose = "rest"
+phase = "roar"
+[key.set]
+body = [0, 0.14, -0.16]
+body_turn = [12, 0, 0]
+spine = [10, 0, 0]
+neck = [22, 0, 0]
+head = [-36, 0, 0]
+wing_l = [8, 30, 0]
+wing_r = [8, 30, 0]
+wing_l_curl = [24, 20, 0]
+wing_r_curl = [24, 20, 0]
+tail = [26, 10, 0]
+
+[[key]]
+frame = 24
+pose = "rest"
+[key.set]
+body = [0, 0.15, -0.17]
+body_turn = [13, 3, 0]
+spine = [10, 3, 0]
+neck = [24, 9, 0]
+head = [-38, 6, 5]
+wing_l = [4, 32, 0]
+wing_r = [4, 32, 0]
+wing_l_curl = [20, 22, 0]
+wing_r_curl = [20, 22, 0]
+tail = [28, -18, 0]
+
+[[key]]
+frame = 30
+pose = "rest"
+[key.set]
+body = [0, 0.15, -0.17]
+body_turn = [13, -3, 0]
+spine = [10, -3, 0]
+neck = [24, -9, 0]
+head = [-38, -6, -5]
+wing_l = [8, 30, 0]
+wing_r = [8, 30, 0]
+wing_l_curl = [24, 20, 0]
+wing_r_curl = [24, 20, 0]
+tail = [28, 16, 0]
+
+[[key]]
+frame = 48
+pose = "rest"
+phase = "ready"

@@ -2,7 +2,7 @@ mod sprite;
 
 use anyhow::{Context, Result};
 use aviato_core::solve::Frame;
-use aviato_core::{Motion, Rig};
+use aviato_core::{Bone, Motion, Rig, Side};
 use glam::DVec3;
 use image::{Rgb, RgbImage};
 
@@ -12,7 +12,39 @@ pub enum View {
     /// From the character's right, where the weapon is.
     Right,
     Left,
+    /// From above, with the front at the bottom.
+    Top,
     ThreeQuarter,
+    Back,
+}
+
+/// A part of the character that a picture is about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Zoom {
+    Face,
+    Hand(Side),
+    Cloth,
+}
+
+impl Zoom {
+    pub fn named(name: &str) -> Option<Self> {
+        Some(match name {
+            "face" => Self::Face,
+            "hand_r" => Self::Hand(Side::Right),
+            "hand_l" => Self::Hand(Side::Left),
+            "cloth" => Self::Cloth,
+            _ => return None,
+        })
+    }
+
+    /// The row of the timeline with the channels of this part.
+    pub fn row(self) -> String {
+        match self {
+            Self::Face => "face".into(),
+            Self::Hand(side) => format!("hand_{}", side.suffix()),
+            Self::Cloth => "cloth".into(),
+        }
+    }
 }
 
 impl View {
@@ -21,7 +53,9 @@ impl View {
             View::Front => "front",
             View::Right => "from right",
             View::Left => "from left",
+            View::Top => "from above",
             View::ThreeQuarter => "3/4",
+            View::Back => "from behind",
         }
     }
 
@@ -31,7 +65,9 @@ impl View {
             View::Front => axes(0.0, 8.0),
             View::Right => axes(90.0, 8.0),
             View::Left => axes(-90.0, 8.0),
+            View::Top => axes(0.0, 89.0),
             View::ThreeQuarter => axes(38.0, 20.0),
+            View::Back => axes(160.0, 8.0),
         }
     }
 }
@@ -53,6 +89,8 @@ pub struct Framing {
     axes: [DVec3; 3],
     center: [f64; 2],
     size: f64,
+    /// What a close picture is about. It is drawn alone: no ground, and nothing that would stand in front.
+    only: Option<Zoom>,
     light: DVec3,
 }
 
@@ -109,12 +147,47 @@ impl<'a> Renderer<'a> {
         for frame in motions.iter().flat_map(|m| &m.frames) {
             for (bone, points) in &self.rig.surface {
                 let placed = &frame.bones[bone];
-                points.iter().for_each(|p| include(placed.position + placed.turn * (*p - self.rig.joints[bone])));
+                points.iter().for_each(|p| include(placed.carry(*p - self.rig.joints[bone])));
             }
             frame.weapon_tip.into_iter().for_each(&mut include);
         }
         let size = (high[0] - low[0]).max(high[1] - low[1]) * 1.08;
-        Framing { axes, center: [(low[0] + high[0]) / 2.0, (low[1] + high[1]) / 2.0], size, light: light() }
+        Framing { axes, center: [(low[0] + high[0]) / 2.0, (low[1] + high[1]) / 2.0], size, light: light(), only: None }
+    }
+
+    /// A picture that moves with the face or the hand. A hand is seen on the palm, or from the thumb's side.
+    pub fn close(&self, zoom: Zoom, frame: &Frame, second: bool) -> Option<Framing> {
+        let rig = self.rig;
+        let (bone, center, back, up, size) = match zoom {
+            Zoom::Cloth => return None,
+            Zoom::Face => {
+                let skin = rig.surface.get(&Bone::Head)?;
+                let (low, high) = skin.iter().fold((f64::INFINITY, 0.0), |(a, b), p| (p.z.min(a), p.z.max(b)));
+                let size = high - low;
+                let eyes = rig.details.face.as_ref().and_then(|f| f.eyes.first()).map(|e| rig.joints[&e.1].z);
+                let center =
+                    DVec3::new(0.0, rig.joints[&Bone::Head].y, eyes.map_or(low + size * 0.5, |z| z - size * 0.07));
+                let angle: f64 = if second { 50.0 } else { 0.0 };
+                let (s, c) = angle.to_radians().sin_cos();
+                (Bone::Head, center, DVec3::new(-s, -c, 0.05), DVec3::Z, size * 0.92)
+            }
+            Zoom::Hand(side) => {
+                let hand = rig.details.hands.iter().find(|h| h.side == side)?;
+                let wrist = rig.joints[&Bone::Hand(side)];
+                let far = hand.fingers.iter().map(|f| f.tip.distance(wrist)).fold(0.0, f64::max);
+                let back =
+                    if second { hand.thumb_side() + hand.palm * 0.35 } else { hand.palm + hand.thumb_side() * 0.2 };
+                (Bone::Hand(side), wrist + hand.ahead * far * 0.5, back, hand.ahead, far * 1.5)
+            }
+        };
+        let placed = &frame.bones[&bone];
+        let back = (placed.turn * back).normalize();
+        let right = (placed.turn * up).cross(back).normalize();
+        let axes = [right, back.cross(right), back];
+        let center = placed.position + placed.turn * (center - rig.joints[&bone]);
+        // Lit from the viewer's shoulder, so that nothing important is in the dark.
+        let light = (back + axes[1] * 0.6 - right * 0.7).normalize();
+        Some(Framing { axes, center: [axes[0].dot(center), axes[1].dot(center)], size, light, only: Some(zoom) })
     }
 
     /// Draws one frame. `ghost` is another version, shown as a blue shape behind.
@@ -122,7 +195,9 @@ impl<'a> Renderer<'a> {
         let size = pixels * SMOOTH;
         let mut canvas = self.ground(framing, size);
         let points = self.skin(frame);
-        self.shadow(framing, &points, &mut canvas);
+        if framing.only.is_none() {
+            self.shadow(framing, &points, &mut canvas);
+        }
         if let Some(ghost) = ghost {
             let mut other =
                 Canvas { size, color: vec![GHOST; size * size], depth: vec![f64::NEG_INFINITY; size * size] };
@@ -138,25 +213,52 @@ impl<'a> Renderer<'a> {
     }
 
     fn skin(&self, frame: &Frame) -> Vec<DVec3> {
+        let mut rest: Vec<DVec3> = self.rig.mesh.vertices.iter().map(|v| v.position).collect();
+        for (shape, weight) in self.rig.mesh.shapes.iter().zip(&frame.shapes).filter(|(_, w)| **w != 0.0) {
+            shape.moves.iter().for_each(|(i, by)| rest[*i as usize] += *by * *weight);
+        }
         self.rig
             .mesh
             .vertices
             .iter()
-            .map(|v| {
+            .zip(rest)
+            .map(|(v, rest)| {
                 v.weights
                     .iter()
                     .map(|(bone, weight)| {
                         let placed = &frame.bones[bone];
-                        (placed.position + placed.turn * (v.position - self.rig.joints[bone])) * *weight
+                        placed.carry(rest - self.rig.joints[bone]) * *weight
                     })
                     .sum()
             })
             .collect()
     }
 
+    /// The vertices that belong in a close picture: the hand with what it holds, or the head.
+    fn shown(&self, zoom: Zoom) -> Vec<bool> {
+        let rig = self.rig;
+        let top = match zoom {
+            Zoom::Face => Bone::Head,
+            Zoom::Hand(side) => Bone::Hand(side),
+            Zoom::Cloth => return vec![true; rig.mesh.vertices.len()],
+        };
+        let mut bones = vec![top];
+        for bone in &rig.bones {
+            if bone.parent.is_some_and(|p| bones.contains(&p)) {
+                bones.push(bone.bone);
+            }
+        }
+        // The neck and the forearm show how the part is turned.
+        bones.extend(rig.bones.iter().find(|b| b.bone == top).and_then(|b| b.parent).filter(|_| top != Bone::Head));
+        rig.mesh.vertices.iter().map(|v| v.weights.iter().any(|(b, w)| *w > 0.2 && bones.contains(b))).collect()
+    }
+
     fn ground(&self, framing: &Framing, size: usize) -> Canvas {
         let [right, up, back] = framing.axes;
         let mut color = vec![BACKGROUND; size * size];
+        if framing.only.is_some() {
+            return Canvas { size, color, depth: vec![f64::NEG_INFINITY; size * size] };
+        }
         let grid = self.rig.height / 4.0;
         for y in 0..size {
             for x in 0..size {
@@ -192,7 +294,11 @@ impl<'a> Renderer<'a> {
         let light = framing.light;
         let flat: Vec<[f64; 3]> = points.iter().map(|p| framing.project(*p)).collect();
         let Canvas { size, color, depth } = canvas;
+        let shown = framing.only.map(|zoom| self.shown(zoom));
         for t in &self.rig.mesh.triangles {
+            if shown.as_ref().is_some_and(|s| !s[t.vertices[0]]) {
+                continue;
+            }
             let [a, b, c] = t.vertices;
             let mut normal = (points[b] - points[a]).cross(points[c] - points[a]).normalize_or(DVec3::Z);
             if normal.dot(framing.axes[2]) < 0.0 {
@@ -242,8 +348,9 @@ impl Canvas {
     }
 }
 
-/// Calls `plot(pixel, depth, weights)` for every pixel inside the triangle.
-fn fill(t: [[f64; 3]; 3], size: usize, mut plot: impl FnMut(usize, f64, [f64; 3])) {
+/// Calls `plot(pixel, depth, weights)` for every pixel of a square picture inside the triangle.
+/// Corners are 0 to 1 from the top left, with their depth.
+pub fn fill(t: [[f64; 3]; 3], size: usize, mut plot: impl FnMut(usize, f64, [f64; 3])) {
     let s = size as f64;
     let [a, b, c] = t.map(|p| [p[0] * s, p[1] * s, p[2]]);
     let area = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);

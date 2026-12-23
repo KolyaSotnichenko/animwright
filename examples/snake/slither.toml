@@ -1,0 +1,43 @@
+name = "slither"
+frames = 24
+fps = 24
+loop = true
+in_place = true
+
+# The bend runs from the head to the tail: each bone of the tail comes 2 frames after the one before
+# it, and each bone of the neck, counted from the body forward, 2 frames sooner.
+[trail]
+tail = 2.0
+neck = -2.0
+
+[lag]
+tail = 2.0
+head = -8.0
+
+[[key]]
+frame = 0
+[key.set]
+body_turn = [0, 0, 0]
+tail = [0, 270, 0]
+neck = [0, -70, 0]
+head = [0, -20, 0]
+
+[[key]]
+frame = 6
+[key.set]
+body_turn = [0, -38, 0]
+body = [0.1, 0, 0]
+
+[[key]]
+frame = 12
+[key.set]
+body_turn = [0, 0, 0]
+tail = [0, -270, 0]
+neck = [0, 70, 0]
+head = [0, 20, 0]
+
+[[key]]
+frame = 18
+[key.set]
+body_turn = [0, 38, 0]
+body = [-0.1, 0, 0]

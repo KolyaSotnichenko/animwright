@@ -2,4 +2,8 @@
 model = "Knight.glb"
 weapon = "1H_Sword"
 hide = ["1H_Sword_Offhand", "2H_Sword", "Badge_Shield", "Rectangle_Shield", "Round_Shield", "Spike_Shield", "Icosphere"]
-loose = ["Knight_Cape"]
+
+[[cloth]]
+name = "cape"
+mesh = "Knight_Cape"
+stiffness = 0.35

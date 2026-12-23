@@ -1,0 +1,3 @@
+# Snake made for this project, CC0 1.0.
+kind = "creature"
+model = "Snake.glb"

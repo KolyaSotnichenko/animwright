@@ -1,0 +1,64 @@
+name = "strike"
+frames = 32
+fps = 24
+
+[require]
+hit_frame = 13
+hit_with = "head"
+
+[lag]
+tail = 1.0
+
+[pose.raised]
+body = [0, 0, 0.05]
+neck = [-75, 0, 0]
+neck_curl = [-35, 0, 0]
+head = [70, 0, 0]
+tail = [0, 150, 0]
+tail_curl = [0, 260, 0]
+
+[[key]]
+frame = 0
+pose = "raised"
+phase = "ready"
+
+[[key]]
+frame = 9
+pose = "raised"
+phase = "wind-up"
+[key.set]
+body = [0, -0.15, 0.08]
+neck = [-105, 0, 0]
+neck_curl = [-60, 0, 0]
+head = [98, 0, 0]
+tail = [0, 170, 0]
+tail_curl = [0, 300, 0]
+
+[[key]]
+frame = 14
+pose = "raised"
+phase = "hit"
+[key.set]
+body = [0, 0.75, 0.02]
+neck = [-14, 0, 0]
+neck_curl = [26, 0, 0]
+head = [6, 0, 0]
+tail = [0, 50, 0]
+tail_curl = [0, 150, 0]
+
+[[key]]
+frame = 17
+pose = "raised"
+phase = "follow-through"
+[key.set]
+body = [0, 0.8, 0.01]
+neck = [-10, 0, 0]
+neck_curl = [24, 0, 0]
+head = [8, 0, 0]
+tail = [0, 40, 0]
+tail_curl = [0, 130, 0]
+
+[[key]]
+frame = 32
+pose = "raised"
+phase = "ready"

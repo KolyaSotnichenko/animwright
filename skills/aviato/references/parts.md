@@ -1,6 +1,6 @@
 # 2D characters made of parts
 
-A `character.toml` with `kind = "parts"` describes pictures instead of a model. `cut` makes one from a two-legged 3D model. `rig`, `look`, `check` and `sprites` work with it as usual; `vary` does not yet. All places are in pixels of one common drawing of the figure at rest, x to the right and y down:
+A `character.toml` with `kind = "parts"` describes pictures instead of a model. `cut` makes one from a two-legged 3D model. `rig`, `look`, `check`, `vary` and `sprites` work with it as usual. All places are in pixels of one common drawing of the figure at rest, x to the right and y down:
 
 ```toml
 kind = "parts"
@@ -30,5 +30,7 @@ Its clips have the same poses, keys, phases, `[lag]`, `loop` and `in_place`, but
 | a part | Its turn in degrees, clockwise, relative to its parent. Or `{ turn = 20, move = [right, up], scale = [1, 1], over = "head", image = "open" }`. `over` and `under` put it in front of or behind another part; they and `image` hold until the next key |
 | a limb | `[right, up]` from where its end is at rest. Keep it equal between keys to keep the foot planted |
 | `root` | `[right, up]` of the whole figure, but limbs stay where they are put, so for a jump raise them too |
+
+In `[[vary]]` the channels are `head.turn`, `head.right`, `head.up`, `head.width`, `head.height` for a part, and `leg_r.right`, `leg_r.up` for a limb or `root`.
 
 In `[require]`: `hit_frame` with `hit_with = "a part"`, `max_slide`, `max_below_ground`, `max_reach_miss` (pixels) and `max_turn` (degrees per frame).
