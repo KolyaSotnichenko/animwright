@@ -1,3 +1,4 @@
 # Piranha from the Animal Pack Vol. 2 by Quaternius (quaternius.com), CC0 1.0. Converted to GLB, without its animations.
 kind = "creature"
 model = "Piranha.glb"
+scale = 0.03

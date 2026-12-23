@@ -13,15 +13,15 @@ tail = 1.0
 head = 0.5
 
 [pose.stance]
-body = [0, 0, -0.2]
+body = [0.0, 0.0, -0.034]
 body_turn = [2, 0, 0]
 neck = [16, 0, 0]
 head = [-10, 0, 0]
 tail = [-10, 0, 0]
-leg_front_l = [0, 0.25, 0]
-leg_front_r = [0, -0.15, 0]
-leg_back_l = [0, 0, 0]
-leg_back_r = [0, 0.4, 0]
+leg_front_l = [0.0, 0.0425, 0.0]
+leg_front_r = [0.0, -0.0255, 0.0]
+leg_back_l = [0.0, 0.0, 0.0]
+leg_back_r = [0.0, 0.068, 0.0]
 
 [[key]]
 frame = 0
@@ -33,7 +33,7 @@ frame = 8
 pose = "stance"
 phase = "wind-up"
 [key.set]
-body = [0, -0.5, -0.42]
+body = [0.0, -0.085, -0.0714]
 body_turn = [5, 0, 0]
 spine = [-4, 0, 0]
 neck = [-14, 0, 0]
@@ -43,9 +43,9 @@ tail = [-22, 0, 0]
 [[key]]
 frame = 10
 [key.set]
-leg_front_l = [0, 0.75, 0.45]
+leg_front_l = [0.0, 0.1275, 0.0765]
 leg_front_l_turn = [35, 0]
-leg_front_r = [0, -0.15, 0]
+leg_front_r = [0.0, -0.0255, 0.0]
 leg_front_r_turn = [0, 0]
 
 [[key]]
@@ -53,13 +53,13 @@ frame = 12
 pose = "stance"
 phase = "hit"
 [key.set]
-body = [0, 0.75, -0.32]
+body = [0.0, 0.1275, -0.0544]
 body_turn = [-2, 0, -4]
 spine = [0, 0, -3]
 neck = [28, -8, 0]
 head = [-20, 0, -10]
 tail = [14, 0, 0]
-leg_front_l = [0, 1.25, 0]
+leg_front_l = [0.0, 0.2125, 0.0]
 leg_front_r_turn = [30, 0]
 leg_back_l_turn = [28, 0]
 leg_back_r_turn = [22, 0]
@@ -69,13 +69,13 @@ frame = 16
 pose = "stance"
 phase = "shake"
 [key.set]
-body = [0, 0.82, -0.42]
+body = [0.0, 0.1394, -0.0714]
 body_turn = [2, 0, 2]
 spine = [2, 1, 2]
 neck = [34, 1, 0]
 head = [-14, 6, 12]
 tail = [10, 12, 0]
-leg_front_l = [0, 1.25, 0]
+leg_front_l = [0.0, 0.2125, 0.0]
 leg_front_r_turn = [30, 0]
 leg_back_l_turn = [30, 0]
 leg_back_r_turn = [24, 0]
@@ -84,13 +84,13 @@ leg_back_r_turn = [24, 0]
 frame = 19
 pose = "stance"
 [key.set]
-body = [0, 0.7, -0.4]
+body = [0.0, 0.119, -0.068]
 body_turn = [2, 0, -2]
 spine = [2, -1, -2]
 neck = [32, -6, 0]
 head = [-12, -6, -12]
 tail = [6, -10, 0]
-leg_front_l = [0, 1.25, 0]
+leg_front_l = [0.0, 0.2125, 0.0]
 leg_front_r_turn = [22, 0]
 leg_back_l_turn = [20, 0]
 leg_back_r_turn = [16, 0]
@@ -98,7 +98,7 @@ leg_back_r_turn = [16, 0]
 [[key]]
 frame = 24
 [key.set]
-leg_front_l = [0, 0.8, 0.35]
+leg_front_l = [0.0, 0.136, 0.0595]
 leg_front_l_turn = [25, 0]
 
 [[key]]
