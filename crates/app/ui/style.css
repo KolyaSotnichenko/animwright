@@ -114,6 +114,17 @@ aside { flex: none; background: var(--panel); overflow-y: auto; }
 #tests .yes { background: #26392f; color: #a9e5c8; }
 #tests .no { background: #5a4312; color: #ffd58a; }
 
+#model { flex: 1; min-height: 0; display: flex; gap: 1px; }
+#model main { flex: 1; min-width: 0; display: grid; place-items: center; background: linear-gradient(#55585e, #3a3c40 62%, #2f3134); }
+#model main.busy img { opacity: .5; }
+#model img { max-width: 100%; max-height: 100%; }
+#model aside { width: 360px; padding: 14px 16px; display: flex; flex-direction: column; }
+#model aside > * { flex: none; }
+#model select { width: 170px; height: 28px; padding: 0 6px; appearance: none; -webkit-appearance: none; }
+#model summary { padding: 6px 0; cursor: pointer; }
+#model .path { overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+#model .end { position: sticky; bottom: -14px; margin: auto -16px -14px; padding: 12px 16px; background: var(--panel); justify-content: flex-end; }
+
 #first { flex: 1; min-height: 0; overflow: auto; display: grid; place-items: center; background: linear-gradient(#4b4e53, #2f3134); }
 #first section { width: 560px; padding: 24px; }
 #first h1 { font-size: 32px; font-weight: 700; margin-bottom: 26px; }

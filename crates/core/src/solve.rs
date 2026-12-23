@@ -28,6 +28,19 @@ pub struct Motion {
     pub frames: Vec<Frame>,
 }
 
+impl Motion {
+    /// The model as it was made, without any clip.
+    pub fn at_rest(rig: &Rig) -> Self {
+        let placed = |bone: &Bone| Placed { position: rig.joints[bone], turn: DMat3::IDENTITY };
+        let frame = Frame {
+            bones: rig.bones.iter().map(|b| (b.bone, placed(&b.bone))).collect(),
+            weapon_tip: rig.weapon.as_ref().map(|w| w.tip),
+            foot_missed_by: vec![0.0; rig.feet.len()],
+        };
+        Self { frames: vec![frame.clone(), frame] }
+    }
+}
+
 pub fn solve(clip: &Clip, rig: &Rig) -> Motion {
     let last = clip.frames as f64;
     let period = clip.looped.then_some(last);

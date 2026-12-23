@@ -4,7 +4,7 @@ use std::collections::{BTreeSet, HashMap};
 
 use glam::{DMat3, DMat4, DQuat, DVec3};
 
-use crate::rig::{Bone, Character};
+use crate::rig::{Bone, Character, Side};
 use crate::{Error, Result, biped};
 
 /// The model's nodes at rest, in glTF's space.
@@ -17,6 +17,8 @@ pub(crate) struct Skeleton {
     /// Places the vertices of each skin when every joint is at rest.
     pub skins: Vec<DMat4>,
     pub bones: HashMap<Bone, usize>,
+    /// From the ground to the top of the head or the hat.
+    pub height: f64,
     /// Bones that a character of this kind needs and that were not found.
     pub missing: Vec<Bone>,
 }
@@ -91,27 +93,49 @@ impl Skeleton {
         };
         let (bones, missing) = biped::find(&known, &character.bones)?;
 
+        // Every node hangs from the joint above it, or stays where the scene has it.
+        let place = |bind: &HashMap<usize, DMat4>, node: usize| {
+            let mut m = DMat4::IDENTITY;
+            for i in std::iter::successors(Some(node), |i| parents[*i]) {
+                if let Some(b) = bind.get(&i) {
+                    return *b * m;
+                }
+                m = own[i] * m;
+            }
+            m
+        };
+
         let at = |bone: Bone| bones.get(&bone).map(|i| bind[i].w_axis.truncate());
-        let mut fix = DMat4::from_mat3(biped::facing(&at));
-        fix = DMat4::from_translation(DVec3::Y * -ground(document, blob, character, &skins, fix)) * fix;
+        let turn = DMat4::from_mat3(biped::facing(&at));
+        let mut soles = f64::INFINITY;
+        let mut top = f64::NEG_INFINITY;
+        for node in &nodes {
+            let in_hand = |i: usize| [Side::Left, Side::Right].iter().any(|s| bones.get(&Bone::Hand(*s)) == Some(&i));
+            let hidden = character.hide.iter().any(|h| Some(h.as_str()) == node.name());
+            let Some(mesh) = node.mesh().filter(|_| !hidden) else { continue };
+            let m = match node.skin() {
+                Some(skin) => skins[skin.index()],
+                // A sword may hang lower than the feet, and what is outside the skeleton does not belong to the body.
+                None if known.line(node.index()).any(in_hand) => continue,
+                None if !known.line(node.index()).any(|i| joints.contains(&i)) => continue,
+                None => place(&bind, node.index()),
+            };
+            for primitive in mesh.primitives() {
+                let reader = primitive.reader(|buffer| (buffer.index() == 0).then_some(blob));
+                for p in reader.read_positions().into_iter().flatten() {
+                    let y = (turn * m).transform_point3(glam::Vec3::from(p).as_dvec3()).y;
+                    (soles, top) = (soles.min(y), top.max(y));
+                }
+            }
+        }
+        // Small differences are the artist's choice.
+        let off = if soles.is_finite() && soles.abs() > (top - soles) * 0.02 { soles } else { 0.0 };
+        let fix = DMat4::from_translation(DVec3::NEG_Y * off) * turn;
         skins.iter_mut().for_each(|m| *m = fix * *m);
         bind.values_mut().for_each(|m| *m = fix * *m);
-
-        let rest = (0..nodes.len())
-            .map(|i| {
-                let mut m = DMat4::IDENTITY;
-                let mut at = Some(i);
-                while let Some(i) = at {
-                    if let Some(b) = bind.get(&i) {
-                        return *b * m;
-                    }
-                    m = own[i] * m;
-                    at = parents[i];
-                }
-                m
-            })
-            .collect();
-        Ok(Self { parents, rest, joints, skins, bones, missing })
+        let rest = (0..nodes.len()).map(|i| place(&bind, i)).collect();
+        let height = if soles.is_finite() { top - off } else { 0.0 };
+        Ok(Self { rest, joints, skins, bones, missing, height, parents })
     }
 
     pub fn role(&self, node: usize) -> Option<Bone> {
@@ -140,24 +164,4 @@ pub(crate) fn nearest_axis(v: DVec3, allowed: impl Fn(DVec3) -> bool) -> DVec3 {
         .filter(|a| allowed(*a))
         .max_by(|a, b| a.dot(v).total_cmp(&b.dot(v)))
         .unwrap_or(DVec3::X)
-}
-
-/// How far below the character's soles the model has its zero. Small differences are the artist's choice.
-fn ground(document: &gltf::Document, blob: &[u8], character: &Character, skins: &[DMat4], fix: DMat4) -> f64 {
-    let (mut low, mut high) = (f64::INFINITY, f64::NEG_INFINITY);
-    for node in document.nodes() {
-        let (Some(mesh), Some(skin)) = (node.mesh(), node.skin()) else { continue };
-        if character.hide.iter().any(|h| Some(h.as_str()) == node.name()) {
-            continue;
-        }
-        let place = fix * skins[skin.index()];
-        for primitive in mesh.primitives() {
-            let reader = primitive.reader(|buffer| (buffer.index() == 0).then_some(blob));
-            for p in reader.read_positions().into_iter().flatten() {
-                let y = place.transform_point3(glam::Vec3::from(p).as_dvec3()).y;
-                (low, high) = (low.min(y), high.max(y));
-            }
-        }
-    }
-    if low.is_finite() && low.abs() > (high - low) * 0.02 { low } else { 0.0 }
 }

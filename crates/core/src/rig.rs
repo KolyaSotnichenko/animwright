@@ -103,30 +103,44 @@ pub enum Kind {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Character {
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "is_default")]
     pub kind: Kind,
     /// Path to a GLB, relative to this file.
     pub model: PathBuf,
     /// Makes the model larger or smaller, e.g. 0.01 when it was made in centimetres.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub scale: Option<f64>,
     /// Node that holds the weapon in the right hand.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub weapon: Option<String>,
     /// Nodes to ignore, such as spare weapons.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hide: Vec<String>,
     /// Nodes to draw but not to check, such as a stiff cape that touches the ground.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub loose: Vec<String>,
     /// Bone names for models the engine does not recognise, e.g. `hips = "Bip01"`.
     /// An empty name says that the model does not have this bone.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub bones: BTreeMap<String, String>,
 }
 
+fn is_default<T: Default + PartialEq>(value: &T) -> bool {
+    *value == T::default()
+}
+
 impl Character {
+    /// Reads the file alone, without the model.
+    pub fn read(path: &Path) -> Result<Self> {
+        toml::from_str(&crate::read_text(path)?).map_err(|e| Error::Invalid(format!("{}: {e}", path.display())))
+    }
+
+    pub fn to_toml(&self) -> Result<String> {
+        toml::to_string(self).map_err(|e| Error::Invalid(e.to_string()))
+    }
+
     pub fn load(path: &Path) -> Result<(Self, Rig)> {
-        let mut character: Self =
-            toml::from_str(&crate::read_text(path)?).map_err(|e| Error::Invalid(format!("{}: {e}", path.display())))?;
+        let mut character = Self::read(path)?;
         character.model = path.parent().unwrap_or(Path::new("")).join(&character.model);
         let rig = Rig::from_glb(&crate::read(&character.model)?, &character)?;
         Ok((character, rig))
@@ -200,7 +214,7 @@ pub struct Rig {
 }
 
 /// Height of the example that the default limits were chosen on.
-const KNIGHT: f64 = 2.3145;
+const KNIGHT: f64 = 2.4665520268319554;
 
 pub(crate) fn engine(v: DVec3) -> DVec3 {
     // glTF is Y-up and faces +Z.

@@ -1,4 +1,5 @@
 import { $, fill, h, icon } from './dom.js';
+import * as character from './character.js';
 import { Stage } from './stage.js';
 import { drawLines, drawPoses } from './timeline.js';
 import { CHECKS, PARTS, ROWS, about, ago, count, measured, wanted } from './words.js';
@@ -29,7 +30,7 @@ const title = (id) => S.data.clips.find((c) => c.id === id)?.name ?? id;
 const openMarks = (id) => S.data.marks.filter((m) => m.clip === id && !m.answer);
 const frame = () => Math.round(S.time);
 const shownVersion = () => S.version ?? item()?.current ?? null;
-const working = () => S.data && Date.now() - skew - S.data.activity.at < WORKING;
+const working = () => !!S.data && Date.now() - skew - S.data.activity.at < WORKING;
 
 // ---- Loading ----
 
@@ -96,6 +97,10 @@ async function show() {
       if (S.shownId !== id) S.clip = null;
     }
     await compareWith();
+  } else {
+    // A new character has no clips yet, and stands as it was made.
+    Object.assign(S, { clip: await invoke('rest').catch(() => null), shownId: null, error: '', before: null, beforeVersion: null });
+    stage.framed = false;
   }
   render();
   pictures();
@@ -112,7 +117,7 @@ async function compareWith() {
 
 async function pictures() {
   const { id, clip } = S;
-  if (!clip) return;
+  if (!clip || !id) return;
   const version = shownVersion();
   const frames = clip.keys.map((k) => Math.round(k.frame));
   const strip = await remember('strip', { id, version, frames, size: 112 }).catch(() => null);
@@ -224,15 +229,39 @@ async function addMark(event) {
   S.side = 'over';
 }
 
+let picking = false;
+/** Opens the screen for a new model, once one is picked. */
+async function addModel() {
+  if (picking) return;
+  picking = true;
+  try {
+    await character.pick(leaveModel, () => { S.tab = 'model'; render(); });
+  } catch (error) {
+    toast(String(error), true);
+  } finally {
+    picking = false;
+  }
+}
+
+/** `fresh` says whether a new character was made. It is null when nothing was saved. */
+async function leaveModel(fresh) {
+  S.tab = 'clip';
+  if (fresh === null) return render();
+  await refresh();
+  toast(fresh ? 'Персонаж готовий.' : 'Персонажа змінено, усі кліпи перевірено.');
+}
+
 // ---- Drawing ----
 
 function render() {
   const open = !!S.data;
-  $('first').hidden = open;
+  $('first').hidden = open || S.tab === 'model';
   $('work').hidden = !open || S.tab !== 'clip';
   $('tests').hidden = !open || S.tab !== 'tests';
+  $('model').hidden = S.tab !== 'model';
   $('open').hidden = !open;
   header();
+  if (S.tab === 'model') return character.draw();
   if (!open) return first();
   if (S.tab === 'tests') tests();
   else {
@@ -250,13 +279,16 @@ function render() {
 
 function header() {
   const tab = (id, label) => h('button', { type: 'button', 'aria-current': S.tab === id, onclick: () => { S.tab = id; render(); } }, label);
-  fill($('tabs'), S.data ? [tab('clip', 'Кліпи'), tab('tests', 'Тести')] : []);
+  const own = h('button', { type: 'button', 'aria-current': S.tab === 'model', onclick: () => { S.tab = 'model'; render(); character.edit(leaveModel).catch((e) => toast(String(e), true)); } }, 'Персонаж');
+  fill($('tabs'), S.data ? [tab('clip', 'Кліпи'), tab('tests', 'Тести'), own] : []);
   $('title').textContent = S.data?.name ?? '';
-  // An agent speaks only while it works, so a quiet one is still connected.
+  // An agent speaks only while it works, so a quiet one is still connected. It is also the same in every folder.
   const { agent, at } = S.data?.activity ?? {};
-  const state = !at ? 'Підключити агента' : working() ? agent || 'Агент' : `${agent || 'Агент'}, ${ago(Date.now() - skew - at)}`;
-  $('agent').title = !at ? '' : working() ? 'Агент працює' : 'Агент уже працював у цій папці й чекає на твоє прохання. Час показує його останній крок.';
-  fill($('agent'), h('span', { cls: `dot${at ? working() ? ' live' : ' idle' : ''}` }), state);
+  if (agent) localStorage.setItem('agent', agent);
+  const known = agent || localStorage.getItem('agent');
+  const state = at ? working() ? known || 'Агент' : `${known || 'Агент'}, ${ago(Date.now() - skew - at)}` : known || 'Підключити агента';
+  $('agent').title = working() ? 'Агент працює' : at ? 'Агент чекає на твоє прохання. Час показує його останній крок.' : known ? 'З цим персонажем агент ще не працював' : 'Показати, як підключити';
+  fill($('agent'), h('span', { cls: `dot${working() ? ' live' : known ? ' idle' : ''}` }), state);
 }
 
 function toolbar() {
@@ -300,7 +332,7 @@ function clips() {
       const [text, tone] = status(c);
       return h('button', { type: 'button', cls: c.id === S.id ? 'lit' : '', 'aria-pressed': c.id === S.id, onclick: () => select(c.id) }, thumb(c), h('span', { cls: 'grow' }, c.name, h('br'), h('span', { cls: tone }, text)));
     }),
-    !S.data.clips.length && h('p', { cls: 'm' }, 'Кліпів ще немає. Попроси агента зробити перший рух у цій папці.'),
+    !S.data.clips.length && h('p', { cls: 'm' }, 'Кліпів ще немає.'),
   );
 }
 
@@ -357,7 +389,10 @@ function poses() {
 
 function side() {
   const c = item();
-  if (!c) return fill($('side'));
+  if (!c) {
+    const phrase = `Працюй з персонажем ${S.data.root}/character.toml. Зроби першу анімацію: спокійну стійку.`;
+    return fill($('side'), h('h2', {}, 'Перший рух'), h('p', {}, `Скажи агенту: «${phrase}»`), h('button', { type: 'button', cls: 'b', onclick: () => copy(phrase) }, 'Скопіювати'));
+  }
   if (S.grid) return fill($('side'), variantSide(c));
   const tab = (key, label) => h('button', { type: 'button', cls: S.side === key ? 'on' : '', 'aria-pressed': S.side === key, onclick: () => { S.side = key; side(); } }, label);
   fill($('side'), h('div', { cls: 'segments', role: 'group', 'aria-label': 'Панель' }, tab('over', 'Огляд'), tab('agent', 'Робота агента')), S.side === 'over' ? overviewSide(c) : agentSide(c));
@@ -470,8 +505,8 @@ function first() {
   fill($('first'), h('section', {},
     h('h1', {}, 'Перший рух за три кроки'),
     h('h2', {}, 'Підключи агента'), h('p', {}, 'Aviato працює через твого кодингового агента.'), h('button', { type: 'button', cls: 'b', onclick: dialog }, 'Підключити'),
-    h('h2', {}, 'Відкрий папку з персонажем'), h('p', {}, 'У ній мають бути модель GLB і файл character.toml. Або почни з готового лицаря: він ляже в папку, яку ти обереш.'),
-    h('div', { cls: 'buttons' }, h('button', { type: 'button', cls: 'b p', onclick: go('take_knight') }, 'Взяти лицаря'), h('button', { type: 'button', cls: 'b', onclick: go('choose_folder') }, 'Обрати папку')),
+    h('h2', {}, 'Обери персонажа'), h('p', {}, 'Візьми свою модель GLB, VRM чи FBX зі скелетом або готового лицаря.'),
+    h('div', { cls: 'buttons' }, h('button', { type: 'button', cls: 'b p', onclick: addModel }, 'Моя модель'), h('button', { type: 'button', cls: 'b', onclick: go('take_knight') }, 'Взяти лицаря'), h('button', { type: 'button', cls: 'b', onclick: go('choose_folder') }, 'Відкрити папку')),
     h('h2', {}, 'Попроси рух'), h('p', {}, 'Запусти агента в тій самій папці й напиши: «Зроби лицарю удар ногою, влучання на кадрі 8». Тут одразу видно, як він ставить пози.')));
   footer();
 }
@@ -479,7 +514,7 @@ function first() {
 async function dialog() {
   const program = await ask('program');
   const clients = {
-    'Claude Code': ['Виконай у терміналі, у папці з персонажем:', `claude mcp add aviato -- "${program}" mcp`],
+    'Claude Code': ['Виконай у терміналі один раз:', `claude mcp add -s user aviato -- "${program}" mcp`],
     Codex: ['Виконай у терміналі:', `codex mcp add aviato -- "${program}" mcp`],
     Інший: ['Додай у налаштування MCP свого агента:', JSON.stringify({ mcpServers: { aviato: { command: program, args: ['mcp'] } } }, null, 2)],
   };
@@ -562,6 +597,7 @@ async function begin() {
   $('note-cancel').addEventListener('click', closeNote);
   $('scrub').addEventListener('input', (e) => seek(+e.target.value));
   $('open').addEventListener('click', async () => { if (await ask('choose_folder')) await refresh(); });
+  $('add').addEventListener('click', addModel);
   $('agent').addEventListener('click', dialog);
   document.addEventListener('keydown', keys);
   new ResizeObserver(() => { poses(); dirty = true; }).observe($('view'));

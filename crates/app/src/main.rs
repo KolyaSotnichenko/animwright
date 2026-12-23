@@ -1,6 +1,7 @@
 // No console window beside the app on Windows.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod adopt;
 mod session;
 
 use std::path::{Path, PathBuf};
@@ -9,6 +10,7 @@ use std::sync::mpsc::{Receiver, channel};
 use std::time::Duration;
 
 use anyhow::{Context, Result};
+use aviato_core::Character;
 use aviato_project::{Mark, Taste};
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use serde_json::Value;
@@ -105,6 +107,87 @@ async fn start(app: AppHandle) -> Answer<bool> {
 async fn choose_folder(app: AppHandle) -> Answer<bool> {
     let Some(folder) = app.dialog().file().blocking_pick_folder() else { return Ok(false) };
     answer(folder.into_path().map_err(Into::into).and_then(|f| open(&app, &f)).map(|()| true))
+}
+
+/// The file that the person picked: a model to make a character of, or None when they changed their mind.
+#[tauri::command]
+async fn choose_model(app: AppHandle) -> Answer<Option<PathBuf>> {
+    let picked = app.dialog().file().add_filter("3D", &["glb", "vrm", "fbx"]).blocking_pick_file();
+    answer(picked.map(|f| f.into_path().map_err(Into::into)).transpose())
+}
+
+#[tauri::command]
+async fn choose_place(app: AppHandle) -> Answer<Option<PathBuf>> {
+    let picked = app.dialog().file().blocking_pick_folder();
+    answer(picked.map(|f| f.into_path().map_err(Into::into)).transpose())
+}
+
+/// The bytes of a model that the window turns into a GLB itself.
+#[tauri::command]
+async fn read_model(path: PathBuf) -> Answer<Response> {
+    answer(std::fs::read(&path).with_context(|| format!("cannot read {}", path.display())).map(Response::new))
+}
+
+/// Keeps a GLB that the window made until the person has decided about it. Returns its place.
+#[tauri::command]
+async fn keep_model(app: AppHandle, request: tauri::ipc::Request<'_>) -> Answer<PathBuf> {
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else { return Err("no model was sent".into()) };
+    answer((|| {
+        let folder = app.path().app_cache_dir()?;
+        std::fs::create_dir_all(&folder)?;
+        let path = folder.join("converted.glb");
+        std::fs::write(&path, bytes)?;
+        Ok(path)
+    })())
+}
+
+/// Where a new character of this name would go.
+#[tauri::command]
+async fn new_place(app: AppHandle, name: String, inside: Option<PathBuf>) -> Answer<PathBuf> {
+    answer((|| {
+        let inside = match inside {
+            Some(folder) => folder,
+            None => app.path().document_dir().or_else(|_| app.path().home_dir())?.join("Aviato"),
+        };
+        Ok(adopt::free_folder(&inside, &name))
+    })())
+}
+
+#[tauri::command]
+async fn examine(model: PathBuf, character: Character) -> Answer<Value> {
+    answer(adopt::examine(&model, &character))
+}
+
+/// Makes a folder with the model in it, and opens it.
+#[tauri::command]
+async fn adopt_model(
+    app: AppHandle,
+    folder: PathBuf,
+    model: PathBuf,
+    name: String,
+    character: Character,
+) -> Answer<()> {
+    answer(adopt::create(&folder, &model, &name, character).and_then(|()| open(&app, &folder)))
+}
+
+/// The open character: where its model is and what its file says.
+#[tauri::command]
+async fn character(app: State<'_, App>) -> Answer<(PathBuf, Character)> {
+    app.with(|s| {
+        let character = Character::read(&s.project.character())?;
+        Ok((s.project.root().join(&character.model), character))
+    })
+}
+
+#[tauri::command]
+async fn change_character(app: State<'_, App>, character: Character) -> Answer<()> {
+    app.with(|s| adopt::change(s.project.root(), character))
+}
+
+/// The model without any clip, in the form of a clip that does not move.
+#[tauri::command]
+async fn rest(app: State<'_, App>) -> Answer<Value> {
+    app.with(|s| Ok(s.rest()))
 }
 
 /// Puts the example knight into a folder of the person's choice and opens it.
@@ -234,6 +317,16 @@ fn main() {
             program,
             choose_folder,
             take_knight,
+            choose_model,
+            choose_place,
+            read_model,
+            keep_model,
+            new_place,
+            examine,
+            adopt_model,
+            character,
+            change_character,
+            rest,
             overview,
             model,
             clip,
