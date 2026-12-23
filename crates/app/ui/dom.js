@@ -14,6 +14,7 @@ export function h(tag, props = {}, ...children) {
 }
 
 const PATHS = {
+  rerun: 'M13 8a5 5 0 1 1-1.500-3.600M12.500 1.800v3h-3',
   cube: 'M8 2l5.500 3v6L8 14l-5.500-3V5zM2.500 5L8 8l5.500-3M8 8v6',
   sprites: 'M2.500 2.500H7V7H2.500zM9 2.500h4.500V7H9zM2.500 9H7v4.500H2.500zM9 9h4.500v4.500H9z',
   parts: 'M8 2l6 3-6 3-6-3zM2 8l6 3 6-3M2 11l6 3 6-3',

@@ -19,13 +19,12 @@ use anyhow::{Context, Result, bail};
 use image::RgbImage;
 
 pub use bind::Weights;
-pub use draw::describe;
+pub use draw::{Painter, Plain, describe};
 pub use file::{Facing, Joint, Kind, Part, RigFile, Up};
 pub use joints::{BIPED, Bone, Mark};
 pub use model::Model;
 pub use pose::{TestPose, Torn};
 
-use draw::Painter;
 use volume::Volume;
 
 /// A model, its rig file and the joints that the file marks.

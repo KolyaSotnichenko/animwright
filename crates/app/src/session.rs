@@ -299,7 +299,7 @@ fn block(header: &Value, numbers: &[f32]) -> Vec<u8> {
     out
 }
 
-fn jpeg(image: &image::RgbImage) -> Result<String> {
+pub fn jpeg(image: &image::RgbImage) -> Result<String> {
     let mut bytes = Cursor::new(Vec::new());
     JpegEncoder::new_with_quality(&mut bytes, 88).encode_image(image)?;
     Ok(format!("data:image/jpeg;base64,{}", STANDARD.encode(bytes.into_inner())))

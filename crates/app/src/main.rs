@@ -3,6 +3,7 @@
 
 mod adopt;
 mod flat;
+mod rigging;
 mod session;
 
 use std::path::{Path, PathBuf};
@@ -15,6 +16,7 @@ use aviato_core::Character;
 use aviato_project::{Mark, Taste};
 use aviato_sprites::Settings;
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
+use rigging::Rigging;
 use serde_json::Value;
 use session::Session;
 use tauri::ipc::Response;
@@ -36,6 +38,8 @@ const KNIGHT: [(&str, &[u8]); 9] = [
 
 #[derive(Default)]
 struct App {
+    /// The model that gets a skeleton now.
+    rigging: Mutex<Option<Rigging>>,
     session: Mutex<Option<Session>>,
     watcher: Mutex<Option<RecommendedWatcher>>,
 }
@@ -50,6 +54,11 @@ impl App {
     fn with<T>(&self, work: impl FnOnce(&mut Session) -> Result<T>) -> Answer<T> {
         let mut session = self.session.lock().map_err(|e| e.to_string())?;
         answer(session.as_mut().context("no project is open").and_then(work))
+    }
+
+    fn rigging<T>(&self, work: impl FnOnce(&mut Rigging) -> Result<T>) -> Answer<T> {
+        let mut rigging = self.rigging.lock().map_err(|e| e.to_string())?;
+        answer(rigging.as_mut().context("no model is being given a skeleton").and_then(work))
     }
 }
 
@@ -170,13 +179,60 @@ async fn adopt_model(
     name: String,
     character: Character,
     carry: bool,
+    rigged: bool,
 ) -> Answer<Vec<String>> {
     let from = if carry { Some(app.state::<App>().with(|s| Ok(s.project.clone()))?) } else { None };
     answer(adopt::create(&folder, &model, &name, character).and_then(|()| {
+        if rigged {
+            app.state::<App>().rigging(|r| r.keep(&folder, &name)).map_err(anyhow::Error::msg)?;
+        }
         let left = from.map_or(Ok(Vec::new()), |from| adopt::carry(&from, &folder))?;
         open(&app, &folder)?;
         Ok(left)
     }))
+}
+
+/// Starts giving a skeleton to a model that has none.
+#[tauri::command]
+async fn rig_open(app: AppHandle, model: PathBuf) -> Answer<Value> {
+    answer((|| {
+        let folder = app.path().app_cache_dir()?.join("rigging");
+        let rigging = Rigging::open(&model, &folder)?;
+        let view = rigging.view()?;
+        *app.state::<App>().rigging.lock().unwrap() = Some(rigging);
+        Ok(view)
+    })())
+}
+
+#[tauri::command]
+async fn rig_move(
+    app: State<'_, App>,
+    name: String,
+    left: Option<f64>,
+    forward: Option<f64>,
+    up: Option<f64>,
+) -> Answer<Value> {
+    app.rigging(|r| r.move_joint(&name, left, forward, up))
+}
+
+#[tauri::command]
+async fn rig_turn(app: State<'_, App>) -> Answer<Value> {
+    app.rigging(Rigging::turn)
+}
+
+/// Takes some seconds, and tells how far it is with `rigging` events.
+#[tauri::command]
+async fn rig_bind(app: AppHandle) -> Answer<Value> {
+    app.state::<App>().rigging(|r| {
+        r.bind(&|done| {
+            let _ = app.emit("rigging", done);
+        })
+    })
+}
+
+#[tauri::command]
+async fn rig_save(app: State<'_, App>) -> Answer<PathBuf> {
+    app.rigging(|r| r.save())
 }
 
 /// The open character: where its model is and what its file says.
@@ -349,6 +405,11 @@ fn main() {
             new_place,
             examine,
             adopt_model,
+            rig_open,
+            rig_move,
+            rig_turn,
+            rig_bind,
+            rig_save,
             character,
             change_character,
             rest,

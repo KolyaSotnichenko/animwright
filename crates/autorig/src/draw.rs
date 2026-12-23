@@ -63,6 +63,16 @@ impl Frame {
     }
 }
 
+/// The model alone, for a window that draws the joints over it.
+pub struct Plain {
+    /// Squares from the front, where left is to the right, and from the side, where forward is to the right.
+    pub pictures: [RgbImage; 2],
+    /// What is in the middle of the squares: left, forward and up in percent of the height.
+    pub center: [f64; 3],
+    /// Width of the squares in the same percent.
+    pub size: f64,
+}
+
 pub struct Painter<'a> {
     model: &'a Model,
     textures: Vec<RgbImage>,
@@ -160,6 +170,29 @@ impl<'a> Painter<'a> {
             text(&mut sheet, MARGIN + column * (SIDE + GAP), y, 1, color, &label);
         }
         sheet
+    }
+
+    pub fn plain(&self, pixels: u32) -> Plain {
+        let rest: Vec<Vec<Vec3>> = self.model.parts.iter().map(|p| p.points.clone()).collect();
+        let (low, high) = bounds(rest.iter().flatten());
+        let (center, size) = ((low + high) / 2.0, (high - low).max_element() * 1.06);
+        let draw = |view: View| self.solid(&rest, &Frame { axes: view.axes(), center, size }, pixels);
+        let (front, side) = rayon::join(|| draw(View::Front), || draw(View::Side));
+        Plain {
+            pictures: [front, side],
+            center: self.model.percent(center),
+            size: f64::from(size / self.model.height) * 100.0,
+        }
+    }
+
+    /// One test pose from the front, from the side and from between them.
+    pub fn pose(&self, pose: &TestPose, pixels: u32) -> Vec<RgbImage> {
+        let (low, high) = bounds(pose.points.iter().flatten());
+        let size = (high - low).max_element() * 1.06;
+        [View::Front, View::Side, View::ThreeQuarter]
+            .par_iter()
+            .map(|v| self.solid(&pose.points, &Frame { axes: v.axes(), center: (low + high) / 2.0, size }, pixels))
+            .collect()
     }
 
     /// Each test pose from the front, the side and the back.

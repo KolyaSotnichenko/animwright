@@ -90,6 +90,7 @@ name = "aviato-app"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "aviato-autorig",
  "aviato-cli",
  "aviato-core",
  "aviato-project",

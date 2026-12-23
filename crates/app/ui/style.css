@@ -139,6 +139,17 @@ aside { flex: none; background: var(--panel); overflow-y: auto; }
 #model main { flex: 1; min-width: 0; display: grid; place-items: center; background: linear-gradient(#55585e, #3a3c40 62%, #2f3134); }
 #model main.busy img { opacity: .5; }
 #model img { max-width: 100%; max-height: 100%; }
+#model .figures { display: flex; gap: 8px; width: 100%; height: 100%; padding: 12px; align-items: center; justify-content: center; }
+#model .figures > * { flex: 0 1 auto; min-width: 0; border-radius: 4px; }
+#model .figures > img { width: 32%; }
+#model .figure { position: relative; width: min(49%, calc(100vh - 110px)); aspect-ratio: 1; }
+#model .figure img { width: 100%; display: block; border-radius: 4px; }
+#model .figure svg { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; }
+#model .bone { stroke: #ffb02e; stroke-width: .35; pointer-events: none; }
+#model circle { fill: #28c76f; stroke: #10271a; stroke-width: .3; cursor: grab; }
+#model circle.doubt { fill: #ff5a4d; }
+#model circle.chosen, #model circle:focus-visible { stroke: #fff; stroke-width: .5; outline: none; }
+#model progress { width: 100%; accent-color: var(--blue); }
 #model aside { width: 360px; padding: 14px 16px; display: flex; flex-direction: column; }
 #model aside > * { flex: none; }
 #model select { width: 170px; height: 28px; padding: 0 6px; appearance: none; -webkit-appearance: none; }

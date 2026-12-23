@@ -1,5 +1,6 @@
 // Adding a model and choosing what is what in it: bones, weapon, hidden pieces.
 import { $, fill, h, icon, sign, tool } from './dom.js';
+import { Rig } from './rig.js';
 import { PARTS } from './words.js';
 
 const { invoke } = window.__TAURI__.core;
@@ -7,7 +8,6 @@ const { invoke } = window.__TAURI__.core;
 const EMPTY = { model: '', bones: {}, hide: [], loose: [] };
 const PROBLEMS = [
   ['has no mesh', 'У цьому файлі лише рух, без самої моделі. Обери файл із персонажем.'],
-  ['has no skeleton', 'У цій моделі немає скелета, а він потрібен для руху.'],
   ['cannot read the model', 'Файл пошкоджений або це не GLB.'],
   ['already has a character', 'У цій папці вже є персонаж. Обери іншу.'],
   ['single .glb file', 'Модель має бути одним файлом GLB.'],
@@ -73,9 +73,21 @@ async function examine(guess) {
     Object.assign(model, { found, error: '', busy: '' });
   } catch (error) {
     if (turn !== latest || model !== M) return;
+    if (model.fresh && !model.rigged && String(error).includes('has no skeleton')) return rig(model);
     Object.assign(model, { error: explain(error), busy: '' });
   }
   draw();
+}
+
+/** Joints are placed and tried first. Then the model goes on like one that came with bones. */
+function rig(model) {
+  model.busy = '';
+  model.rig = new Rig(() => { if (model === M) draw(); }, async (path) => {
+    if (model !== M) return;
+    Object.assign(model, { path, rigged: true, rig: null });
+    await examine(true);
+  });
+  return model.rig.open(model.path);
 }
 
 function change(edit) {
@@ -90,7 +102,7 @@ async function save() {
   const { fresh, carry } = M;
   let left = [];
   try {
-    if (fresh) left = await invoke('adopt_model', { folder: M.folder, model: M.path, name: M.name, character: M.character, carry });
+    if (fresh) left = await invoke('adopt_model', { folder: M.folder, model: M.path, name: M.name, character: M.character, carry, rigged: !!M.rigged });
     else await invoke('change_character', { character: M.character });
   } catch (error) {
     M.error = explain(error);
@@ -130,6 +142,10 @@ function pieces(found) {
 export function draw() {
   const place = $('model');
   if (!M) return fill(place);
+  const leave = () => { M = null; done(null); };
+  if (M.rig) {
+    return fill(place, h('main', { cls: M.rig.busy ? 'busy' : '' }, M.rig.main()), h('aside', { 'aria-label': 'Скелет' }, M.rig.side(leave)));
+  }
   const { found, character } = M;
   const lost = found?.roles.filter((r) => !r.node && !r.optional) ?? [];
   const known = found?.roles.filter((r) => r.node || r.optional) ?? [];
@@ -180,6 +196,6 @@ export function draw() {
           } })),
       ],
       h('div', { cls: 'buttons end' },
-        h('button', { type: 'button', cls: 'b', onclick: () => { M = null; done(null); } }, 'Скасувати'),
+        h('button', { type: 'button', cls: 'b', onclick: leave }, 'Скасувати'),
         h('button', { type: 'button', cls: 'b p', disabled: !found?.complete || !!M.busy || !!M.error || (!M.fresh && !M.changed), onclick: save }, M.fresh ? 'Створити' : 'Зберегти'))));
 }
