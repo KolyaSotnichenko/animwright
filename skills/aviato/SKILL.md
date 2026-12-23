@@ -1,13 +1,13 @@
 ---
 name: aviato
-description: Make, change or check game animations with Aviato, in 3D or 2D, of a person, an animal, any other creature or an object. Use it whenever someone wants something in a game to move (idle, walk, run, flight, jump, attack, hit, death, a door, turret, vehicle, reload or pickup), says that a motion looks weak, stiff, floaty or slides, works in a folder with a character.toml, has a model without a skeleton, wants clips in Unreal or as sprites, or has a sprite sheet that trembles, even if they do not name Aviato. Not for animating web pages, interfaces or video.
+description: Make, change or check game animations with Aviato, in 3D or 2D, of a person, an animal, any other creature or an object. Use it whenever someone wants something in a game to move (idle, walk, run, flight, jump, attack, hit, death, a door, turret, vehicle, reload or pickup), says that a motion looks weak, stiff, floaty or slides, works in a folder with a character.toml, has a model without a skeleton, wants clips in Unreal, Godot, Unity or another engine or as sprites, or has a sprite sheet that trembles, even if they do not name Aviato. Not for animating web pages, interfaces or video.
 ---
 
 # Making an animation with Aviato
 
 A clip is a TOML file of named poses and timed keys. You write poses; the engine solves the joints. You are the animator: look at every result before you go on.
 
-`look`, `check`, `vary`, `rig`, `joints`, `bind`, `sprites`, `align`, `cut`, `unreal`, `unreal_sprites` and `imported` exist as MCP tools and as commands (`aviato help`). `feedback`, `close_mark` and `guide` are MCP tools. The MCP tools show pictures directly. After a command, open the PNG it wrote.
+`look`, `check`, `vary`, `rig`, `joints`, `bind`, `sprites`, `align`, `cut`, `unreal`, `unreal_sprites`, `export`, `export_sprites` and `imported` exist as MCP tools and as commands (`aviato help`). `feedback`, `close_mark` and `guide` are MCP tools. The MCP tools show pictures directly. After a command, open the PNG it wrote.
 
 Read a topic only when the work needs it. Each is a file beside this one; without the files, call `guide` with the topic, or run `aviato guide <topic>`.
 
@@ -19,6 +19,9 @@ Read a topic only when the work needs it. Each is a file beside this one; withou
 | [details](references/details.md) | fingers, a grip, a face, speech or cloth matter |
 | [autorig](references/autorig.md) | the model has no skeleton, or a bad one |
 | [unreal](references/unreal.md) | clips or sprites go into Unreal Engine |
+| [godot](references/godot.md) | clips or sprites go into Godot |
+| [unity](references/unity.md) | clips or sprites go into Unity |
+| [glb](references/glb.md) | clips go into any other engine, or into code of your own |
 | [sprites](references/sprites.md) | a clip must become sprites |
 | [parts](references/parts.md) | `character.toml` has `kind = "parts"`, or a 2D character is wanted |
 | [align](references/align.md) | ready-made sprites tremble or stand unevenly |

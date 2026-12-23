@@ -7,6 +7,7 @@ use aviato_cli::carry::carry_set;
 use aviato_cli::work::{Figure, load_rig};
 use aviato_cli::{body, mcp, work};
 use aviato_core::{Clip, Rig, solve};
+use aviato_engines::Engine;
 use aviato_project::{CHARACTER, Project};
 use aviato_unreal::Options;
 use aviato_view::{View, Zoom};
@@ -26,7 +27,11 @@ aviato: check game animations written as text
                                                    write accepted clips for Unreal Engine, with an import script
   aviato unreal-sprites <folder> [--to /Game/Folder]
                                                    add an Unreal import script to a folder of sprite sheets
-  aviato imported <out-folder>                     what Unreal made of them, after the script has run
+  aviato export <godot|unity|glb> <character.toml> <out-folder> [<clip.toml>...]
+                                                   the same for Godot or Unity, into a folder of the game's project,
+                                                   or as one GLB with a JSON beside it for any other engine
+  aviato export-sprites <godot|unity> <folder>     make a folder of sprite sheets, inside the project, ready to use
+  aviato imported <out-folder>                     what the engine made of them, after it has imported them
   aviato joints <model.glb | model.rig.toml> <out.png> [--kind creature] [--guess] [--near hand_l]
                                                    mark the joints of a model without a skeleton
   aviato bind <model.rig.toml> <out.png>           give it the skeleton and show test poses
@@ -48,7 +53,7 @@ aviato: check game animations written as text
 `sprites` and `align` write a PNG and a JSON. Add --sheet <out.png> to see them with numbers and the ground.
 Add --json to `check` for machine-readable output, with every measured value.
 `vary` writes sheet.png with one row per variant, and each variant as a clip.
-`unreal` takes every accepted clip if none is named. --drafts also takes clips that are not accepted,
+`unreal` and `export` take every accepted clip if none is named. --drafts also takes clips that are not accepted,
 --no-root-motion keeps the travel of the body in the hips.
 `check` exits with 1 when any clip has a problem, 2 when a file cannot be used.";
 
@@ -119,11 +124,20 @@ fn run() -> Result<bool> {
         (Some("unreal"), [character, out, clips @ ..]) => {
             println!("{}", aviato_unreal::export(character, clips, out, &for_unreal)?.summary());
         }
+        (Some("export"), [engine, character, out, clips @ ..]) => {
+            let engine = Engine::named(&engine.to_string_lossy())?;
+            let options = aviato_engines::Options { root_motion: for_unreal.root_motion, drafts: for_unreal.drafts };
+            println!("{}", aviato_engines::export(engine, character, clips, out, &options)?.summary());
+        }
+        (Some("export-sprites"), [engine, folder]) => {
+            let engine = Engine::named(&engine.to_string_lossy())?;
+            println!("{}", aviato_engines::export_sprites(engine, folder)?.summary());
+        }
         (Some("unreal-sprites"), [folder]) => {
             println!("{}", work::unreal_sprites(folder, for_unreal.to.as_deref())?);
         }
         (Some("imported"), [out]) => {
-            let Some((passed, found)) = aviato_unreal::result(out)? else { bail!("{}", work::NOT_IMPORTED) };
+            let Some((passed, found)) = work::imported(out)? else { bail!("{}", work::NOT_IMPORTED) };
             println!("{found}");
             return Ok(passed);
         }
