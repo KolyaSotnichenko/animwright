@@ -16,6 +16,7 @@ export function h(tag, props = {}, ...children) {
 const PATHS = {
   back: 'M10 3.5L5.500 8l4.500 4.500', next: 'M6 3.500L10.500 8 6 12.500', close: 'M4 4l8 8M12 4l-8 8',
   ok: 'M3 8.500l3.200 3.200L13 5', bad: 'M8 3.500v5.200M8 12v.1', look: 'M4 2.500l8.500 6-4 .7L6.300 13z',
+  folder: 'M2 4.500h4l1.500 1.500H14v6.500H2z',
   mark: 'M3 13l1-3.500L10.500 3 13 5.500 6.500 12z',
 };
 const SOLID = { play: 'M4 2.500l9.500 5.500L4 13.500z', pause: 'M4 3h3v10H4zM9 3h3v10H9z' };

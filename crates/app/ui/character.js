@@ -1,0 +1,173 @@
+// Adding a model and choosing what is what in it: bones, weapon, hidden pieces.
+import { $, fill, h, icon } from './dom.js';
+import { PARTS } from './words.js';
+
+const { invoke } = window.__TAURI__.core;
+
+const EMPTY = { model: '', bones: {}, hide: [], loose: [] };
+const PROBLEMS = [
+  ['has no skeleton', 'У цій моделі немає скелета, а він потрібен для руху.'],
+  ['cannot read the model', 'Файл пошкоджений або це не GLB.'],
+  ['already has a character', 'У цій папці вже є персонаж. Обери іншу.'],
+  ['single .glb file', 'Модель має бути одним файлом GLB.'],
+];
+const explain = (error) => PROBLEMS.find(([part]) => String(error).includes(part))?.[1] ?? String(error);
+
+let M = null; // the model on the screen
+let done = () => {};
+
+/** Lets the person pick a model file. `show` is called unless they changed their mind. */
+export async function pick(whenDone, show) {
+  const path = await invoke('choose_model');
+  if (!path) return;
+  const file = path.split(/[\\/]/).at(-1);
+  const name = file.replace(/\.[^.]+$/, '').replace(/[\\/:*?"<>|.]+/g, ' ').trim() || 'Персонаж';
+  done = whenDone;
+  M = { fresh: true, path, name, folder: '', character: structuredClone(EMPTY), busy: 'Читаю модель…' };
+  show();
+  try {
+    if (/\.fbx$/i.test(file)) M.path = await convert(path);
+    M.folder = await invoke('new_place', { name });
+  } catch (error) {
+    Object.assign(M, { error: explain(error), busy: '' });
+    return draw();
+  }
+  await examine(true);
+}
+
+async function convert(path) {
+  M.busy = 'Перетворюю FBX…';
+  draw();
+  const [{ fbxToGlb }, bytes] = await Promise.all([import('./vendor/convert.js'), invoke('read_model', { path })]);
+  return invoke('keep_model', new Uint8Array(await fbxToGlb(bytes)));
+}
+
+/** Shows the character of the open project. */
+export async function edit(whenDone) {
+  done = whenDone;
+  const [path, character] = await invoke('character');
+  M = { fresh: false, path, name: '', folder: '', character: { ...structuredClone(EMPTY), ...character }, busy: 'Читаю модель…' };
+  draw();
+  await examine(false);
+}
+
+let latest = 0;
+async function examine(guess) {
+  const turn = ++latest;
+  const model = M;
+  try {
+    const found = await invoke('examine', { model: model.path, character: model.character });
+    if (turn !== latest || model !== M) return;
+    if (guess) {
+      const held = found.parts.filter((p) => p.held);
+      const weapon = held.find((p) => p.held === 'r');
+      if (found.scale) model.character.scale = found.scale;
+      if (weapon) model.character.weapon = weapon.name;
+      model.character.hide = held.filter((p) => p !== weapon).map((p) => p.name);
+      if (found.scale || held.length) return examine(false);
+    }
+    Object.assign(model, { found, error: '', busy: '' });
+  } catch (error) {
+    if (turn !== latest || model !== M) return;
+    Object.assign(model, { error: explain(error), busy: '' });
+  }
+  draw();
+}
+
+function change(edit) {
+  edit(M.character);
+  M.changed = true;
+  M.busy = 'Перевіряю…';
+  draw();
+  examine(false);
+}
+
+async function save() {
+  try {
+    if (M.fresh) await invoke('adopt_model', { folder: M.folder, model: M.path, name: M.name, character: M.character });
+    else await invoke('change_character', { character: M.character });
+  } catch (error) {
+    M.error = explain(error);
+    return draw();
+  }
+  const fresh = M.fresh;
+  M = null;
+  await done(fresh);
+}
+
+function boneRow(role, joints) {
+  const label = PARTS[role.name] ?? role.name;
+  const lost = !role.node && !role.optional;
+  const pickBone = (e) => {
+    const node = e.target.value;
+    change((c) => { if (node) c.bones[role.name] = node; else if (role.optional) c.bones[role.name] = ''; else delete c.bones[role.name]; });
+  };
+  const select = h('select', { id: `bone-${role.name}`, cls: 'f', onchange: pickBone },
+    h('option', { value: '' }, role.optional ? 'немає' : 'обери кістку'),
+    joints.map(([name, depth]) => h('option', { value: name, selected: name === role.node }, `${'\u2007'.repeat(depth)}${name}`)));
+  return h('div', { cls: 'r' }, h('label', { for: `bone-${role.name}`, cls: `grow ${lost ? 'warn' : ''}` }, label), select);
+}
+
+function pieces(found) {
+  const c = M.character;
+  const toggle = (name) => change((to) => {
+    to.hide = to.hide.includes(name) ? to.hide.filter((n) => n !== name) : [...to.hide, name];
+    if (to.weapon === name && to.hide.includes(name)) to.weapon = null;
+  });
+  const arm = (name) => change((to) => { to.weapon = to.weapon === name ? null : name; to.hide = to.hide.filter((n) => n !== name); });
+  return found.parts.map((p, i) => h('div', { cls: 'r' },
+    h('input', { type: 'checkbox', id: `piece-${i}`, checked: !c.hide.includes(p.name), onchange: () => toggle(p.name) }),
+    h('label', { for: `piece-${i}`, cls: 'grow' }, p.name),
+    p.held === 'r' && h('button', { type: 'button', cls: `o ${c.weapon === p.name ? 'lit' : ''}`, 'aria-pressed': c.weapon === p.name, title: 'Цим персонаж б’є', onclick: () => arm(p.name) }, 'Зброя')));
+}
+
+/** Draws the screen. Nothing is shown when no model is chosen. */
+export function draw() {
+  const place = $('model');
+  if (!M) return fill(place);
+  const { found, character } = M;
+  const lost = found?.roles.filter((r) => !r.node && !r.optional) ?? [];
+  const known = found?.roles.filter((r) => r.node || r.optional) ?? [];
+  const tall = found && found.height * (character.scale ?? 1);
+  const metres = tall?.toLocaleString('uk', { maximumFractionDigits: 2 });
+  const picture = found?.picture
+    ? h('img', { src: found.picture, alt: 'Модель спереду і збоку' })
+    : h('p', { cls: 'm' }, M.busy || (lost.length ? 'Модель з’явиться, щойно знайдуться всі кістки.' : ''));
+  const wasOpen = $('all-bones')?.open;
+  fill(place,
+    h('main', { cls: M.busy ? 'busy' : '' }, picture),
+    h('aside', { 'aria-label': 'Модель' },
+      M.fresh && [
+        h('label', { for: 'model-name', cls: 'm' }, 'Ім’я'),
+        h('input', { id: 'model-name', cls: 'f', value: M.name, onchange: async (e) => {
+          M.name = e.target.value.replace(/[\\/:*?"<>|.]+/g, ' ').trim() || M.name;
+          M.folder = await invoke('new_place', { name: M.name, inside: M.inside });
+          draw();
+        } }),
+        h('div', { cls: 'r' }, h('span', { cls: 'grow m path', title: M.folder }, M.folder),
+          h('button', { type: 'button', cls: 'i', 'aria-label': 'Змінити папку', title: 'Змінити папку', onclick: async () => {
+            const inside = await invoke('choose_place');
+            if (!inside) return;
+            M.inside = inside;
+            M.folder = await invoke('new_place', { name: M.name, inside });
+            draw();
+          } }, icon('folder'))),
+      ],
+      M.error && h('p', { cls: 'warn', role: 'alert' }, M.error),
+      found && [
+        h('h2', { cls: lost.length ? 'warn' : 'good', role: 'status' }, lost.length ? `Не знайдено кісток: ${lost.length}` : 'Усі кістки знайдено'),
+        lost.map((r) => boneRow(r, found.joints)),
+        h('details', { id: 'all-bones', open: wasOpen }, h('summary', {}, 'Кістки'), known.map((r) => boneRow(r, found.joints))),
+        h('h2', {}, 'Що показувати'), pieces(found),
+        h('h2', {}, 'Зріст'),
+        h('div', { cls: 'r' }, h('span', { cls: `grow ${tall > 10 || tall < 0.1 ? 'warn' : ''}` }, `${metres} м`),
+          h('label', { for: 'model-scale', cls: 'm' }, 'масштаб'),
+          h('input', { id: 'model-scale', cls: 'f', style: { width: '90px' }, value: String(character.scale ?? 1), onchange: (e) => {
+            const scale = Number(e.target.value.replace(',', '.'));
+            if (scale > 0) change((c) => { c.scale = scale === 1 ? null : scale; });
+          } })),
+      ],
+      h('div', { cls: 'buttons end' },
+        h('button', { type: 'button', cls: 'b', onclick: () => { M = null; done(null); } }, 'Скасувати'),
+        h('button', { type: 'button', cls: 'b p', disabled: !found?.complete || !!M.busy || !!M.error || (!M.fresh && !M.changed), onclick: save }, M.fresh ? 'Створити' : 'Зберегти'))));
+}

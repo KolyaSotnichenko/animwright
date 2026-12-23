@@ -92,6 +92,13 @@ impl Session {
         self.clip_at(&self.variant_file(id, index)?)
     }
 
+    pub fn rest(&self) -> Value {
+        json!({
+            "name": "", "frames": 1, "fps": 30, "loop": true, "keys": [], "rows": [], "contacts": {}, "checks": [],
+            "fastest": null, "motion": placements(&self.rig, &Motion::at_rest(&self.rig)), "striker": "weapon", "tip": [],
+        })
+    }
+
     fn clip_at(&self, path: &Path) -> Result<Value> {
         let clip = Clip::load(path, &self.rig)?;
         let motion = solve(&clip, &self.rig);

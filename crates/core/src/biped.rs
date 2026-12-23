@@ -238,6 +238,23 @@ pub(crate) fn find(joints: &Joints, given: &BTreeMap<String, String>) -> Result<
         }
     }
 
+    // A limb whose lower half has an unusual name is still a chain.
+    for side in Side::BOTH {
+        for (above, bone) in [
+            (Bone::UpperArm(side), Bone::LowerArm(side)),
+            (Bone::LowerArm(side), Bone::Hand(side)),
+            (Bone::UpperLeg(side), Bone::LowerLeg(side)),
+            (Bone::LowerLeg(side), Bone::Foot(side)),
+        ] {
+            let Some(&from) = found.get(&above).filter(|_| !found.contains_key(&bone)) else { continue };
+            let below = |i: usize| joints.all.iter().filter(|j| joints.line(**j).any(|p| p == i)).count();
+            let next = joints.all.iter().filter(|i| joints.parents[**i] == Some(from)).max_by_key(|i| below(**i));
+            if let Some(&next) = next.filter(|n| !found.values().any(|f| f == *n)) {
+                found.insert(bone, next);
+            }
+        }
+    }
+
     let all = |bones: &[Bone]| bones.iter().map(|b| found.get(b).copied()).collect::<Option<Vec<_>>>();
     let [r, l] = Side::BOTH;
     let hips = {

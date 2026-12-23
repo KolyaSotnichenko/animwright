@@ -39,7 +39,7 @@ The agent gets nine tools: `guide`, `rig`, `look`, `check`, `vary`, `feedback`, 
 cargo run --release -p aviato-app
 ```
 
-It opens a folder with a `character.toml`, or starts one with the example knight. While the agent works in the same folder, the window shows every version it makes, plays it in 3D and measures it. The person can compare versions, choose among variants, and leave marks on an exact frame and body part, which the agent reads with `feedback`. The interface is in Ukrainian.
+It opens a folder with a `character.toml`, starts one with the example knight, or adds a model of your own. A model can be a GLB, a VRM or an FBX with a two-legged skeleton: the window finds the bones, asks about those it could not recognise, and writes the `character.toml`. While the agent works in the same folder, the window shows every version it makes, plays it in 3D and measures it. The person can compare versions, choose among variants, and leave marks on an exact frame and body part, which the agent reads with `feedback`. The interface is in Ukrainian.
 
 The window and the agent's server meet in the `.aviato` folder beside the character. The program of the window also serves MCP, as `aviato-app mcp`, so nothing else has to be installed.
 
