@@ -190,3 +190,19 @@ fn a_build_can_be_given_and_mistakes_are_explained() {
     let unknown = Clip::parse("name = \"a\"\nframes = 5\n[trail]\nhead = 1.0\n[[key]]\nframe = 0").unwrap();
     assert!(unknown.fits(&rig("snake")).unwrap_err().to_string().contains("head"));
 }
+
+#[test]
+fn a_walk_goes_along_to_a_smaller_animal() {
+    let wolf = rig("wolf");
+    let path = folder("wolf").join("character.toml");
+    let mut character = Character::load(&path).unwrap().0;
+    character.scale = Some(0.25);
+    let cub = Rig::from_glb(&std::fs::read(&character.model).unwrap(), &character).unwrap();
+    let text = std::fs::read_to_string(folder("wolf").join("walk.toml")).unwrap();
+    let clip = Clip::parse(&aviato_core::carry::carry(&text, &wolf, &cub).unwrap()).unwrap();
+    let small = solve(&clip, &cub);
+    let large = solve(&Clip::parse(&text).unwrap(), &wolf);
+    assert!(check(&clip, &cub, &small).passed());
+    let (a, b) = (at(&cub, &small, 5, "body"), at(&wolf, &large, 5, "body"));
+    assert!(a.distance(b * 0.25) < 1e-3 * wolf.height, "{a} {b}");
+}

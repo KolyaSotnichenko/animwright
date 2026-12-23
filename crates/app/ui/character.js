@@ -1,11 +1,12 @@
 // Adding a model and choosing what is what in it: bones, weapon, hidden pieces.
-import { $, fill, h, icon } from './dom.js';
+import { $, fill, h, icon, sign, tool } from './dom.js';
 import { PARTS } from './words.js';
 
 const { invoke } = window.__TAURI__.core;
 
 const EMPTY = { model: '', bones: {}, hide: [], loose: [] };
 const PROBLEMS = [
+  ['has no mesh', 'У цьому файлі лише рух, без самої моделі. Обери файл із персонажем.'],
   ['has no skeleton', 'У цій моделі немає скелета, а він потрібен для руху.'],
   ['cannot read the model', 'Файл пошкоджений або це не GLB.'],
   ['already has a character', 'У цій папці вже є персонаж. Обери іншу.'],
@@ -16,14 +17,17 @@ const explain = (error) => PROBLEMS.find(([part]) => String(error).includes(part
 let M = null; // the model on the screen
 let done = () => {};
 
-/** Lets the person pick a model file. `show` is called unless they changed their mind. */
-export async function pick(whenDone, show) {
+/**
+ * Lets the person pick a model file. `show` is called unless they changed their mind.
+ * `moves` is the open character and how many clips it has, and `carry` whether they go along at first.
+ */
+export async function pick(whenDone, show, moves, carry = false) {
   const path = await invoke('choose_model');
   if (!path) return;
   const file = path.split(/[\\/]/).at(-1);
   const name = file.replace(/\.[^.]+$/, '').replace(/[\\/:*?"<>|.]+/g, ' ').trim() || 'Персонаж';
   done = whenDone;
-  M = { fresh: true, path, name, folder: '', character: structuredClone(EMPTY), busy: 'Читаю модель…' };
+  M = { fresh: true, path, name, folder: '', character: structuredClone(EMPTY), moves, carry, busy: 'Читаю модель…' };
   show();
   try {
     if (/\.fbx$/i.test(file)) M.path = await convert(path);
@@ -43,10 +47,10 @@ async function convert(path) {
 }
 
 /** Shows the character of the open project. */
-export async function edit(whenDone) {
+export async function edit(whenDone, swap) {
   done = whenDone;
   const [path, character] = await invoke('character');
-  M = { fresh: false, path, name: '', folder: '', character: { ...structuredClone(EMPTY), ...character }, busy: 'Читаю модель…' };
+  M = { fresh: false, path, name: '', folder: '', character: { ...structuredClone(EMPTY), ...character }, swap, busy: 'Читаю модель…' };
   draw();
   await examine(false);
 }
@@ -83,16 +87,17 @@ function change(edit) {
 }
 
 async function save() {
+  const { fresh, carry } = M;
+  let left = [];
   try {
-    if (M.fresh) await invoke('adopt_model', { folder: M.folder, model: M.path, name: M.name, character: M.character });
+    if (fresh) left = await invoke('adopt_model', { folder: M.folder, model: M.path, name: M.name, character: M.character, carry });
     else await invoke('change_character', { character: M.character });
   } catch (error) {
     M.error = explain(error);
     return draw();
   }
-  const fresh = M.fresh;
   M = null;
-  await done(fresh);
+  await done(fresh, carry, left);
 }
 
 function boneRow(role, joints) {
@@ -130,10 +135,12 @@ export function draw() {
   const known = found?.roles.filter((r) => r.node || r.optional) ?? [];
   const tall = found && found.height * (character.scale ?? 1);
   const metres = tall?.toLocaleString('uk', { maximumFractionDigits: 2 });
+  const wasOpen = $('all-bones')?.open;
+  // A chair or a sword may have joints too. Asking for every bone of a person would make no sense there.
+  const strange = lost.length > known.length;
   const picture = found?.picture
     ? h('img', { src: found.picture, alt: 'Модель спереду і збоку' })
-    : h('p', { cls: 'm' }, M.busy || (lost.length ? 'Модель з’явиться, щойно знайдуться всі кістки.' : ''));
-  const wasOpen = $('all-bones')?.open;
+    : h('p', { cls: 'm' }, M.busy || (lost.length && !strange ? 'Модель з’явиться, щойно знайдуться всі кістки.' : ''));
   fill(place,
     h('main', { cls: M.busy ? 'busy' : '' }, picture),
     h('aside', { 'aria-label': 'Модель' },
@@ -153,11 +160,16 @@ export function draw() {
             draw();
           } }, icon('folder'))),
       ],
+      M.moves?.count > 0 && h('div', { cls: 'r' },
+        h('input', { type: 'checkbox', id: 'carry', checked: M.carry, onchange: (e) => { M.carry = e.target.checked; } }),
+        h('label', { for: 'carry', cls: 'grow' }, `Перенести рухи з «${M.moves.name}»: ${M.moves.count}`),
+        sign('info', 'Перенести рухи', 'm', 'Кроки підженуться під довжину ніг, і всі тести пройдуть знову. Старий персонаж лишиться як був.')),
+      M.swap && h('div', { cls: 'r' }, h('span', { cls: 'grow' }, 'Інший персонаж із цими рухами'), tool('swap', 'Замінити персонажа', 'Обери модель, і всі рухи перейдуть на неї', M.swap)),
       M.error && h('p', { cls: 'warn', role: 'alert' }, M.error),
       found && [
-        h('h2', { cls: lost.length ? 'warn' : 'good', role: 'status' }, lost.length ? `Не знайдено кісток: ${lost.length}` : 'Усі кістки знайдено'),
-        lost.map((r) => boneRow(r, found.joints)),
-        h('details', { id: 'all-bones', open: wasOpen }, h('summary', {}, 'Кістки'), known.map((r) => boneRow(r, found.joints))),
+        h('h2', { cls: lost.length ? 'warn' : 'good', role: 'status' }, strange ? 'Не схоже на двоногого персонажа' : lost.length ? `Не знайдено кісток: ${lost.length}` : 'Усі кістки знайдено'),
+        !strange && lost.map((r) => boneRow(r, found.joints)),
+        h('details', { id: 'all-bones', open: wasOpen }, h('summary', {}, strange ? 'Вказати кістки самому' : 'Кістки'), (strange ? found.roles : known).map((r) => boneRow(r, found.joints))),
         h('h2', {}, 'Що показувати'), pieces(found),
         h('h2', {}, 'Зріст'),
         h('div', { cls: 'r' }, h('span', { cls: `grow ${tall > 10 || tall < 0.1 ? 'warn' : ''}` }, `${metres} м`),

@@ -6,6 +6,7 @@
 pub mod adopt;
 pub mod anatomy;
 pub mod biped;
+pub mod carry;
 pub mod check;
 pub mod clip;
 pub mod creature;

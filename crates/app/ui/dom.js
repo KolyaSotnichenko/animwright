@@ -14,8 +14,12 @@ export function h(tag, props = {}, ...children) {
 }
 
 const PATHS = {
+  cube: 'M8 2l5.500 3v6L8 14l-5.500-3V5zM2.500 5L8 8l5.500-3M8 8v6',
+  sprites: 'M2.500 2.500H7V7H2.500zM9 2.500h4.500V7H9zM2.500 9H7v4.500H2.500zM9 9h4.500v4.500H9z',
+  parts: 'M8 2l6 3-6 3-6-3zM2 8l6 3 6-3M2 11l6 3 6-3',
   back: 'M10 3.5L5.500 8l4.500 4.500',
   next: 'M6 3.500L10.500 8 6 12.500',
+  swap: 'M2.500 5.500h10M10 3l2.500 2.500L10 8M13.500 10.500h-10M6 8l-2.500 2.500L6 13',
   add: 'M6.500 2.500a2 2 0 1 1 0 4 2 2 0 0 1 0-4zM2 13.500c0-3 1.800-5 4.500-5s4.500 2 4.500 5M12.500 3v4M10.500 5h4',
   clips: 'M2.5 3.5h11v9h-11zM6.8 6l3.2 2-3.200 2z',
   tests: 'M3.5 3.500h9v10h-9zM6 2.500h4v2H6zM5.800 9l1.700 1.700 3-3.400',
@@ -81,6 +85,14 @@ export function fill(place, ...children) {
   if (kept.value !== undefined) again.value = kept.value;
   again.focus({ preventScroll: true });
   if (kept.start !== null && kept.start !== undefined) again.setSelectionRange(kept.start, kept.end);
+}
+
+/** An image that is ready to draw. */
+export async function load(url) {
+  const image = new Image();
+  image.src = url;
+  await image.decode();
+  return image;
 }
 
 export const $ = (id) => document.getElementById(id);

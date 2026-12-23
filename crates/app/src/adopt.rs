@@ -4,9 +4,10 @@ use std::io::Cursor;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
+use aviato_cli::carry::carry_set;
 use aviato_core::adopt::inspect;
 use aviato_core::{Character, Motion, Rig};
-use aviato_project::CHARACTER;
+use aviato_project::{CHARACTER, Project};
 use aviato_view::{Renderer, View};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -76,6 +77,12 @@ pub fn create(folder: &Path, model: &Path, name: &str, mut character: Character)
     write(folder, &character)
 }
 
+/// Takes the clips of another character along. Returns the names of those that had to stay.
+pub fn carry(from: &Project, folder: &Path) -> Result<Vec<String>> {
+    let (_, set) = carry_set(from, &Project::open(folder)?)?;
+    Ok(set.into_iter().filter(|c| c.report.is_err()).map(|c| c.clip).collect())
+}
+
 /// Changes the character of an open project.
 pub fn change(folder: &Path, character: Character) -> Result<()> {
     let old = Character::read(&folder.join(CHARACTER))?;
@@ -108,6 +115,12 @@ mod tests {
         assert_eq!(free_folder(place.path(), "Hero"), place.path().join("Hero-2"));
         let session = crate::session::Session::open(&folder).unwrap();
         assert!(session.project.clips().unwrap().is_empty());
+
+        let knight = Project::open(model.parent().unwrap()).unwrap();
+        assert!(carry(&knight, &folder).unwrap().is_empty());
+        let clips = session.project.clips().unwrap();
+        assert_eq!(clips, knight.clips().unwrap());
+        assert_eq!(session.project.history(&clips[0]).unwrap().versions[0].note, "<knight");
 
         change(&folder, Character { hide: vec!["2H_Sword".into()], ..character }).unwrap();
         let read = Character::read(&folder.join(CHARACTER)).unwrap();
