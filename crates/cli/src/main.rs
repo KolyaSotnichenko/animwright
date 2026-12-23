@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use anyhow::{Context, Result, bail};
+use aviato_agents::{Computer, Kind};
 use aviato_cli::carry::carry_set;
 use aviato_cli::work::{Figure, load_rig};
 use aviato_cli::{mcp, work};
@@ -33,6 +34,10 @@ aviato: check game animations written as text
   aviato carry <character.toml> <other/character.toml>
                                                    take all clips to another character and check them there
   aviato guide                                     how to write a clip, for agents
+  aviato connect [claude|codex|cursor|gemini|vscode]
+                                                   make agents start this program and know the guide; all that are
+                                                   found on this computer, or only the one named
+  aviato disconnect <agent>                        undo that
   aviato mcp                                       serve the same to an agent over MCP
   aviato solve <character.toml> <clip.toml>        print bone positions as JSON
 
@@ -92,6 +97,9 @@ fn run() -> Result<bool> {
         (None | Some("help" | "--help" | "-h"), _) => println!("{HELP}"),
         (Some("guide"), []) => println!("{}", work::guide()),
         (Some("mcp"), []) => mcp::serve()?,
+        (Some("connect"), []) => connect(None)?,
+        (Some("connect"), [_]) => connect(Some(&args[1]))?,
+        (Some("disconnect"), [_]) => computer()?.disconnect(Kind::named(&args[1])?)?,
         (Some("rig"), [character]) => println!("{}", Figure::load(character)?.describe()),
         (Some("check"), [character, clips @ ..]) if !clips.is_empty() => {
             return check_all(&Figure::load(character)?, clips, json);
@@ -125,6 +133,27 @@ fn run() -> Result<bool> {
         _ => bail!("cannot understand the command\n\n{HELP}"),
     }
     Ok(true)
+}
+
+fn computer() -> Result<Computer> {
+    Computer::this().context("the home folder is unknown")
+}
+
+fn connect(only: Option<&str>) -> Result<()> {
+    let computer = computer()?;
+    let program = std::env::current_exe()?;
+    let agents: Vec<Kind> = match only {
+        Some(id) => vec![Kind::named(id)?],
+        None => computer.agents().iter().filter(|a| a.found).map(|a| a.id).collect(),
+    };
+    if agents.is_empty() {
+        bail!("no agent was found on this computer");
+    }
+    for kind in agents {
+        computer.connect(kind, &program).with_context(|| kind.name())?;
+        println!("{} is connected. Start it again if it is open.", kind.name());
+    }
+    Ok(())
 }
 
 fn option(args: &mut Vec<String>, name: &str) -> Result<Option<String>> {
