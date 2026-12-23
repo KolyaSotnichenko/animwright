@@ -105,13 +105,12 @@ aside { flex: none; background: var(--panel); overflow-y: auto; }
 .try p:empty { display: none; }
 .try .strip { display: block; width: 100%; height: 90px; padding: 0; margin-bottom: 6px; background: #55585d center / cover; }
 
-#timeline { flex: none; height: 236px; background: var(--panel); display: flex; gap: 1px; overflow: hidden; }
-#controls { flex: none; width: 232px; }
+#timeline { flex: none; height: 236px; background: var(--panel); display: grid; grid-template: minmax(100%, max-content) / 232px minmax(0, 1fr); gap: 1px; overflow: hidden auto; }
 #controls .keys { height: 38px; display: flex; align-items: center; gap: 2px; padding: 0 8px; border-bottom: 1px solid #141516; }
 #controls .pose { height: 62px; display: flex; align-items: center; padding: 0 8px 0 14px; border-bottom: 1px solid #1d1e20; }
 #controls .pose .i { background: #7a5410; }
 #controls .name { height: 27px; line-height: 27px; padding-left: 14px; border-bottom: 1px solid #1d1e20; color: #d5d9df; }
-#track { flex: 1; min-width: 0; position: relative; }
+#track { min-width: 0; position: relative; }
 #lines { position: absolute; inset: 0; width: 100%; height: 100%; }
 #scrub { position: absolute; left: 16px; top: 0; width: calc(100% - 44px); height: 100%; margin: 0; opacity: 0; cursor: ew-resize; }
 #track:has(#scrub:focus-visible) { outline: 2px solid var(--pale); outline-offset: -2px; }
