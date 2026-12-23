@@ -107,6 +107,7 @@ def make_flipbook(animation, cells, sprites, to, material):
     if animation.get("hit") is not None:
         tags["Hit"] = start(animation["hit"])
     for foot, frames in (animation.get("steps") or {}).items():
+        # An update must also clear what an earlier import wrote.
         tags["Step_" + foot.split("_", 1)[-1].upper()] = ",".join(start(f) for f in frames)
     for key, value in tags.items():
         assets.set_metadata_tag(book, "Aviato." + key, value)
