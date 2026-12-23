@@ -67,7 +67,9 @@ impl App {
 }
 
 fn open(app: &AppHandle, root: &Path) -> Result<()> {
-    let session = Session::open(root)?;
+    // A heavy model takes a while, and the window says so. Without a name there is nothing to wait for.
+    app.emit("opening", root.file_name().map(|n| n.to_string_lossy()))?;
+    let session = Session::open(root).inspect_err(|_| drop(app.emit("opening", None::<String>)))?;
     let root = session.project.root().to_owned();
     // The list is a convenience, so it never keeps a character from opening.
     let _ = recent_list(app).and_then(|list| recent::add(&list, &root, session.portrait().unwrap_or_default()));
@@ -394,11 +396,12 @@ async fn remove_taste(app: State<'_, App>, taste: Taste) -> Answer<()> {
 
 /// Where the clips go: the folder that the person picks, or the right place in the project of a game.
 #[tauri::command]
-async fn export_place(app: AppHandle, engine: String) -> Answer<Option<PathBuf>> {
+async fn export_place(app: AppHandle, engine: String, sprites: bool) -> Answer<Option<PathBuf>> {
     let picked = app.dialog().file().blocking_pick_folder();
     let Some(picked) = picked.map(|p| p.into_path().map_err(|e| e.to_string())).transpose()? else { return Ok(None) };
     app.state::<App>().with(|s| {
         let name = s.project.root().file_name().context("the character has no folder")?.to_string_lossy();
+        let name = if sprites { format!("{name}-sprites") } else { name.into_owned() };
         Ok(Some(export::place(&engine, &picked, &name)))
     })
 }
@@ -407,12 +410,17 @@ async fn export_place(app: AppHandle, engine: String) -> Answer<Option<PathBuf>>
 async fn export_clips(
     app: State<'_, App>,
     engine: String,
+    sprites: bool,
     folder: Option<PathBuf>,
     travel: bool,
     drafts: bool,
 ) -> Answer<Value> {
     let (character, root) = app.with(|s| Ok((s.project.character(), s.project.root().to_owned())))?;
-    let folder = folder.unwrap_or_else(|| root.join("export").join(&engine));
+    let own = || root.join("export").join(if sprites { format!("{engine}-sprites") } else { engine.clone() });
+    let folder = folder.unwrap_or_else(own);
+    if sprites {
+        return answer(export::export_sprites(&engine, &character, &folder, drafts));
+    }
     answer(export::export(&engine, &character, &folder, travel, drafts))
 }
 

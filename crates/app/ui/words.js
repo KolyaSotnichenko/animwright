@@ -61,8 +61,9 @@ export function wanted(check) {
 }
 
 /** A body part or a row. A character may have parts of its own, and those keep their names. */
-export function part(name) {
-  const known = ROWS[name] ?? PARTS[name];
+export function part(name, flat = false) {
+  // A drawn hand is one part and has no fingers to bend.
+  const known = (flat ? PARTS[name] : null) ?? ROWS[name] ?? PARTS[name];
   if (known) return known;
   const [first, ...rest] = name.split('_');
   if (!GROUPS[first]) return name;

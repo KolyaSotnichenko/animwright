@@ -9,7 +9,7 @@ import { tips } from './tip.js';
 import { change, count, lang, other, page, t } from './language.js';
 import { watch } from './updates.js';
 import { drawLines, drawPoses, tall } from './timeline.js';
-import { CHECKS, PARTS, about, ago, measured, part as partName, wanted } from './words.js';
+import { CHECKS, PARTS, about, ago, measured, part, wanted } from './words.js';
 
 const { invoke } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
@@ -28,6 +28,7 @@ const S = {
   mode: 'main', made: null, spriteError: '',
   home: false, recent: [], // the launch screen, also while a character is open
 };
+const partName = (name) => part(name, S.data?.flat);
 const kept = new Map(); // motion and pictures that were read already
 let stage; // the view that suits the open character: `solid` or `flat`
 let solid;
@@ -85,6 +86,7 @@ async function refresh() {
   if (other || data.reloaded || !stage.model) {
     kept.clear();
     await loadModel();
+    opening(null);
     if (turn !== latest) return;
   }
   if ((other && before) || !item()) {
@@ -348,7 +350,7 @@ function header() {
     tab('clip', 'clips', t('Clips'), t('Every motion of the character'), open('clip')),
     tab('tests', 'tests', t('Tests'), sound ? t('The whole set of clips passed') : t('Some clips need fixing'), open('tests'), all.length > 0 && h('span', { cls: `num ${sound ? '' : 'warn'}` }, `${good}/${all.length}`)),
     !S.data.flat && tab('model', 'char', t('Character'), t('Model, bones, weapon and height'), own),
-    !S.data.flat && S.data.clips.length > 0 && tab('export', 'export', t('Export'), t('Take the clips to a game engine'), open('export')),
+    S.data.clips.length > 0 && tab('export', 'export', t('Export'), t('Take the clips to a game engine'), open('export')),
   ] : []);
   $('title').textContent = S.data?.name ?? '';
   // An agent speaks only while it works, so a quiet one is still connected. It is also the same in every folder.
@@ -623,9 +625,23 @@ async function goHome() {
 
 /** Runs a command that opens a character. It answers false when the person changed their mind. */
 async function openWith(command, input) {
-  if (await ask(command, input) === false) return;
-  Object.assign(S, { home: false, tab: 'clip', mode: 'main' });
-  await refresh();
+  try {
+    if (await ask(command, input) === false) return;
+    Object.assign(S, { home: false, tab: 'clip', mode: 'main' });
+    await refresh();
+  } finally {
+    opening(null);
+  }
+}
+
+let wait;
+/** Says that a character is being read. A light one opens before the words would appear. */
+function opening(name) {
+  clearTimeout(wait);
+  $('opening').hidden = true;
+  if (!name) return;
+  $('opening').textContent = t('Opening “{name}”…', { name });
+  wait = setTimeout(() => { $('opening').hidden = false; }, 400);
 }
 
 function first() {
@@ -769,6 +785,7 @@ async function begin() {
   await listen('tauri://drag-enter', over(true));
   await listen('tauri://drag-leave', over(false));
   await listen('tauri://drag-drop', ({ payload }) => { over(false)(); if (payload.paths[0]) dropped(payload.paths[0]); });
+  await listen('opening', ({ payload }) => opening(payload));
   await listen('changed', () => refresh().catch(() => {}));
   requestAnimationFrame(tick);
   // After a change of language the same character stays open, on the same clip.

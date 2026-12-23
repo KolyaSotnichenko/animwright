@@ -128,7 +128,8 @@ pub fn gather(
     Ok(Cast { name: asset_name(&stem(&character.model)), exporter, clips: items, skipped })
 }
 
-fn accepted(project: Option<&Project>, path: &Path) -> Result<Option<(u32, PathBuf)>> {
+/// The version that the person accepted: its number and its file.
+pub fn accepted(project: Option<&Project>, path: &Path) -> Result<Option<(u32, PathBuf)>> {
     let Some(project) = project else { return Ok(None) };
     let Some(clip) = project.clip_name(path) else { return Ok(None) };
     let Some(number) = project.history(&clip)?.accepted else { return Ok(None) };
