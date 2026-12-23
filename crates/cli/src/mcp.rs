@@ -196,14 +196,14 @@ impl Server {
     ) -> CallToolResult {
         let agent = agent(&context);
         run(move || {
-            let rig = work::load_rig(&input.character)?;
+            let figure = work::Figure::load(&input.character)?;
             let count = input.count.unwrap_or(300).clamp(1, 5000);
             let keep = input.keep.unwrap_or(6).clamp(1, 9);
             let place = place(&input.character, &input.clip);
             if let Some((project, clip)) = &place {
                 project.report_activity(&agent, "vary", Some(clip.clone()), "")?;
             }
-            let varied = work::vary(&rig, &input.clip, &input.out, count, keep, input.seed.unwrap_or(1))?;
+            let varied = work::vary(&figure, &input.clip, &input.out, count, keep, input.seed.unwrap_or(1))?;
             let mut text = varied.summary;
             if let Some((project, clip)) = place {
                 if !varied.items.is_empty() {

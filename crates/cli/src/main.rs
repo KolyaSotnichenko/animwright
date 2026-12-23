@@ -80,7 +80,7 @@ fn run() -> Result<bool> {
             look(&Figure::load(character)?, clip, out, before.as_deref(), side, &frames)?
         }
         (Some("vary"), [character, clip, out]) => {
-            return vary(&load_rig(character)?, clip, out, count as usize, keep as usize, seed);
+            return vary(&Figure::load(character)?, clip, out, count as usize, keep as usize, seed);
         }
         (Some("sprites"), [character, clip, out @ ..]) if out.len() < 2 => {
             show(&work::sprites(character, clip, out.first().map(PathBuf::as_path))?, &sheet)?;
@@ -147,8 +147,8 @@ fn show(look: &work::Look, sheet: &Option<PathBuf>) -> Result<()> {
     Ok(())
 }
 
-fn vary(rig: &Rig, clip: &Path, out: &Path, count: usize, keep: usize, seed: u64) -> Result<bool> {
-    let varied = work::vary(rig, clip, out, count, keep, seed)?;
+fn vary(figure: &Figure, clip: &Path, out: &Path, count: usize, keep: usize, seed: u64) -> Result<bool> {
+    let varied = work::vary(figure, clip, out, count, keep, seed)?;
     println!("{}", varied.summary);
     let Some(sheet) = varied.sheet else { return Ok(false) };
     let path = out.join("sheet.png");

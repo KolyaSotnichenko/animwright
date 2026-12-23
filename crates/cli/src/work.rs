@@ -229,28 +229,48 @@ pub struct Varied {
 }
 
 /// Writes the kept variants as `1.toml`, `2.toml`... in `out`.
-pub fn vary(rig: &Rig, path: &Path, out: &Path, count: usize, keep: usize, seed: u64) -> Result<Varied> {
-    let clip = Clip::load(path, rig)?;
-    let found = search(&clip, rig, count, keep, seed)?;
-    let mut summary = format!("tried {}, {} met every requirement", found.tried, found.passed);
-    for (what, times) in &found.discarded {
+pub fn vary(figure: &Figure, path: &Path, out: &Path, count: usize, keep: usize, seed: u64) -> Result<Varied> {
+    // The names in [[vary]], and each kept variant as its values and its clip.
+    let names: Vec<String>;
+    let best: Vec<(Vec<f64>, String)>;
+    let (tried, passed, discarded);
+    let sheet: Option<RgbImage>;
+    match figure {
+        Figure::Solid(rig) => {
+            let clip = Clip::load(path, rig)?;
+            let found = search(&clip, rig, count, keep, seed)?;
+            (tried, passed, discarded) = (found.tried, found.passed, found.discarded);
+            names = clip.vary.iter().map(|v| v.name.clone()).collect();
+            let draw = || anyhow::Ok(variants(&Renderer::new(rig)?, &clip, &found.best));
+            sheet = (!found.best.is_empty()).then(draw).transpose()?;
+            best = found.best.into_iter().map(|v| Ok((v.values, v.clip.to_toml()?))).collect::<Result<_>>()?;
+        }
+        Figure::Flat(puppet) => {
+            let clip = puppet.clip(path)?;
+            let found = puppet.search(&clip, count, keep, seed)?;
+            (tried, passed, discarded) = (found.tried, found.passed, found.discarded);
+            names = clip.vary.iter().map(|v| v.name.clone()).collect();
+            sheet = (!found.best.is_empty()).then(|| puppet.variants(&clip, &found.best));
+            best = found.best.into_iter().map(|v| Ok((v.values, v.clip.to_toml()?))).collect::<Result<_>>()?;
+        }
+    }
+    let mut summary = format!("tried {tried}, {passed} met every requirement");
+    for (what, times) in &discarded {
         let _ = write!(summary, "\n     {times} discarded: {what}");
     }
-    if found.best.is_empty() {
+    if best.is_empty() {
         summary.push_str("\nnothing to choose from: change the ranges in [[vary]] or fix the poses first");
-        return Ok(Varied { items: vec![], tried: found.tried, passed: found.passed, sheet: None, summary });
+        return Ok(Varied { items: vec![], tried, passed, sheet: None, summary });
     }
     std::fs::create_dir_all(out).with_context(|| format!("cannot create {}", out.display()))?;
     let mut items = Vec::new();
-    for (i, variant) in found.best.iter().enumerate() {
+    for (i, (values, text)) in best.into_iter().enumerate() {
         let file: PathBuf = out.join(format!("{}.toml", i + 1));
-        std::fs::write(&file, variant.clip.to_toml()?).with_context(|| format!("cannot write {}", file.display()))?;
-        let values: Vec<(String, f64)> =
-            clip.vary.iter().zip(&variant.values).map(|(v, x)| (v.name.clone(), *x)).collect();
+        std::fs::write(&file, text).with_context(|| format!("cannot write {}", file.display()))?;
+        let values: Vec<(String, f64)> = names.iter().cloned().zip(values).collect();
         let listed: Vec<String> = values.iter().map(|(name, x)| format!("{name} {x:.2}")).collect();
         let _ = write!(summary, "\n#{}  {}  {}", i + 1, file.display(), listed.join("  "));
         items.push(VariantFile { file, values, rejected: None });
     }
-    let sheet = Some(variants(&Renderer::new(rig)?, &clip, &found.best));
-    Ok(Varied { items, tried: found.tried, passed: found.passed, sheet, summary })
+    Ok(Varied { items, tried, passed, sheet, summary })
 }

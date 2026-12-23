@@ -92,3 +92,30 @@ leg_l = [22, 5]
 frame = 22
 pose = "stance"
 phase = "ready"
+
+[[vary]]
+name = "wind-up"
+change = "add"
+range = [-25, 20]
+keys = [7]
+channels = ["upper_arm_r.turn"]
+
+[[vary]]
+name = "lean"
+change = "scale"
+range = [0.5, 1.6]
+keys = [7, 11, 13, 16]
+channels = ["body.turn"]
+
+[[vary]]
+name = "lunge"
+change = "add"
+range = [-8, 10]
+keys = [11, 13, 16]
+channels = ["body.right", "leg_l.right"]
+
+[[vary]]
+name = "wind-up time"
+change = "move"
+range = [-2, 1]
+keys = [7]

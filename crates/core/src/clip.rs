@@ -121,6 +121,29 @@ pub enum Change {
     Move,
 }
 
+impl Vary {
+    /// `frames` are those of the clip's keys. Whether the channels exist depends on the character.
+    pub fn validate(&self, frames: &[f64]) -> Result<()> {
+        let invalid = |message: &str| Err(Error::Invalid(format!("vary \"{}\": {message}", self.name)));
+        if self.range.iter().any(|v| !v.is_finite()) || self.range[0] > self.range[1] {
+            return invalid("range must be [smallest, largest]");
+        }
+        if let Some(frame) = self.keys.iter().find(|k| !frames.contains(k)) {
+            return invalid(&format!("there is no key at frame {frame}"));
+        }
+        if self.keys.is_empty() || (self.channels.is_empty() != (self.change == Change::Move)) {
+            return invalid("needs keys, and channels unless change is \"move\"");
+        }
+        Ok(())
+    }
+
+    /// The new value of a number for a value from `range`. `move` changes frames, not numbers.
+    pub fn changed(&self, number: f64, value: f64) -> f64 {
+        let changed = if self.change == Change::Scale { number * value } else { number + value };
+        (changed * 1e4).round() / 1e4
+    }
+}
+
 fn default_fps() -> f64 {
     30.0
 }
@@ -156,19 +179,9 @@ impl Clip {
         if self.keys.is_empty() {
             return invalid("the clip has no [[key]]".into());
         }
+        let frames: Vec<f64> = self.keys.iter().map(|k| k.frame).collect();
         for vary in &self.vary {
-            let place = format!("vary \"{}\"", vary.name);
-            if vary.range.iter().any(|v| !v.is_finite()) || vary.range[0] > vary.range[1] {
-                return invalid(format!("{place}: range must be [smallest, largest]"));
-            }
-            for frame in &vary.keys {
-                if !self.keys.iter().any(|k| k.frame == *frame) {
-                    return invalid(format!("{place}: there is no key at frame {frame}"));
-                }
-            }
-            if vary.keys.is_empty() || (vary.channels.is_empty() != (vary.change == Change::Move)) {
-                return invalid(format!("{place}: needs keys, and channels unless change is \"move\""));
-            }
+            vary.validate(&frames)?;
         }
         let last = self.frames as f64;
         for pair in self.keys.windows(2) {

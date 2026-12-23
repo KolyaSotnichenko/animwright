@@ -171,3 +171,29 @@ fn a_model_is_cut_only_into_a_new_folder() {
     assert!((puppet.height - 64.0).abs() < 4.0, "{}", puppet.height);
     assert!(cut(&rig, folder.path(), 64).unwrap_err().to_string().contains("exists already"));
 }
+
+#[test]
+fn variants_of_a_2d_clip_pass_differ_and_can_be_saved() {
+    let knight = Puppet::load(&example("knight-2d/character.toml")).unwrap();
+    let clip = knight.clip(&example("knight-2d/attack.toml")).unwrap();
+    let found = knight.search(&clip, 120, 4, 1).unwrap();
+    assert!(found.best.len() == 4 && found.passed >= 4 && found.tried <= 120, "{} {}", found.passed, found.tried);
+    for variant in &found.best {
+        for (vary, value) in clip.vary.iter().zip(&variant.values) {
+            assert!((vary.range[0]..=vary.range[1]).contains(value));
+        }
+        // What is saved is what was checked, and the settings that vary did not name are kept.
+        let saved = knight.parse(&variant.clip.to_toml().unwrap()).unwrap();
+        assert!(saved.vary.is_empty() && knight.check(&saved, &knight.solve(&saved)).passed());
+        let turn = 18.0 * variant.values[1];
+        let body = toml::Value::try_from(&saved.keys.iter().find(|k| k.frame == 11.0).unwrap().set["body"]).unwrap();
+        assert!((body["turn"].as_float().unwrap() - turn).abs() < 1e-3);
+        assert_eq!(body["move"][1].as_float(), Some(-11.0));
+    }
+    let again = knight.search(&clip, 120, 4, 1).unwrap();
+    assert_eq!(again.best[3].values, found.best[3].values);
+
+    let text = clip.to_toml().unwrap();
+    let wrong = knight.parse(&text.replace("leg_l.right", "leg_l.turn")).unwrap_err();
+    assert!(format!("{wrong:#}").contains("write leg_l.right or leg_l.up"), "{wrong:#}");
+}
