@@ -48,6 +48,8 @@ Get the installer for your system from [Releases](https://github.com/KolyaSotnic
 
 Open Aviato and press the button beside your agent to connect it. To see what that changes on your computer, read [Connecting an agent](docs/usage.md#connecting-an-agent).
 
+When a new version is released, a button appears in the header, and one click installs it.
+
 <details>
 <summary>Build from source, or use only the command line</summary>
 

@@ -95,6 +95,10 @@ The window and the agent's server meet in the `.aviato` folder beside the charac
 
 On Linux it needs WebKitGTK: `apt install libwebkit2gtk-4.1-dev`.
 
+## Updates
+
+When a new version is released, a button appears in the header. One click downloads it, checks its signature, installs it and starts the app again. Connected agents get the new guide by themselves. An app built from source is not updated.
+
 ## Connecting an agent
 
 The button writes only what belongs to Aviato and leaves the rest of the agent's settings as they are:

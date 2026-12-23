@@ -41,4 +41,10 @@ If you used an AI tool, that is fine. You answer for the change: run it, look at
 
 `cargo test` compares the engine with the joints of the clips in `crates/core/tests/trial`.
 
+## Releasing
+
+Set the version in `Cargo.toml`, merge it, and run the Release workflow on `main`. It signs the updates with the key in the repository secret `TAURI_SIGNING_PRIVATE_KEY`. Its public half is in `crates/app/tauri.conf.json`; an installed app refuses updates signed with any other key, so the key must not be lost.
+
+## License
+
 By contributing you agree that your work is published under GPL-3.0.
