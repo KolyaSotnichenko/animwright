@@ -258,3 +258,21 @@ header nav [aria-current=true] { background: var(--on); }
 body.dropping::after { content: ""; position: fixed; inset: 6px; z-index: 5; border: 2px solid var(--main); border-radius: 8px; pointer-events: none; }
 #first .language { position: absolute; top: 16px; right: 16px; width: auto; padding: 0 10px; color: var(--soft); }
 #language { font-size: 12px; font-weight: 600; }
+
+/* Export */
+#export { flex: 1; min-height: 0; overflow: auto; background: var(--panel); }
+#export .sheet { width: 600px; margin: 0 auto; padding: 28px 20px 40px; }
+#export h1 { margin: 0 0 16px; font-size: 20px; }
+#export h2 { margin-top: 20px; }
+#export .engines { align-items: stretch; }
+#export .engines button { display: flex; flex-direction: column; align-items: flex-start; }
+#export .engines { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 12px; }
+#export .engines button { min-height: 58px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 7px; text-align: left; }
+#export .engines button:hover { background: var(--tile); }
+#export .engines .lit { background: var(--picked); border-color: var(--edge); }
+#export .engines b, #export .engines small { display: block; }
+#export .engines small { margin-top: 2px; font-size: 12px; color: var(--quiet); }
+#export .buttons { margin-top: 20px; }
+#export .card { margin-top: 16px; user-select: text; -webkit-user-select: text; overflow-wrap: anywhere; }
+#export pre { margin: 8px 0 0; font: 12px/1.5 Consolas, ui-monospace, monospace; white-space: pre-wrap; }
+#export .buttons .b { display: flex; align-items: center; gap: 8px; }

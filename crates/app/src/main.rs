@@ -3,6 +3,7 @@
 
 mod adopt;
 mod agents;
+mod export;
 mod flat;
 mod recent;
 mod rigging;
@@ -383,6 +384,36 @@ async fn remove_taste(app: State<'_, App>, taste: Taste) -> Answer<()> {
     app.with(|s| s.project.set_taste(|all| all.retain(|t| *t != taste)))
 }
 
+/// Where the clips go: the folder that the person picks, or the right place in the project of a game.
+#[tauri::command]
+async fn export_place(app: AppHandle, engine: String) -> Answer<Option<PathBuf>> {
+    let picked = app.dialog().file().blocking_pick_folder();
+    let Some(picked) = picked.map(|p| p.into_path().map_err(|e| e.to_string())).transpose()? else { return Ok(None) };
+    app.state::<App>().with(|s| {
+        let name = s.project.root().file_name().context("the character has no folder")?.to_string_lossy();
+        Ok(Some(export::place(&engine, &picked, &name)))
+    })
+}
+
+#[tauri::command]
+async fn export_clips(
+    app: State<'_, App>,
+    engine: String,
+    folder: Option<PathBuf>,
+    travel: bool,
+    drafts: bool,
+) -> Answer<Value> {
+    let (character, root) = app.with(|s| Ok((s.project.character(), s.project.root().to_owned())))?;
+    let folder = folder.unwrap_or_else(|| root.join("export").join(&engine));
+    answer(export::export(&engine, &character, &folder, travel, drafts))
+}
+
+/// Whether the engine imported the export well, and what it said. Nothing until it has done so.
+#[tauri::command]
+async fn export_result(folder: PathBuf) -> Answer<Option<(bool, String)>> {
+    answer(aviato_cli::work::imported(&folder))
+}
+
 /// How an agent starts the MCP server that is part of this very program.
 #[tauri::command]
 fn program() -> Answer<String> {
@@ -445,6 +476,9 @@ fn main() {
             sprites,
             set_sprites,
             save_sprites,
+            export_place,
+            export_clips,
+            export_result,
             use_variant,
             reject_variant,
             add_taste,

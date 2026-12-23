@@ -13,8 +13,10 @@ aviato-autorig = { path = "../autorig" }
 aviato-cli = { path = "../cli" }
 aviato-agents = { path = "../agents" }
 aviato-core = { path = "../core" }
+aviato-engines = { path = "../engines" }
 aviato-project = { path = "../project" }
 aviato-sprites = { path = "../sprites" }
+aviato-unreal = { path = "../unreal" }
 aviato-view = { path = "../view" }
 base64 = "0.22"
 glam.workspace = true
