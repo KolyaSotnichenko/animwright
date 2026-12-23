@@ -1,9 +1,12 @@
 name: Check
 
+# The landing page has nothing to test here, and macOS machines are scarce.
 on:
   push:
     branches: [main]
+    paths-ignore: [site/**]
   pull_request:
+    paths-ignore: [site/**]
 
 permissions:
   contents: read
