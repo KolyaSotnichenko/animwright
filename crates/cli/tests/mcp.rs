@@ -85,7 +85,7 @@ fn an_agent_can_look_check_and_vary() {
     let tools = agent.ask("tools/list", json!({}));
     let mut names: Vec<_> = tools["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
     names.sort_unstable();
-    assert_eq!(names, ["check", "close_mark", "feedback", "guide", "look", "rig", "vary"]);
+    assert_eq!(names, ["align", "check", "close_mark", "cut", "feedback", "guide", "look", "rig", "sprites", "vary"]);
 
     let look = agent.call("look", json!({"character": "character.toml", "clip": "attack.toml"}));
     assert_eq!(look["isError"], false);
@@ -109,6 +109,28 @@ fn an_agent_can_look_check_and_vary() {
     assert_eq!(project.history("attack.toml").unwrap().versions.len(), 1);
     assert_eq!(project.variants("attack.toml").unwrap().unwrap().items.len(), 2);
     assert_eq!(project.activity().unwrap().agent, "test");
+}
+
+#[test]
+fn an_agent_makes_sprites_and_a_character_of_parts() {
+    let folder = copy();
+    let (mut agent, _) = Agent::connect_in(folder.path());
+    let text = |answer: &Value, i: usize| answer["content"][i]["text"].as_str().unwrap().to_owned();
+    std::fs::write(folder.path().join("sprites.toml"), "size = 64\nframes = 6\n").unwrap();
+    let made = agent.call("sprites", json!({"character": "character.toml", "clip": "attack.toml"}));
+    assert_eq!(made["content"][0]["type"], "image", "{made}");
+    assert!(text(&made, 1).contains("8 direction(s), 6 frames"), "{made}");
+    assert!(folder.path().join("sprites/attack.png").exists() && folder.path().join("sprites/attack.json").exists());
+
+    let cut = agent.call("cut", json!({"character": "character.toml", "out": "flat", "height": 64}));
+    assert!(text(&cut, 0).contains("limb leg_r"), "{cut}");
+    let clip = "name = \"nod\"\nframes = 8\n[[key]]\nframe = 0\n[key.set]\nhead = 0\n[[key]]\nframe = 8\n[key.set]\nhead = 20\n";
+    std::fs::write(folder.path().join("flat/nod.toml"), clip).unwrap();
+    let look = agent.call("look", json!({"character": "flat/character.toml", "clip": "flat/nod.toml"}));
+    assert!(text(&look, 1).starts_with("ok   nod"), "{look}");
+    std::fs::write(folder.path().join("flat/nod.toml"), clip.replace("head", "tail")).unwrap();
+    let wrong = agent.call("look", json!({"character": "flat/character.toml", "clip": "flat/nod.toml"}));
+    assert!(wrong["isError"] == true && text(&wrong, 0).contains("no \"tail\""), "{wrong}");
 }
 
 #[test]
