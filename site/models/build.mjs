@@ -1,5 +1,5 @@
 // Makes the models and sprites of the page from the examples of the repository, with the program itself.
-// Run it after an example has changed: cargo build --release -p aviato-cli, then npm i && npm run build here.
+// Run it after an example has changed: cargo build --release -p animwright-cli, then npm i && npm run build here.
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -13,7 +13,7 @@ import sharp from 'sharp';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
 const examples = join(here, '../../examples');
-const program = join(here, '../../target/release/aviato');
+const program = join(here, '../../target/release/animwright');
 const out = join(here, '../public');
 const temp = mkdtempSync(join(tmpdir(), 'models-'));
 
