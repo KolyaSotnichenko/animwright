@@ -313,6 +313,8 @@ async function leaveModel(fresh, carried, left = []) {
 
 // ---- Drawing ----
 
+const update = $('update');
+
 function render() {
   const open = !!S.data && !S.home;
   $('first').hidden = open || S.tab === 'model';
@@ -322,6 +324,8 @@ function render() {
   $('model').hidden = S.tab !== 'model';
   document.querySelector('header').hidden = document.querySelector('footer').hidden = !open && S.tab !== 'model';
   header();
+  // The launch screen has no header, so the offer of a new version moves there and back.
+  if (open || S.tab === 'model') $('add').before(update);
   if (S.tab === 'model') return character.draw();
   if (!open) return first();
   if (S.tab === 'tests') tests();
@@ -661,7 +665,7 @@ function first() {
         h('button', { type: 'button', 'data-tip': t('A ready example with six clips'), onclick: () => openWith('take_knight') }, t('Take the knight')),
         h('button', { type: 'button', 'aria-label': t('Open a folder'), 'data-tip': t('A character you have worked with before'), onclick: () => openWith('choose_folder') }, icon('folder'))),
       h('h2', {}, t('Your agent')), place)),
-    h('button', { type: 'button', cls: 'i language', 'aria-label': other, onclick: () => change(null) }, other));
+    h('div', { cls: 'corner' }, update, h('button', { type: 'button', cls: 'i language', 'aria-label': other, onclick: () => change(null) }, other)));
 }
 
 /** A model or a folder of a character, dropped anywhere on the window. */
@@ -776,7 +780,7 @@ async function begin() {
     change(S.data && !S.home && { id, version, side, tab: S.tab === 'model' ? 'clip' : S.tab });
   });
   agents.connected().then((names) => { S.agents = names; header(); }).catch(console.error);
-  watch($('update'), (text) => toast(text, true));
+  watch(update, (text) => toast(text, true));
   document.addEventListener('keydown', keys);
   new ResizeObserver(() => { poses(); dirty = true; }).observe($('view'));
   setInterval(() => { if (S.data && !S.home) { header(); bar(); } }, 15_000);
