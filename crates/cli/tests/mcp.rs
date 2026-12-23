@@ -85,23 +85,9 @@ fn an_agent_can_look_check_and_vary() {
     let tools = agent.ask("tools/list", json!({}));
     let mut names: Vec<_> = tools["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
     names.sort_unstable();
-    assert_eq!(
-        names,
-        [
-            "align",
-            "bind",
-            "check",
-            "close_mark",
-            "cut",
-            "feedback",
-            "guide",
-            "joints",
-            "look",
-            "rig",
-            "sprites",
-            "vary"
-        ]
-    );
+    let expected =
+        "align bind check close_mark cut feedback guide imported joints look rig sprites unreal unreal_sprites vary";
+    assert_eq!(names.join(" "), expected);
 
     let look = agent.call("look", json!({"character": "character.toml", "clip": "attack.toml"}));
     assert_eq!(look["isError"], false);
@@ -144,6 +130,17 @@ fn an_agent_makes_sprites_and_a_character_of_parts() {
     std::fs::write(folder.path().join("flat/nod.toml"), clip).unwrap();
     let look = agent.call("look", json!({"character": "flat/character.toml", "clip": "flat/nod.toml"}));
     assert!(text(&look, 1).starts_with("ok   nod"), "{look}");
+    let ranges = "[[vary]]\nname = \"deep\"\nchange = \"add\"\nrange = [-10, 30]\nkeys = [8]\nchannels = [\"head\"]\n";
+    std::fs::write(folder.path().join("flat/nod.toml"), format!("{clip}{ranges}")).unwrap();
+    let out = folder.path().join("tries");
+    let vary = agent.call(
+        "vary",
+        json!({"character": "flat/character.toml", "clip": "flat/nod.toml", "out": out, "count": 20, "keep": 2}),
+    );
+    assert_eq!(vary["content"][0]["type"], "image", "{vary}");
+    assert!(out.join("1.toml").exists() && out.join("2.toml").exists());
+    let project = Project::open(&folder.path().join("flat")).unwrap();
+    assert_eq!(project.variants("nod.toml").unwrap().unwrap().items.len(), 2);
     std::fs::write(folder.path().join("flat/nod.toml"), clip.replace("head", "tail")).unwrap();
     let wrong = agent.call("look", json!({"character": "flat/character.toml", "clip": "flat/nod.toml"}));
     assert!(wrong["isError"] == true && text(&wrong, 0).contains("no \"tail\""), "{wrong}");

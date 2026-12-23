@@ -5,12 +5,13 @@ use std::collections::BTreeMap;
 use glam::{DMat3, DMat4, DQuat, DVec3};
 use serde_json::{Map, Value, json};
 
-use crate::rig::{Bone, Character, Side, plain};
+use crate::attach::{UNSIGNED_SHORT, add, attach, bytes};
+use crate::rig::{Bone, Character, Kind, Rig, Side, plain};
 use crate::skeleton::Skeleton;
 use crate::solve::Motion;
-use crate::{Error, Result};
+use crate::{Error, Result, object};
 
-const FLOAT: u32 = 5126;
+pub(crate) const FLOAT: u32 = 5126;
 
 /// The model without the parts that `character.toml` hides and without its old animations.
 pub struct Exporter {
@@ -18,6 +19,10 @@ pub struct Exporter {
     blob: Vec<u8>,
     /// Every joint after its parent.
     joints: Vec<Joint>,
+    /// Nodes with blend shapes, and for each shape of the mesh its place in `Frame::shapes`.
+    faces: Vec<(usize, Vec<Option<usize>>)>,
+    /// Joints that the model did not have.
+    added: usize,
 }
 
 struct Joint {
@@ -37,15 +42,20 @@ struct Joint {
 
 impl Exporter {
     pub fn new(model: &[u8], character: &Character) -> Result<Self> {
+        let prepared = object::prepare(model, character)?;
+        let model = prepared.as_deref().unwrap_or(model);
         let gltf::Gltf { document, blob } = gltf::Gltf::from_slice(model)?;
-        let blob = blob.ok_or_else(|| Error::Invalid("the model must be a single .glb file".into()))?;
-        let skeleton = Skeleton::read(&document, &blob, character)?;
+        let mut blob = blob.ok_or_else(|| Error::Invalid("the model must be a single .glb file".into()))?;
+        let mut skeleton = Skeleton::read(&document, &blob, character)?;
         // The text itself, because the reader forgets extensions it does not know.
         let mut json: Value = serde_json::from_slice(&gltf::Glb::from_slice(model)?.json)
             .map_err(|e| Error::Invalid(format!("cannot copy the model: {e}")))?;
         if let Value::Object(top) = &mut json {
             top.remove("animations");
         }
+
+        let rig = Rig::from_glb(model, character)?;
+        let added = add_bones(&mut json, &mut skeleton, &rig);
 
         let mut order: Vec<usize> = skeleton.joints.iter().copied().collect();
         let depth = |i: usize| std::iter::successors(Some(i), |i| skeleton.parents[*i]).count();
@@ -61,6 +71,10 @@ impl Exporter {
             node.insert("scale".into(), json!(scale.as_vec3().to_array()));
         }
 
+        attach(&mut json, &mut blob, &document, &skeleton, &character.hide);
+        for mesh in character.cloth.iter().filter_map(|c| c.mesh.as_ref()) {
+            tie_mesh(&mut json, &mut blob, &skeleton, &rig, &added, mesh)?;
+        }
         let new_place = drop_hidden(&mut json, &character.hide, &skeleton);
         let blob = drop_unused(&mut json, &blob);
         let joints = order
@@ -73,15 +87,22 @@ impl Exporter {
                     above: skeleton.parents[i].map_or(DMat4::IDENTITY, |p| skeleton.rest[p]),
                     rest: skeleton.rest[i],
                     bone: skeleton.role(i),
-                    follows: match &skeleton.anatomy {
-                        Some(anatomy) => anatomy.follows.get(&i).and_then(|f| skeleton.role(*f)),
-                        None => helper(&plain(&name)),
+                    follows: match character.kind {
+                        Kind::Biped => helper(&plain(&name)),
+                        Kind::Creature | Kind::Object => skeleton.follows(i),
                     },
                     name,
                 }
             })
             .collect();
-        Ok(Self { document: json, blob, joints })
+        let faces = faces(&json, &rig);
+        Ok(Self { document: json, blob, joints, faces, added: added.len() })
+    }
+
+    /// How many joints the written model has that the source did not, for cloth. A game that already
+    /// has the character needs the new one before its clips fit.
+    pub fn added_joints(&self) -> usize {
+        self.added
     }
 
     /// Every joint with its parent, parents first.
@@ -109,7 +130,8 @@ impl Exporter {
     pub fn clip(&self, name: &str, motion: &Motion, fps: f64, root_motion: bool) -> Vec<u8> {
         let root = root_motion.then(|| self.root()).flatten();
         let start = motion.frames[0].bones[&Bone::Hips].position;
-        let mut tracks: Vec<Vec<(DVec3, DQuat)>> = vec![Vec::with_capacity(motion.frames.len()); self.joints.len()];
+        let mut tracks: Vec<Vec<(DVec3, DQuat, DVec3)>> =
+            vec![Vec::with_capacity(motion.frames.len()); self.joints.len()];
         for frame in &motion.frames {
             let moved = |bone: Bone, rest: DMat4, joint: DVec3| {
                 let placed = &frame.bones[&bone];
@@ -117,7 +139,7 @@ impl Exporter {
                 let axes = DMat3::from_cols(DVec3::X, DVec3::Z, DVec3::NEG_Y);
                 let turn = axes.transpose() * placed.turn * axes;
                 DMat4::from_translation(gltf(placed.position))
-                    * DMat4::from_mat3(turn)
+                    * DMat4::from_mat3(turn * placed.size)
                     * DMat4::from_translation(-joint)
                     * rest
             };
@@ -136,19 +158,19 @@ impl Exporter {
                     above * at_rest.inverse() * joint.rest
                 };
                 now.push(place);
-                let (_, turn, position) = (above.inverse() * place).to_scale_rotation_translation();
+                let (size, turn, position) = (above.inverse() * place).to_scale_rotation_translation();
                 // The same turn has two spellings. Keep to one, so that blending takes the short way.
                 let turn = match tracks[i].last() {
-                    Some((_, before)) if before.dot(turn) < 0.0 => -turn,
+                    Some((_, before, _)) if before.dot(turn) < 0.0 => -turn,
                     _ => turn,
                 };
-                tracks[i].push((position, turn.normalize()));
+                tracks[i].push((position, turn.normalize(), size));
             }
         }
-        self.write(name, &tracks, fps)
+        self.write(name, &tracks, motion, fps)
     }
 
-    fn write(&self, name: &str, tracks: &[Vec<(DVec3, DQuat)>], fps: f64) -> Vec<u8> {
+    fn write(&self, name: &str, tracks: &[Vec<(DVec3, DQuat, DVec3)>], motion: &Motion, fps: f64) -> Vec<u8> {
         let mut document = self.document.clone();
         let mut blob = self.blob.clone();
         let count = tracks.first().map_or(0, Vec::len);
@@ -161,24 +183,42 @@ impl Exporter {
             blob.extend(numbers.iter().flat_map(|n| n.to_le_bytes()));
             let accessors = list(&mut document, "accessors");
             accessors.push(json!({
-                "bufferView": view, "componentType": FLOAT, "count": numbers.len() / parts, "type": kind,
+                "bufferView": view, "componentType": FLOAT, "count": numbers.len() / parts.max(1), "type": kind,
             }));
-            if kind == "SCALAR" {
+            if parts == 0 {
                 accessors.last_mut().expect("just added")["min"] = json!([0.0]);
                 accessors.last_mut().expect("just added")["max"] = json!([last]);
             }
             accessors.len() - 1
         };
-        let input = add(&times, "SCALAR", 1);
+        let input = add(&times, "SCALAR", 0);
         let (mut samplers, mut channels) = (Vec::new(), Vec::new());
         for (joint, track) in self.joints.iter().zip(tracks) {
-            let places: Vec<f32> = track.iter().flat_map(|(p, _)| p.as_vec3().to_array()).collect();
-            let turns: Vec<f32> = track.iter().flat_map(|(_, q)| q.as_quat().to_array()).collect();
+            let places: Vec<f32> = track.iter().flat_map(|(p, ..)| p.as_vec3().to_array()).collect();
+            let turns: Vec<f32> = track.iter().flat_map(|(_, q, _)| q.as_quat().to_array()).collect();
             // Every joint gets both tracks, so that a game never fills a missing one with another pose.
-            for (path, output) in [("translation", add(&places, "VEC3", 3)), ("rotation", add(&turns, "VEC4", 4))] {
+            let mut outputs = vec![("translation", add(&places, "VEC3", 3)), ("rotation", add(&turns, "VEC4", 4))];
+            // The size is written only when it is not that of the model.
+            let own = (joint.parent.map_or(joint.above, |p| self.joints[p].rest).inverse() * joint.rest)
+                .to_scale_rotation_translation()
+                .0;
+            if track.iter().any(|(.., s)| s.distance(own) > 1e-5 * own.length()) {
+                let sizes: Vec<f32> = track.iter().flat_map(|(.., s)| s.as_vec3().to_array()).collect();
+                outputs.push(("scale", add(&sizes, "VEC3", 3)));
+            }
+            for (path, output) in outputs {
                 channels.push(json!({"sampler": samplers.len(), "target": {"node": joint.node, "path": path}}));
                 samplers.push(json!({"input": input, "interpolation": "LINEAR", "output": output}));
             }
+        }
+        for (node, places) in &self.faces {
+            let weights: Vec<f32> = motion
+                .frames
+                .iter()
+                .flat_map(|f| places.iter().map(|p| p.and_then(|p| f.shapes.get(p)).copied().unwrap_or(0.0) as f32))
+                .collect();
+            channels.push(json!({"sampler": samplers.len(), "target": {"node": node, "path": "weights"}}));
+            samplers.push(json!({"input": input, "interpolation": "LINEAR", "output": add(&weights, "SCALAR", 1)}));
         }
         document["animations"] = json!([{"name": name, "samplers": samplers, "channels": channels}]);
         glb(&document, &blob)
@@ -206,11 +246,118 @@ fn helper(name: &str) -> Option<Bone> {
     })
 }
 
-fn list<'a>(document: &'a mut Value, name: &str) -> &'a mut Vec<Value> {
+pub(crate) fn list<'a>(document: &'a mut Value, name: &str) -> &'a mut Vec<Value> {
     if !document[name].is_array() {
         document[name] = json!([]);
     }
     document[name].as_array_mut().expect("just made")
+}
+
+/// Gives the document the bones that the engine made for cloth. Returns the node of each.
+fn add_bones(json: &mut Value, skeleton: &mut Skeleton, rig: &Rig) -> Vec<(Bone, usize)> {
+    let mut out = Vec::new();
+    for bone in &rig.bones {
+        let made = !skeleton.bones.contains_key(&bone.bone)
+            && rig.details.cloth.iter().any(|c| c.chains.iter().flatten().any(|b| *b == bone.bone));
+        let parent = bone.parent.and_then(|p| skeleton.bones.get(&p)).copied();
+        let (true, Some(parent)) = (made, parent) else { continue };
+        let nodes = list(json, "nodes");
+        let index = nodes.len();
+        nodes.push(json!({"name": bone.name}));
+        match nodes[parent].get_mut("children").and_then(Value::as_array_mut) {
+            Some(children) => children.push(json!(index)),
+            None => nodes[parent]["children"] = json!([index]),
+        }
+        skeleton.parents.push(Some(parent));
+        skeleton.rest.push(DMat4::from_translation(gltf(rig.joints[&bone.bone])));
+        skeleton.joints.insert(index);
+        skeleton.bones.insert(bone.bone, index);
+        out.push((bone.bone, index));
+    }
+    out
+}
+
+/// Ties a mesh to the bones that were made for it, in the skin that it has already.
+fn tie_mesh(
+    json: &mut Value,
+    blob: &mut Vec<u8>,
+    skeleton: &Skeleton,
+    rig: &Rig,
+    made: &[(Bone, usize)],
+    name: &str,
+) -> Result<()> {
+    let missing = || Error::Invalid(format!("cannot tie \"{name}\" to the bones of its cloth"));
+    let nodes = json["nodes"].as_array().ok_or_else(missing)?;
+    let node = nodes.iter().find(|n| n["name"] == name && n.get("mesh").is_some() && n.get("skin").is_some());
+    let node = node.ok_or_else(missing)?;
+    let index = |field: &str| node[field].as_u64().map(|i| i as usize).ok_or_else(missing);
+    let (mesh, skin) = (index("mesh")?, index("skin")?);
+
+    let mut joints: Vec<usize> = json["skins"][skin]["joints"]
+        .as_array()
+        .ok_or_else(missing)?
+        .iter()
+        .filter_map(Value::as_u64)
+        .map(|i| i as usize)
+        .collect();
+    let new: Vec<usize> = made.iter().map(|(_, node)| *node).filter(|n| !joints.contains(n)).collect();
+    if !new.is_empty() {
+        joints.extend(new);
+        // Written anew for all joints, from the same rest pose that the nodes have.
+        let place = skeleton.skins[skin];
+        let inverse: Vec<f32> =
+            joints.iter().flat_map(|j| (skeleton.rest[*j].inverse() * place).as_mat4().to_cols_array()).collect();
+        json["skins"][skin]["inverseBindMatrices"] =
+            json!(add(json, blob, &bytes(&inverse), FLOAT, "MAT4", joints.len()));
+        json["skins"][skin]["joints"] = json!(joints);
+    }
+
+    let vertices = rig.mesh.parts.iter().find(|p| p.node == name).map(|p| p.vertices.clone()).ok_or_else(missing)?;
+    let mut rest = &rig.mesh.vertices[vertices];
+    let count = json["meshes"][mesh]["primitives"].as_array().map_or(0, Vec::len);
+    for i in 0..count {
+        let positions = json["meshes"][mesh]["primitives"][i]["attributes"]["POSITION"].as_u64().ok_or_else(missing)?;
+        let many = json["accessors"][positions as usize]["count"].as_u64().ok_or_else(missing)? as usize;
+        let (own, others) = rest.split_at_checked(many).ok_or_else(missing)?;
+        rest = others;
+        let (mut slots, mut weights) = (Vec::<u8>::new(), Vec::<f32>::new());
+        for vertex in own {
+            for k in 0..4 {
+                let (bone, weight) = vertex.weights.get(k).copied().unwrap_or((vertex.weights[0].0, 0.0));
+                let node = skeleton.bones.get(&bone).ok_or_else(missing)?;
+                let slot = joints.iter().position(|j| j == node).ok_or_else(missing)?;
+                slots.extend((if weight > 0.0 { slot as u16 } else { 0 }).to_le_bytes());
+                weights.push(weight as f32);
+            }
+        }
+        let slots = add(json, blob, &slots, UNSIGNED_SHORT, "VEC4", many);
+        let weights = add(json, blob, &bytes(&weights), FLOAT, "VEC4", many);
+        let attributes = &mut json["meshes"][mesh]["primitives"][i]["attributes"];
+        attributes["JOINTS_0"] = json!(slots);
+        attributes["WEIGHTS_0"] = json!(weights);
+        if let Value::Object(attributes) = attributes {
+            attributes.remove("JOINTS_1");
+            attributes.remove("WEIGHTS_1");
+        }
+    }
+    Ok(())
+}
+
+fn faces(json: &Value, rig: &Rig) -> Vec<(usize, Vec<Option<usize>>)> {
+    let nodes = json["nodes"].as_array().into_iter().flatten().enumerate();
+    nodes
+        .filter_map(|(i, node)| {
+            let mesh = &json["meshes"][node.get("mesh")?.as_u64()? as usize];
+            let count = mesh["primitives"][0]["targets"].as_array()?.len();
+            let names = mesh["extras"]["targetNames"].as_array();
+            let own = node["name"].as_str().unwrap_or_default();
+            let place = |k: usize| {
+                let name = names.and_then(|n| n.get(k)?.as_str()).map_or_else(|| format!("{own}_{k}"), Into::into);
+                rig.mesh.shapes.iter().position(|s| s.name == name)
+            };
+            Some((i, (0..count).map(place).collect()))
+        })
+        .collect()
 }
 
 fn renumber(value: &mut Value, places: &BTreeMap<usize, usize>) {
@@ -347,7 +494,7 @@ fn each_view(document: &mut Value, visit: &mut dyn FnMut(&mut Value)) {
     }
 }
 
-fn glb(document: &Value, blob: &[u8]) -> Vec<u8> {
+pub(crate) fn glb(document: &Value, blob: &[u8]) -> Vec<u8> {
     let mut document = document.clone();
     document["asset"]["generator"] = json!("Aviato");
     document["buffers"] = json!([{"byteLength": blob.len()}]);
@@ -404,7 +551,7 @@ mod tests {
                 gltf::animation::util::ReadOutputs::Rotations(all) => {
                     turn = glam::Quat::from_array(all.into_f32().nth(frame).unwrap()).as_dquat();
                 }
-                _ => panic!("only places and turns are written"),
+                _ => continue,
             }
             *node = DMat4::from_scale_rotation_translation(scale, turn, place);
         }
@@ -484,7 +631,114 @@ mod tests {
         for (a, b) in again.mesh.vertices.iter().zip(&rig.mesh.vertices) {
             assert!(a.position.distance(b.position) < 1e-5);
         }
+        // Nothing is left for a game to take for a separate object.
+        let gltf::Gltf { document, .. } = gltf::Gltf::from_slice(&file).unwrap();
+        assert!(document.nodes().all(|n| n.mesh().is_none() || n.skin().is_some()));
+        for name in ["Knight_Helmet", "Knight_Cape", "1H_Sword"] {
+            assert!(document.nodes().any(|n| n.name() == Some(name) && n.mesh().is_some()), "{name}");
+        }
         let names: Vec<_> = joints(&file, 0).into_keys().collect();
         assert!(names.iter().any(|n| n == "1H_Sword") && !names.iter().any(|n| character.hide.contains(n)));
+    }
+
+    /// Every vertex as a game would place it: blend shapes first, then the skin.
+    fn vertices(bytes: &[u8], frame: usize) -> Vec<DVec3> {
+        let gltf::Gltf { document, blob } = gltf::Gltf::from_slice(bytes).unwrap();
+        let data = |_: gltf::Buffer| blob.as_deref();
+        let mut local: Vec<DMat4> =
+            document.nodes().map(|n| glam::Mat4::from_cols_array_2d(&n.transform().matrix()).as_dmat4()).collect();
+        let mut shapes: BTreeMap<usize, Vec<f32>> = BTreeMap::new();
+        for channel in document.animations().flat_map(|a| a.channels().collect::<Vec<_>>()) {
+            let index = channel.target().node().index();
+            let (scale, mut turn, mut place) = local[index].to_scale_rotation_translation();
+            match channel.reader(data).read_outputs().unwrap() {
+                gltf::animation::util::ReadOutputs::Translations(mut all) => {
+                    place = glam::Vec3::from(all.nth(frame).unwrap()).as_dvec3();
+                }
+                gltf::animation::util::ReadOutputs::Rotations(all) => {
+                    turn = glam::Quat::from_array(all.into_f32().nth(frame).unwrap()).as_dquat();
+                }
+                gltf::animation::util::ReadOutputs::MorphTargetWeights(all) => {
+                    let all: Vec<f32> = all.into_f32().collect();
+                    let count =
+                        channel.target().node().mesh().unwrap().primitives().next().unwrap().morph_targets().len();
+                    shapes.insert(index, all[frame * count..][..count].to_vec());
+                }
+                _ => {}
+            }
+            local[index] = DMat4::from_scale_rotation_translation(scale, turn, place);
+        }
+        let mut above = vec![None; local.len()];
+        document.nodes().for_each(|n| n.children().for_each(|c| above[c.index()] = Some(n.index())));
+        let world = |i: usize| std::iter::successors(Some(i), |i| above[*i]).fold(DMat4::IDENTITY, |m, i| local[i] * m);
+        let mut out = Vec::new();
+        for node in document.nodes().filter(|n| n.mesh().is_some()) {
+            let skin = node.skin().unwrap();
+            let inverse = skin.reader(data).read_inverse_bind_matrices().unwrap();
+            let bones: Vec<DMat4> = skin
+                .joints()
+                .zip(inverse)
+                .map(|(j, m)| world(j.index()) * glam::Mat4::from_cols_array_2d(&m).as_dmat4())
+                .collect();
+            for primitive in node.mesh().unwrap().primitives() {
+                let reader = primitive.reader(data);
+                let mut places: Vec<DVec3> =
+                    reader.read_positions().unwrap().map(|p| glam::Vec3::from(p).as_dvec3()).collect();
+                for (i, (moves, _, _)) in reader.read_morph_targets().enumerate() {
+                    let weight = shapes.get(&node.index()).map_or(0.0, |s| f64::from(s[i]));
+                    for (place, by) in places.iter_mut().zip(moves.into_iter().flatten()) {
+                        *place += glam::Vec3::from(by).as_dvec3() * weight;
+                    }
+                }
+                let ties = reader.read_joints(0).unwrap().into_u16().zip(reader.read_weights(0).unwrap().into_f32());
+                out.extend(places.iter().zip(ties).map(|(p, (slots, weights))| {
+                    let part = |k: usize| bones[slots[k] as usize].transform_point3(*p) * f64::from(weights[k]);
+                    crate::rig::engine((0..4).map(part).sum())
+                }));
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn fingers_face_and_cloth_arrive_in_the_file() {
+        for (folder, name, frames) in [("human", "talk.toml", [0, 30, 45]), ("knight", "attack.toml", [0, 11, 20])] {
+            let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples").join(folder);
+            let (character, rig) = Character::load(&folder.join("character.toml")).unwrap();
+            let exporter = Exporter::new(&std::fs::read(&character.model).unwrap(), &character).unwrap();
+            assert!(exporter.added_joints() >= 9);
+            let clip = Clip::load(&folder.join(name), &rig).unwrap();
+            let motion = solve(&clip, &rig);
+            let file = exporter.clip("t", &motion, clip.fps, false);
+            for frame in frames {
+                let now = &motion.frames[frame];
+                let mut places: Vec<DVec3> = rig.mesh.vertices.iter().map(|v| v.position).collect();
+                for (shape, weight) in rig.mesh.shapes.iter().zip(&now.shapes) {
+                    shape.moves.iter().for_each(|(v, by)| places[*v as usize] += *by * *weight);
+                }
+                let place = |(v, p): (&crate::rig::Vertex, &DVec3)| -> DVec3 {
+                    let part =
+                        |(b, w): &(Bone, f64)| (now.bones[b].position + now.bones[b].turn * (*p - rig.joints[b])) * *w;
+                    v.weights.iter().map(part).sum()
+                };
+                let mut wanted: Vec<DVec3> = rig.mesh.vertices.iter().zip(&places).map(place).collect();
+                let mut written = vertices(&file, frame);
+                assert_eq!(wanted.len(), written.len());
+                // The file keeps its parts in another order.
+                let order = |a: &DVec3, b: &DVec3| {
+                    let key = |p: &DVec3| [p.x, p.y, p.z].map(|n| (n * 1e3).round() as i64);
+                    key(a).cmp(&key(b))
+                };
+                wanted.sort_by(order);
+                written.sort_by(order);
+                let near = |p: &DVec3| {
+                    let from = written.partition_point(|q| q.x < p.x - 2e-3);
+                    let close = written[from..].iter().take_while(|q| q.x < p.x + 2e-3);
+                    close.map(|q| q.distance(*p)).fold(f64::INFINITY, f64::min)
+                };
+                let off = wanted.iter().map(near).fold(0.0, f64::max);
+                assert!(off < 5e-4, "{name}, frame {frame}: a vertex is off by {off}");
+            }
+        }
     }
 }

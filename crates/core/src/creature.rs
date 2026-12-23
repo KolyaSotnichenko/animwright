@@ -54,6 +54,8 @@ const FOLD: f64 = 0.5;
 const SHUT: f64 = 2.7;
 /// A leg keeps this much of its bend, so that it does not lock with a jerk.
 const LOOSE: f64 = 0.04;
+/// A joint bent less than this at rest, in radians, is close to straight.
+const STRAIGHT: f64 = 0.3;
 
 pub(crate) fn plan(
     anatomy: &Anatomy,
@@ -181,7 +183,8 @@ pub(crate) fn channels(plan: &Plan, bones: &[RigBone]) -> Vec<Channel> {
                 }
                 add(format!("{name}_knee"), &[], row);
             }
-            PartKind::Chain | PartKind::Wing => {
+            // `anatomy` lets no other kind into a creature.
+            PartKind::Chain | PartKind::Wing | PartKind::Rigid | PartKind::Track => {
                 let parts = if part.kind == PartKind::Wing { &WING } else { &TURN };
                 add(name.clone(), parts, row);
                 if part.bones.len() > 1 {
@@ -206,7 +209,7 @@ pub(crate) fn channels(plan: &Plan, bones: &[RigBone]) -> Vec<Channel> {
 /// each bone of a part comes after the one before it.
 pub(crate) fn solve_frame(pose: &dyn Fn(&str, f64) -> Vec<f64>, trail: &dyn Fn(&str) -> f64, rig: &Rig) -> Frame {
     let Some(plan) = &rig.plan else {
-        return Frame { bones: HashMap::new(), weapon_tip: None, foot_missed_by: vec![] };
+        return Frame { bones: HashMap::new(), weapon_tip: None, foot_missed_by: vec![], shapes: Vec::new() };
     };
     let rest = |bone: Bone| rig.joints[&bone];
     // Where a bone takes any point that was fixed to it at rest.
@@ -214,7 +217,8 @@ pub(crate) fn solve_frame(pose: &dyn Fn(&str, f64) -> Vec<f64>, trail: &dyn Fn(&
 
     let moved = authored(&pose("body", 0.0));
     let turned = turn(&pose("body_turn", 0.0));
-    let body = Placed { position: plan.center + moved + turned * (rest(Bone::Hips) - plan.center), turn: turned };
+    let body =
+        Placed { position: plan.center + moved + turned * (rest(Bone::Hips) - plan.center), turn: turned, size: 1.0 };
     let mut bones = HashMap::from([(Bone::Hips, body)]);
     let mut foot_missed_by = Vec::new();
     let hang = if rig.feet.is_empty() { 0.0 } else { pose("legs_hang", 0.0)[0].clamp(0.0, 1.0) };
@@ -245,14 +249,15 @@ pub(crate) fn solve_frame(pose: &dyn Fn(&str, f64) -> Vec<f64>, trail: &dyn Fn(&
             foot_missed_by.push(missed);
             let mut at = base;
             for (i, bone) in part.bones.iter().enumerate() {
-                bones.insert(*bone, Placed { position: at, turn: turns[i] });
+                bones.insert(*bone, Placed { position: at, turn: turns[i], size: 1.0 });
                 at += turns[i] * (part.pivots.get(i + 1).copied().unwrap_or(part.end) - part.pivots[i]);
             }
             if let Some(paw) = &part.paw {
-                let placed = Placed { position: at, turn: paw_turn };
+                let placed = Placed { position: at, turn: paw_turn, size: 1.0 };
                 bones.insert(paw.bone, placed);
                 if let Some(toes) = paw.toes {
-                    bones.insert(toes, Placed { position: carry(&placed, paw.bone, rest(toes)), turn: flat });
+                    bones
+                        .insert(toes, Placed { position: carry(&placed, paw.bone, rest(toes)), turn: flat, size: 1.0 });
                 }
             }
             continue;
@@ -283,12 +288,12 @@ pub(crate) fn solve_frame(pose: &dyn Fn(&str, f64) -> Vec<f64>, trail: &dyn Fn(&
             };
             let turned = before.1.turn * local;
             let pivot = carry(&before.1, before.0, part.pivots[i]);
-            let placed = Placed { position: pivot + turned * (rest(*bone) - part.pivots[i]), turn: turned };
+            let placed = Placed { position: pivot + turned * (rest(*bone) - part.pivots[i]), turn: turned, size: 1.0 };
             bones.insert(*bone, placed);
             before = (*bone, placed);
         }
     }
-    Frame { bones, weapon_tip: None, foot_missed_by }
+    Frame { bones, weapon_tip: None, foot_missed_by, shapes: Vec::new() }
 }
 
 /// How much of the whole turn each bone takes. A wing moves mostly from the shoulder.
@@ -313,15 +318,19 @@ fn curl_share(i: usize, count: usize) -> f64 {
 fn reach(leg: &Part, carrier: DMat3, target: DVec3, knee: f64) -> (Vec<DMat3>, f64) {
     let points: Vec<DVec3> = leg.pivots.iter().copied().chain([leg.end]).collect();
     let steps: Vec<DVec3> = points.windows(2).map(|w| w[1] - w[0]).collect();
-    let forward = if leg.pivots[0].y <= 0.0 { 1.0 } else { -1.0 };
-    let bends: Vec<(DVec3, f64)> = steps
+    let elbow = if leg.name.contains("front") { 1.0 } else { -1.0 };
+    let bends: Vec<(DVec3, DVec3, f64)> = steps
         .windows(2)
         .enumerate()
         .map(|(i, w)| {
             let angle = w[0].angle_between(w[1]);
-            // A perfectly straight leg folds like an animal's: the front elbow back, the hind knee forward.
-            let usual = DVec3::X * forward * if i % 2 == 0 { -1.0 } else { 1.0 };
-            (w[0].cross(w[1]).normalize_or(usual), if angle.is_finite() { angle } else { 0.0 })
+            let angle = if angle.is_finite() { angle } else { 0.0 };
+            // A straight leg folds like an animal's: the front elbow back, any other knee forward. The
+            // slight bend that it may have at rest says nothing about the way.
+            let usual = DVec3::X * elbow * if i % 2 == 0 { -1.0 } else { 1.0 };
+            let own = w[0].cross(w[1]).normalize_or(usual);
+            let folds = usual.lerp(own, (angle / STRAIGHT).min(1.0)).normalize_or(own);
+            (own, folds, angle)
         })
         .collect();
     // 0 is straight, 1 is as at rest, more is folded.
@@ -329,16 +338,16 @@ fn reach(leg: &Part, carrier: DMat3, target: DVec3, knee: f64) -> (Vec<DMat3>, f
         let mut turned = DMat3::IDENTITY;
         let mut end = steps[0];
         let mut turns = vec![turned];
-        for (step, (axis, angle)) in steps[1..].iter().zip(&bends) {
+        for (step, (own, folds, angle)) in steps[1..].iter().zip(&bends) {
             let by = if fold <= 1.0 { angle * fold } else { (angle + (fold - 1.0) * angle.max(FOLD)).min(SHUT) };
-            turned *= DMat3::from_axis_angle(*axis, by - angle);
+            turned *= DMat3::from_axis_angle(if fold <= 1.0 { *own } else { *folds }, by - angle);
             turns.push(turned);
             end += turned * *step;
         }
         (turns, end)
     };
     let distance = target.length();
-    let (mut open, mut shut) = (LOOSE, 1.0 + SHUT / FOLD);
+    let (mut open, mut shut) = if distance < shape(1.0).1.length() { (1.0, 1.0 + SHUT / FOLD) } else { (LOOSE, 1.0) };
     if shape(open).1.length() <= distance {
         shut = open;
     } else if shape(shut).1.length() >= distance {

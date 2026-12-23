@@ -5,23 +5,28 @@
 
 pub mod adopt;
 pub mod anatomy;
+mod attach;
 pub mod biped;
 pub mod carry;
 pub mod check;
 pub mod clip;
 pub mod creature;
+pub mod detail;
 pub mod export;
 pub mod math;
+pub mod object;
 pub mod own;
+mod path;
 pub mod rig;
 mod skeleton;
+mod solid;
 pub mod solve;
 pub mod vary;
 
 pub use check::{Check, Report, check};
 pub use clip::Clip;
 pub use rig::{Bone, Character, Rig, Side};
-pub use solve::{Motion, solve};
+pub use solve::{Frame, Motion, solve};
 pub use vary::{Search, search};
 
 #[derive(Debug, thiserror::Error)]

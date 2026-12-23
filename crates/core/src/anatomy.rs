@@ -8,11 +8,12 @@ use glam::{DMat3, DVec3};
 use serde::{Deserialize, Serialize};
 
 use crate::biped::read_name;
+use crate::object::Drive;
 use crate::rig::Character;
 use crate::skeleton::Joints;
 use crate::{Error, Result};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum PartKind {
     /// Stands on the ground: a pose places the foot and the engine bends the joints.
@@ -21,21 +22,47 @@ pub enum PartKind {
     Chain,
     /// Like a chain, but the same numbers mean the mirrored turn on the other side: a wing, fin or arm.
     Wing,
+    /// Objects only: a stiff part that slides, turns and grows about its pivot.
+    #[default]
+    Rigid,
+    /// Objects only: links that travel along a line, such as the treads of a tank or a conveyor.
+    Track,
 }
 
-/// A `[[part]]` of `character.toml`, for models whose build the engine does not recognise.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+/// A `[[part]]` of `character.toml`, for objects, and for creatures whose build the engine does not recognise.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Part {
     /// What clips call it. Mirrored parts end in `_l` and `_r`.
     pub name: String,
+    #[serde(default)]
     pub kind: PartKind,
-    /// The model's joints, from the base to the tip.
+    /// The model's joints, from the base to the tip. In an object: the nodes that move together, or the
+    /// links of a track in their order. `Link_*` means all that start so,
+    /// and `Wheel#2` the second of several with one name. The node called `name` if left out.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub bones: Vec<String>,
     /// Leg only: whether the last bone is a foot that lies on the ground. Guessed from its height if left out.
     pub foot: Option<bool>,
     /// Leg only: a joint after the foot that stays on the ground when the heel lifts.
     pub toes: Option<String>,
+    // Everything below is for objects.
+    /// The part that carries this one. What the model says if left out.
+    pub parent: Option<String>,
+    /// `[left, forward, up]` in model units: what the part turns about. Its own origin if left out.
+    pub pivot: Option<[f64; 3]>,
+    /// Without `slide`, `turn`, `size` and `aim` the part moves freely.
+    pub slide: Option<Drive>,
+    pub turn: Option<Drive>,
+    pub size: Option<Drive>,
+    /// A part that this one keeps pointing at, as a piston rod does.
+    pub aim: Option<String>,
+    /// Parts that this one is allowed to pass through.
+    pub through: Option<Vec<String>>,
+    /// Track only: the points that the links travel through. The links' own places if left out.
+    pub path: Option<Vec<[f64; 3]>>,
+    /// Track only: whether the end leads back to the start. True without `path`.
+    pub closed: Option<bool>,
 }
 
 /// A part in terms of the model's nodes.
@@ -126,7 +153,19 @@ pub(crate) fn find(
                 c != j && near(c) && joints.line(*c).skip(1).any(|p| p == *j) && below.len() > off().count() * 2
             })
     };
-    body.central = body.alive.iter().copied().filter(|j| near(j) && !one_sided(j)).collect();
+    // A neck or a tail may curve to the side at rest. It has no equal on the other side, unlike a limb.
+    let mut order: Vec<usize> = body.alive.iter().copied().collect();
+    order.sort_by_key(|j| joints.line(*j).count());
+    let mut central = BTreeSet::new();
+    for joint in order {
+        let parent = body.parent(joint);
+        let goes_on = parent.is_none_or(|p| central.contains(&p));
+        let bends = body.children(joint).count() > 0 || parent.is_some_and(|p| !near(&p));
+        if near(&joint) && !one_sided(&joint) || goes_on && bends && !body.has_equal(joint) {
+            central.insert(joint);
+        }
+    }
+    body.central = central;
     let (root, limbs) = if character.part.is_empty() { body.guess(character)? } else { body.given(character)? };
     let follows = body.orphans(root, &limbs);
     let above_root = joints.line(root).skip(1).collect();
@@ -256,7 +295,7 @@ pub enum Forward {
 }
 
 impl Forward {
-    fn axis(self) -> DVec3 {
+    pub(crate) fn axis(self) -> DVec3 {
         match self {
             Forward::PlusX => DVec3::X,
             Forward::MinusX => DVec3::NEG_X,
@@ -277,6 +316,24 @@ struct Branch {
 }
 
 impl Body<'_> {
+    /// Whether this joint, or what hangs from it, has a counterpart on the other side of the body.
+    fn has_equal(&self, joint: usize) -> bool {
+        let below = |j: usize| self.alive.iter().filter(move |c| self.joints.line(**c).any(|p| p == j));
+        let aside = |j: &usize| self.at[j].x.abs() >= self.size * 0.015;
+        let equal = |j: usize| {
+            let image = self.at[&j] * DVec3::new(-1.0, 1.0, 1.0);
+            let depth = self.joints.line(j).count();
+            self.alive.iter().any(|other| {
+                self.at[other].x * self.at[&j].x < 0.0
+                    && aside(other)
+                    && self.joints.line(*other).count() == depth
+                    && below(*other).count().abs_diff(below(j).count()) <= 1
+                    && self.at[other].distance(image) < self.size * 0.25
+            })
+        };
+        below(joint).any(|j| read_name(self.name(*j)).1.is_some() || (aside(j) && equal(*j)))
+    }
+
     /// Adds joints that move no skin when their mirror image on the other side does, so that both
     /// limbs of a pair have the same joints.
     fn complete_pairs(&mut self) {
@@ -343,6 +400,12 @@ impl Body<'_> {
         let mut waiting = Vec::new();
         let mut taken = vec![root];
         for part in &character.part {
+            if matches!(part.kind, PartKind::Rigid | PartKind::Track) || part.bones.is_empty() {
+                return Err(Error::Invalid(format!(
+                    "part \"{}\": a part of a creature needs bones, and kind = \"leg\", \"chain\" or \"wing\"",
+                    part.name
+                )));
+            }
             let nodes = part.bones.iter().map(|b| node(b)).collect::<Result<Vec<_>>>()?;
             let toes = part.toes.as_deref().map(&node).transpose()?;
             let place = format!("[[part]] {}", part.name);
@@ -448,6 +511,7 @@ impl Body<'_> {
                 let suffix = if branch.side > 0.0 { "l" } else { "r" };
                 let kind = if is_leg[i] { PartKind::Leg } else { PartKind::Wing };
                 let nodes = if is_leg[i] { self.without_stub(&branch.nodes) } else { branch.nodes.clone() };
+                let (nodes, toes) = if is_leg[i] { self.split_toes(nodes) } else { (nodes, None) };
                 let start = self.at[&nodes[0]];
                 let source = branch.from.filter(|f| trunk.contains(f));
                 let source = source.or_else(|| self.joints.line(nodes[0]).skip(1).find(|j| trunk.contains(j)));
@@ -463,7 +527,7 @@ impl Body<'_> {
                     Some(_) => carried.unwrap_or(root),
                     None => carried.or_else(|| near(&trunk)).unwrap_or(root),
                 };
-                limbs.push(Limb { name: format!("{base}_{suffix}"), kind, nodes, parent, foot: None, toes: None });
+                limbs.push(Limb { name: format!("{base}_{suffix}"), kind, nodes, parent, foot: None, toes });
             }
         }
         Ok((root, limbs))
@@ -515,6 +579,16 @@ impl Body<'_> {
                 limbs[j].twin = Some(i);
             }
         }
+        // What only one hand holds is not a part of the arm.
+        for i in 0..limbs.len() {
+            let Some(twin) = limbs[i].twin.filter(|t| limbs[*t].nodes.len() < limbs[i].nodes.len()) else { continue };
+            let count = limbs[twin].nodes.len();
+            let image = |j: usize| self.at[&j] * DVec3::new(-1.0, 1.0, 1.0);
+            let same = |k: usize| self.at[&limbs[twin].nodes[k]].distance(image(limbs[i].nodes[k])) < self.size * 0.08;
+            if (0..count).all(same) {
+                limbs[i].nodes.truncate(count);
+            }
+        }
         // A single joint beside the middle is an ornament, unless the body stands on it.
         let keep: Vec<bool> = limbs.iter().map(|b| b.twin.is_some() || self.stands(b)).collect();
         let place: Vec<usize> = keep.iter().scan(0, |n, k| Some(std::mem::replace(n, *n + usize::from(*k)))).collect();
@@ -532,6 +606,20 @@ impl Body<'_> {
             && low < self.height * 0.08
             && last < low + self.height * 0.05
             && base > self.height * 0.1
+    }
+
+    /// Takes the toes off a leg whose foot lies on the ground behind them.
+    fn split_toes(&self, mut nodes: Vec<usize>) -> (Vec<usize>, Option<usize>) {
+        let &[_, _, .., foot, toes] = &nodes[..] else { return (nodes, None) };
+        let name = self.name(toes).to_lowercase();
+        let named = name.contains("toe") || name.contains("ball");
+        let flat = self.lowest(foot) < self.lowest(toes) + self.height * 0.03;
+        let ahead = self.at[&toes].z > self.at[&foot].z;
+        if ahead && (flat || named) && self.at[&foot].y < self.at[&nodes[0]].y * 0.4 {
+            nodes.pop();
+            return (nodes, Some(toes));
+        }
+        (nodes, None)
     }
 
     /// Leaves out a short bone that only leads sideways from the middle of the body to the leg.
@@ -827,5 +915,91 @@ impl Names {
         }
         self.taken.push(out.clone());
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Joints as (name, parent, place), each with a little skin around it.
+    fn build(joints: &[(&str, &str, [f64; 3])]) -> Vec<(String, Vec<String>)> {
+        let index = |name: &str| joints.iter().position(|j| j.0 == name);
+        let names: Vec<&str> = joints.iter().map(|j| j.0).collect();
+        let parents: Vec<Option<usize>> = joints.iter().map(|j| index(j.1)).collect();
+        let all: BTreeSet<usize> = (0..joints.len()).collect();
+        let at: HashMap<usize, DVec3> = joints.iter().enumerate().map(|(i, j)| (i, j.2.into())).collect();
+        let around = [DVec3::X, DVec3::Y, DVec3::Z, DVec3::NEG_X, DVec3::NEG_Y, DVec3::NEG_Z];
+        let skin = at.iter().map(|(i, p)| (*i, around.iter().map(|d| *p + *d * 0.03).collect())).collect();
+        let known = Joints { names: names.clone(), parents: &parents, all: &all };
+        let found = find(&known, &at, &skin, &Character::default()).unwrap();
+        let name = |i: &usize| names[*i].to_owned();
+        found.limbs.iter().map(|l| (l.name.clone(), l.nodes.iter().map(name).collect())).collect()
+    }
+
+    fn part(limbs: &[(String, Vec<String>)], name: &str) -> String {
+        limbs.iter().find(|l| l.0 == name).map(|l| l.1.join(" ")).unwrap_or_default()
+    }
+
+    #[test]
+    fn a_neck_that_curves_to_the_side_is_whole() {
+        let bird = build(&[
+            ("Hips", "", [0.0, 1.0, 0.0]),
+            ("Chest", "Hips", [0.0, 1.05, 0.3]),
+            ("Neck.01", "Chest", [0.0, 1.1, 0.5]),
+            ("Neck.02", "Neck.01", [0.02, 1.25, 0.6]),
+            ("Neck.03", "Neck.02", [0.05, 1.4, 0.65]),
+            ("Neck.04", "Neck.03", [0.07, 1.55, 0.67]),
+            ("Neck.05", "Neck.04", [0.05, 1.7, 0.68]),
+            ("Head", "Neck.05", [0.02, 1.85, 0.7]),
+            ("Tail", "Hips", [0.0, 1.05, -0.4]),
+            ("Wing.L", "Chest", [0.2, 1.1, 0.2]),
+            ("Wing.R", "Chest", [-0.2, 1.1, 0.2]),
+            ("Tip.L", "Wing.L", [0.3, 1.0, -0.2]),
+            ("Tip.R", "Wing.R", [-0.3, 1.0, -0.2]),
+            ("Thigh.L", "Hips", [0.15, 0.9, 0.0]),
+            ("Thigh.R", "Hips", [-0.15, 0.9, 0.0]),
+            ("Shin.L", "Thigh.L", [0.15, 0.5, 0.1]),
+            ("Shin.R", "Thigh.R", [-0.15, 0.5, 0.1]),
+            ("Foot.L", "Shin.L", [0.15, 0.03, 0.0]),
+            ("Foot.R", "Shin.R", [-0.15, 0.03, 0.0]),
+        ]);
+        assert_eq!(part(&bird, "neck"), "Neck.01 Neck.02 Neck.03 Neck.04 Neck.05", "{bird:?}");
+        assert_eq!(part(&bird, "head"), "Head", "{bird:?}");
+        assert_eq!(part(&bird, "leg_l"), "Thigh.L Shin.L Foot.L", "{bird:?}");
+    }
+
+    #[test]
+    fn a_curled_tail_is_found_and_a_held_thing_is_not_an_arm() {
+        // Without words for left and right, as in models with numbered joints.
+        let monkey = build(&[
+            ("Hips", "", [0.0, 0.6, 0.0]),
+            ("Spine", "Hips", [0.0, 0.8, 0.0]),
+            ("Chest", "Spine", [0.0, 1.0, 0.0]),
+            ("Neck", "Chest", [0.0, 1.15, 0.0]),
+            ("Head", "Neck", [0.0, 1.25, 0.05]),
+            ("Tail.01", "Hips", [0.005, 0.58, -0.12]),
+            ("Tail.02", "Tail.01", [0.03, 0.55, -0.25]),
+            ("Tail.03", "Tail.02", [0.1, 0.55, -0.35]),
+            ("Tail.04", "Tail.03", [0.2, 0.6, -0.4]),
+            ("Tail.05", "Tail.04", [0.3, 0.7, -0.4]),
+            ("arm1", "Chest", [0.15, 1.05, 0.0]),
+            ("arm2", "Chest", [-0.15, 1.05, 0.0]),
+            ("elbow1", "arm1", [0.4, 1.05, 0.0]),
+            ("elbow2", "arm2", [-0.4, 1.05, 0.0]),
+            ("hand1", "elbow1", [0.65, 1.05, 0.0]),
+            ("hand2", "elbow2", [-0.65, 1.05, 0.0]),
+            ("Peel", "hand1", [0.75, 1.05, 0.02]),
+            ("leg1", "Hips", [0.1, 0.55, 0.0]),
+            ("leg2", "Hips", [-0.1, 0.55, 0.0]),
+            ("knee1", "leg1", [0.1, 0.3, 0.05]),
+            ("knee2", "leg2", [-0.1, 0.3, 0.05]),
+            ("foot1", "knee1", [0.1, 0.03, 0.0]),
+            ("foot2", "knee2", [-0.1, 0.03, 0.0]),
+        ]);
+        assert_eq!(part(&monkey, "tail"), "Tail.01 Tail.02 Tail.03 Tail.04 Tail.05", "{monkey:?}");
+        assert_eq!(part(&monkey, "arm_l"), "arm1 elbow1 hand1", "{monkey:?}");
+        assert_eq!(part(&monkey, "arm_r"), "arm2 elbow2 hand2", "{monkey:?}");
+        assert_eq!(part(&monkey, "leg_r"), "leg2 knee2 foot2", "{monkey:?}");
     }
 }

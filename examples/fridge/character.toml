@@ -1,0 +1,13 @@
+# Kenney Furniture Kit, CC0: https://kenney.nl/assets/furniture-kit
+kind = "object"
+model = "Fridge.glb"
+
+[[part]]
+name = "freezer"
+bones = ["doorFreezer"]
+turn = { axis = [0, 0, 1], limits = [-120, 0] }
+
+[[part]]
+name = "door"
+bones = ["doorFridge"]
+turn = { axis = [0, 0, 1], limits = [-120, 0] }

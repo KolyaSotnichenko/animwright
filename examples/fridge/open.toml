@@ -1,0 +1,46 @@
+# Opens with a tug, swings to a stop, and slams shut.
+name = "open"
+frames = 50
+fps = 30
+
+[[key]]
+frame = 0
+phase = "closed"
+[key.set]
+door_turn = 0
+
+[[key]]
+frame = 4
+ease = "out"
+[key.set]
+door_turn = -6
+
+[[key]]
+frame = 20
+phase = "open"
+[key.set]
+door_turn = -105
+
+[[key]]
+frame = 32
+ease = "in"
+[key.set]
+door_turn = -105
+
+[[key]]
+frame = 43
+phase = "slam"
+ease = "out"
+[key.set]
+door_turn = 0
+
+[[key]]
+frame = 45
+ease = "in"
+[key.set]
+door_turn = -4
+
+[[key]]
+frame = 47
+[key.set]
+door_turn = 0

@@ -5,8 +5,9 @@ use std::collections::{BTreeSet, HashMap};
 use glam::{DMat3, DMat4, DQuat, DVec3};
 
 use crate::anatomy::{self, Anatomy};
-use crate::rig::{Bone, Character, Kind, Side};
-use crate::{Error, Result, biped, creature};
+use crate::detail::Found;
+use crate::rig::{Bone, Character, Kind, RigBone, Side};
+use crate::{Error, Result, biped, creature, object};
 
 /// The model's nodes at rest, in glTF's space.
 pub(crate) struct Skeleton {
@@ -24,8 +25,11 @@ pub(crate) struct Skeleton {
     pub height: f64,
     /// Bones that a character of this kind needs and that were not found.
     pub missing: Vec<Bone>,
+    /// Fingers, face and cloth. Their bones are in `bones` too.
+    pub found: Found,
     /// The parts of a creature.
     pub anatomy: Option<Anatomy>,
+    pub object: Option<object::Build>,
 }
 
 /// Names and family of the joints, for finding out which is which.
@@ -96,7 +100,11 @@ impl Skeleton {
             parents: &parents,
             all: &joints,
         };
-        let (bones, missing, anatomy, facing) = match character.kind {
+        let mut object = None;
+        // The names of the bones in `Rig::bones`; those of the details come after them.
+        let mut names: HashMap<Bone, String> = Bone::biped().into_iter().map(|b| (b, b.name())).collect();
+        let named = |bones: Vec<RigBone>| bones.into_iter().map(|b| (b.bone, b.name)).collect();
+        let (mut bones, missing, anatomy, facing) = match character.kind {
             Kind::Biped => {
                 let (bones, missing) = biped::find(&known, &character.bones)?;
                 let facing = biped::facing(&|bone| bones.get(&bone).map(|i| bind[i].w_axis.truncate()));
@@ -105,11 +113,23 @@ impl Skeleton {
             Kind::Creature => {
                 let at = bind.iter().map(|(j, m)| (*j, m.w_axis.truncate())).collect();
                 let anatomy = anatomy::find(&known, &at, &skin(document, blob, character, &skins), character)?;
-                let of = creature::bones(&anatomy, &|_| String::new()).1;
+                let (list, of) = creature::bones(&anatomy, &|_| String::new());
+                names = named(list);
                 let facing = anatomy.facing;
                 (of.into_iter().map(|(node, bone)| (bone, node)).collect(), Vec::new(), Some(anatomy), facing)
             }
+            Kind::Object => {
+                let build = object::find(&known, character)?;
+                let (list, of) = object::bones(&build, &|_| String::new());
+                names = named(list);
+                object = Some(build);
+                let front = character.forward.map_or(DVec3::Z, |f| f.axis());
+                let facing = DMat3::from_cols(DVec3::Y.cross(front), DVec3::Y, front).transpose();
+                (of.into_iter().map(|(node, bone)| (bone, node)).collect(), Vec::new(), None, facing)
+            }
         };
+        let found = Found::read(&known, &bones, &|b| names[&b].clone(), character, names.len())?;
+        bones.extend(found.bones.iter().map(|(b, node)| (b.bone, *node)));
 
         // Every node hangs from the joint above it, or stays where the scene has it.
         let place = |bind: &HashMap<usize, DMat4>, node: usize| {
@@ -145,23 +165,26 @@ impl Skeleton {
                 }
             }
         }
-        // Small differences are the artist's choice.
-        let off = if soles.is_finite() && soles.abs() > (top - soles) * 0.02 { soles } else { 0.0 };
+        // Small differences are the artist's choice, and so is the place of an object: a gun is held, a lamp hangs.
+        let off = if object.is_none() && soles.is_finite() && soles.abs() > (top - soles) * 0.02 { soles } else { 0.0 };
         let fix = DMat4::from_translation(DVec3::NEG_Y * off) * turn;
         skins.iter_mut().for_each(|m| *m = fix * *m);
         bind.values_mut().for_each(|m| *m = fix * *m);
         let rest = (0..nodes.len()).map(|i| place(&bind, i)).collect();
         let height = if soles.is_finite() { top - off } else { 0.0 };
         let world = fix * DMat4::from_scale(DVec3::splat(character.scale.unwrap_or(1.0)));
-        Ok(Self { rest, world, joints, skins, bones, missing, anatomy, height, parents })
+        Ok(Self { rest, world, joints, skins, bones, missing, anatomy, object, height, parents, found })
     }
 
     /// The bone that moves a node: its own, or that of the closest node above it.
     pub fn carrier(&self, node: usize) -> Option<Bone> {
-        std::iter::successors(Some(node), |i| self.parents[*i]).find_map(|i| {
-            let follows = self.anatomy.as_ref().and_then(|a| a.follows.get(&i));
-            self.role(i).or_else(|| follows.and_then(|f| self.role(*f)))
-        })
+        std::iter::successors(Some(node), |i| self.parents[*i]).find_map(|i| self.role(i).or_else(|| self.follows(i)))
+    }
+
+    /// The bone that a joint moves along with, though it does not hang from it.
+    pub fn follows(&self, node: usize) -> Option<Bone> {
+        let all = self.anatomy.as_ref().map(|a| &a.follows).or(self.object.as_ref().map(|o| &o.follows))?;
+        all.get(&node).and_then(|f| self.role(*f))
     }
 
     pub fn role(&self, node: usize) -> Option<Bone> {

@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use aviato_autorig::{AutoRig, Kind, RigFile};
-use aviato_core::{Character, Clip, check, solve};
+use aviato_core::{Bone, Character, Clip, check, solve};
 use glam::DVec3;
 use serde_json::json;
 
@@ -65,7 +65,8 @@ fn a_two_legged_model_can_be_animated_after_binding() {
     // The guess has to land near the joints that the artist placed.
     let height = |rig: &aviato_core::Rig| rig.mesh.vertices.iter().map(|v| v.position.z).fold(0.0, f64::max);
     let (new_height, old_height) = (height(&new), height(&old));
-    for bone in &old.bones {
+    // The artist's knight also has bones in its cape.
+    for bone in old.bones.iter().filter(|b| Bone::biped().contains(&b.bone)) {
         let off = (new.joints[&bone.bone] / new_height).distance(old.joints[&bone.bone] / old_height);
         assert!(off < 0.12, "{} is off by {:.0}% of the height", bone.name, off * 100.0);
     }

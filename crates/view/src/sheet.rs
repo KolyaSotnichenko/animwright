@@ -5,7 +5,7 @@ use image::{GenericImage, Rgb, RgbImage};
 use rayon::prelude::*;
 
 use crate::paint::{Color, LETTER, block, line, text};
-use crate::render::{Framing, Renderer, View};
+use crate::render::{Framing, Renderer, View, Zoom};
 
 const PAPER: Color = [24, 26, 29];
 const INK: Color = [226, 229, 233];
@@ -118,6 +118,102 @@ pub fn closeup(
         }
     }
     sheet
+}
+
+/// Close pictures of a hand or the face, which move with it, or of the cloth from behind and one side.
+/// Without `frames` it shows the moments at which that part has keys.
+#[allow(clippy::too_many_arguments)]
+pub fn zoomed(
+    renderer: &Renderer,
+    clip: &Clip,
+    motion: &Motion,
+    report: &Report,
+    before: Option<&Motion>,
+    side: View,
+    zoom: Zoom,
+    frames: &[usize],
+) -> Result<RgbImage, String> {
+    const LARGE: usize = COLUMNS / 2;
+    if zoom != Zoom::Cloth && renderer.close(zoom, &motion.frames[0], false).is_none() {
+        return Err(format!("this character has no {} that can be shown", zoom.row()));
+    }
+    let count = if zoom == Zoom::Face { COLUMNS } else { LARGE };
+    let frames: Vec<usize> = match frames {
+        [] => part_moments(clip, renderer.rig, &zoom.row(), if zoom == Zoom::Cloth { COLUMNS } else { count }),
+        some => some.iter().map(|f| (*f).min(clip.frames)).take(count).collect(),
+    };
+    // The face is shown from the front, and from one side as well when there is room for it.
+    let rows: Vec<(bool, &[usize])> = match zoom {
+        Zoom::Face if frames.len() > LARGE => frames.chunks(LARGE).map(|f| (false, f)).collect(),
+        Zoom::Cloth => frames.chunks(LARGE).flat_map(|f| [(false, f), (true, f)]).collect(),
+        _ => vec![(false, &frames), (true, &frames)],
+    };
+    let size = if zoom == Zoom::Cloth && rows.len() > 2 { CELL * 3 / 2 } else { CELL * 2 };
+    let columns = rows.iter().map(|r| r.1.len()).max().unwrap_or(1) as u32;
+    let mut sheet =
+        RgbImage::from_pixel(8 + columns * (size + GAP), rows.len() as u32 * (ROW_LABEL + size + GAP), Rgb(PAPER));
+    let mut motions = vec![motion];
+    motions.extend(before);
+    for (row, (second, frames)) in rows.iter().enumerate() {
+        let y = row as u32 * (ROW_LABEL + size + GAP);
+        let view = if *second { side } else { View::Back };
+        let whole = renderer.framing(view, &motions);
+        let name = match (zoom, second) {
+            (Zoom::Cloth, _) => view.name(),
+            (Zoom::Face, false) => "face",
+            (Zoom::Face, true) => "face from its right",
+            (Zoom::Hand(_), false) => "palm",
+            (Zoom::Hand(_), true) => "thumb side",
+        };
+        let cells: Vec<RgbImage> = frames
+            .par_iter()
+            .map(|f| match renderer.close(zoom, &motion.frames[*f], *second) {
+                Some(framing) => {
+                    let ghost = before.and_then(|m| m.frames.get(*f));
+                    renderer.draw(&framing, &motion.frames[*f], ghost, size as usize)
+                }
+                None => cell(renderer, &whole, clip, motion, report, before, *f, size),
+            })
+            .collect();
+        for (column, (frame, cell)) in frames.iter().zip(cells).enumerate() {
+            let x = 8 + column as u32 * (size + GAP);
+            text(&mut sheet, x, y + 5, 1, INK, &format!("{frame} [{name}]"));
+            place(&mut sheet, &cell, x, y + ROW_LABEL);
+        }
+    }
+    Ok(sheet)
+}
+
+/// Frames in which one part has keys, then whatever leaves the smallest gaps.
+fn part_moments(clip: &Clip, rig: &Rig, row: &str, count: usize) -> Vec<usize> {
+    let of_part = |name: &String| rig.channel(name).is_some_and(|c| c.row.as_deref() == Some(row));
+    let mut chosen: Vec<usize> = clip
+        .keys
+        .iter()
+        .filter(|k| {
+            let pose = k.pose.as_ref().and_then(|p| clip.pose.get(p));
+            k.set.keys().chain(pose.into_iter().flat_map(|p| p.keys())).any(of_part)
+        })
+        .map(|k| k.frame.round() as usize)
+        .collect();
+    if chosen.len() > count {
+        chosen = (0..count).map(|i| chosen[i * (chosen.len() - 1) / (count - 1).max(1)]).collect();
+    }
+    for end in [0, clip.frames] {
+        if chosen.len() < count && !chosen.contains(&end) {
+            chosen.push(end);
+        }
+    }
+    chosen.sort_unstable();
+    while chosen.len() < count {
+        let Some(widest) = (1..chosen.len()).max_by_key(|i| chosen[*i] - chosen[i - 1]) else { break };
+        let gap = chosen[widest] - chosen[widest - 1];
+        if gap < 2 {
+            break;
+        }
+        chosen.insert(widest, chosen[widest - 1] + gap / 2);
+    }
+    chosen
 }
 
 /// One row per variant, so the agent can choose by eye.

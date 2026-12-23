@@ -9,7 +9,8 @@ export const PARTS = {
   upper_leg_l: 'Ліве стегно', lower_leg_l: 'Ліве коліно', foot_l: 'Ліва стопа', toes_l: 'Ліва стопа, носок',
 };
 
-export const ROWS = { arm_r: 'Права рука', weapon: 'Зброя', arm_l: 'Ліва рука', foot_r: 'Права стопа', foot_l: 'Ліва стопа' };
+export const ROWS = { arm_r: 'Права рука', weapon: 'Зброя', arm_l: 'Ліва рука', foot_r: 'Права стопа', foot_l: 'Ліва стопа',
+  hand_r: 'Пальці правої', hand_l: 'Пальці лівої', face: 'Обличчя', cloth: 'Тканина' };
 
 // Creatures are built in many ways, so their parts are named by the engine: leg_front_l, wing_r_2, tail.
 const GROUPS = {
@@ -26,6 +27,8 @@ export const CHECKS = {
   ground: ['Нижче підлоги', 'Наскільки тіло чи зброя провалюється під підлогу.', 'floor'],
   turn: ['Ривки', 'Найбільший поворот кістки за один кадр.', 'jerk'],
   reach: ['Крок у межах ноги', 'Наскільки ціль стопи далі, ніж дістає нога.', 'reach'],
+  limit: ['Межі руху', 'Наскільки деталь предмета виходить за межі, задані для неї: у градусах для повороту, у метрах для зсуву.', 'limit'],
+  through: ['Крізь деталь', 'Наскільки глибоко одна деталь предмета заходить в іншу.', 'through'],
 };
 
 const number = (value, digits) => value.toLocaleString('uk', { maximumFractionDigits: digits });
@@ -36,12 +39,14 @@ const distance = (check, value) => check.pixels ? `${number(value, 1)} пкс` :
 export function measured(check) {
   if (check.kind === 'hit') return `кадр ${check.value}`;
   if (check.kind === 'force') return `${number(check.value * 100, 0)}%`;
+  if (check.kind === 'limit') return number(check.value, 2);
   return check.kind === 'turn' ? `${number(check.value, 0)}°` : distance(check, check.value);
 }
 
 export function wanted(check) {
   if (check.kind === 'hit') return `кадр ${check.limit}`;
   if (check.kind === 'force') return `до ${number(check.limit * 100, 0)}%`;
+  if (check.kind === 'limit') return `до ${number(check.limit, 2)}`;
   return `до ${check.kind === 'turn' ? `${number(check.limit, 0)}°` : distance(check, check.limit)}`;
 }
 

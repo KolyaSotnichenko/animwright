@@ -328,11 +328,16 @@ pub(crate) fn solve_frame(pose: &dyn Fn(&str) -> Vec<f64>, rig: &Rig) -> Frame {
     let mut weapon_tip = None;
 
     let attach = |parent: &Placed, from: Bone, to: Bone| parent.position + parent.turn * (rest(to) - rest(from));
-    let hips = Placed { position: rest(Bone::Hips) + authored(&pose("hips")), turn: turn(&pose("hips_turn")) };
+    let hips =
+        Placed { position: rest(Bone::Hips) + authored(&pose("hips")), turn: turn(&pose("hips_turn")), size: 1.0 };
     let mut parent = (Bone::Hips, hips);
     bones.insert(Bone::Hips, hips);
     for (bone, channel) in [(Bone::Spine, "spine"), (Bone::Chest, "chest"), (Bone::Head, "head")] {
-        let placed = Placed { position: attach(&parent.1, parent.0, bone), turn: parent.1.turn * turn(&pose(channel)) };
+        let placed = Placed {
+            position: attach(&parent.1, parent.0, bone),
+            turn: parent.1.turn * turn(&pose(channel)),
+            size: 1.0,
+        };
         bones.insert(bone, placed);
         parent = (bone, placed);
     }
@@ -352,8 +357,8 @@ pub(crate) fn solve_frame(pose: &dyn Fn(&str) -> Vec<f64>, rig: &Rig) -> Frame {
         let pole = chest.turn * (swing(hanging, direction) * (hint - hanging * hint.dot(hanging)));
         let limb = two_bone(root, target, a, b, pole);
         let bent = bend_turns(root, &limb.middle, &limb.end, pole, [rest(upper), rest(lower), rest(hand)], DVec3::Y);
-        bones.insert(upper, Placed { position: root, turn: bent[0] });
-        bones.insert(lower, Placed { position: limb.middle, turn: bent[1] });
+        bones.insert(upper, Placed { position: root, turn: bent[0], size: 1.0 });
+        bones.insert(lower, Placed { position: limb.middle, turn: bent[1], size: 1.0 });
 
         let mut hand_turn = bent[1];
         match (&rig.weapon, side) {
@@ -363,10 +368,9 @@ pub(crate) fn solve_frame(pose: &dyn Fn(&str) -> Vec<f64>, rig: &Rig) -> Frame {
                 hand_turn = frame(aim, forearm) * frame(weapon.tip - weapon.grip, DVec3::X * side.sign()).transpose();
                 weapon_tip = Some(limb.end + hand_turn * (weapon.tip - rest(hand)));
             }
-            (_, Side::Left) => hand_turn *= turn(&pose("hand_l")),
-            _ => {}
+            _ => hand_turn *= turn(&pose(&format!("hand_{s}"))),
         }
-        bones.insert(hand, Placed { position: limb.end, turn: hand_turn });
+        bones.insert(hand, Placed { position: limb.end, turn: hand_turn, size: 1.0 });
 
         let (upper, lower, foot, toes) =
             (Bone::UpperLeg(side), Bone::LowerLeg(side), Bone::Foot(side), Bone::Toes(side));
@@ -390,13 +394,13 @@ pub(crate) fn solve_frame(pose: &dyn Fn(&str) -> Vec<f64>, rig: &Rig) -> Frame {
         let bent =
             bend_turns(root, &limb.middle, &limb.end, pole, [rest(upper), rest(lower), rest(foot)], DVec3::NEG_Y);
         foot_missed_by.push(limb.missed_by.max(0.0));
-        bones.insert(upper, Placed { position: root, turn: bent[0] });
-        bones.insert(lower, Placed { position: limb.middle, turn: bent[1] });
-        let foot_placed = Placed { position: limb.end, turn: yaw * toes_up * heel_up };
+        bones.insert(upper, Placed { position: root, turn: bent[0], size: 1.0 });
+        bones.insert(lower, Placed { position: limb.middle, turn: bent[1], size: 1.0 });
+        let foot_placed = Placed { position: limb.end, turn: yaw * toes_up * heel_up, size: 1.0 };
         bones.insert(foot, foot_placed);
-        bones.insert(toes, Placed { position: attach(&foot_placed, foot, toes), turn: yaw * toes_up });
+        bones.insert(toes, Placed { position: attach(&foot_placed, foot, toes), turn: yaw * toes_up, size: 1.0 });
     }
-    Frame { bones, weapon_tip, foot_missed_by }
+    Frame { bones, weapon_tip, foot_missed_by, shapes: Vec::new() }
 }
 
 /// Turns of both limb bones, sharing one hinge so neither twists on its own.

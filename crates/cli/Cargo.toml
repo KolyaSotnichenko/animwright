@@ -13,7 +13,9 @@ anyhow.workspace = true
 aviato-agents = { path = "../agents" }
 aviato-autorig = { path = "../autorig" }
 aviato-core = { path = "../core" }
+glam.workspace = true
 aviato-project = { path = "../project" }
+aviato-unreal = { path = "../unreal" }
 aviato-sprites = { path = "../sprites" }
 aviato-view = { path = "../view" }
 base64 = "0.22"

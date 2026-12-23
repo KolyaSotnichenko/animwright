@@ -1,0 +1,6 @@
+model = "human.glb"
+weapon = "Sword"
+
+[[cloth]]
+name = "tunic"
+mesh = "Tunic"

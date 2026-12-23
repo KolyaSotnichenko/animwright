@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use crate::anatomy::PartKind;
 use crate::rig::{Bone, Character, Kind, Side};
 use crate::skeleton::Skeleton;
-use crate::{Error, Result, biped};
+use crate::{Error, Result, biped, object};
 
 /// What is inside a model file.
 pub struct Found {
@@ -55,7 +55,8 @@ impl Found {
 
 /// `character` holds what is decided already, such as bones that the person named.
 pub fn inspect(model: &[u8], character: &Character) -> Result<Found> {
-    let gltf::Gltf { document, blob } = gltf::Gltf::from_slice(model)?;
+    let prepared = object::prepare(model, character)?;
+    let gltf::Gltf { document, blob } = gltf::Gltf::from_slice(prepared.as_deref().unwrap_or(model))?;
     let blob = blob.ok_or_else(|| Error::Invalid("the model must be a single .glb file".into()))?;
     let bare = Character { scale: None, ..character.clone() };
     let skeleton = Skeleton::read(&document, &blob, &bare)?;
@@ -68,10 +69,10 @@ pub fn inspect(model: &[u8], character: &Character) -> Result<Found> {
         list(&nodes[*top], 0, &skeleton.joints, &mut joints);
     }
 
-    let creature = character.kind == Kind::Creature;
+    let biped = character.kind == Kind::Biped;
     let roles: Vec<Role> = Bone::biped()
         .into_iter()
-        .filter(|_| !creature)
+        .filter(|_| biped)
         .map(|bone| Role {
             name: bone.name(),
             node: skeleton.bones.get(&bone).map(|i| name(*i)),
@@ -116,12 +117,14 @@ pub fn inspect(model: &[u8], character: &Character) -> Result<Found> {
 /// decide before the names do.
 fn guess(document: &gltf::Document, blob: &[u8], bare: &Character, read: &Skeleton) -> Kind {
     let other = match bare.kind {
+        // Nothing in the shape of a model says that it is an object. The person or the agent does.
+        Kind::Object => return Kind::Object,
         Kind::Biped => Kind::Creature,
         Kind::Creature => Kind::Biped,
     };
     let other = Skeleton::read(document, blob, &Character { kind: other, ..bare.clone() }).ok();
     let (biped, creature) = match bare.kind {
-        Kind::Biped => (Some(read), other.as_ref()),
+        Kind::Biped | Kind::Object => (Some(read), other.as_ref()),
         Kind::Creature => (other.as_ref(), Some(read)),
     };
     let Some(anatomy) = creature.and_then(|c| c.anatomy.as_ref()) else { return Kind::Biped };

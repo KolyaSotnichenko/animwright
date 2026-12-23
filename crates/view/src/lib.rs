@@ -6,5 +6,5 @@ mod render;
 mod sheet;
 
 pub use paint::{Color, LETTER, line, text};
-pub use render::{Framing, Renderer, View, fill};
-pub use sheet::{closeup, overview, variants};
+pub use render::{Framing, Renderer, View, Zoom, fill};
+pub use sheet::{closeup, overview, variants, zoomed};

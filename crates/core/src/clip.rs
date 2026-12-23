@@ -5,7 +5,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::anatomy::PartKind;
 use crate::creature::Part;
-use crate::rig::Rig;
+use crate::detail::speech::Say;
+use crate::math::Ease;
+use crate::rig::{Kind, Rig};
 use crate::{Error, Result};
 
 /// One thing that a pose can set. Which ones there are depends on the character.
@@ -46,9 +48,19 @@ pub struct Key {
     pub pose: Option<String>,
     /// Name of the phase that starts here, such as "wind-up" or "hit".
     pub phase: Option<String>,
+    /// How everything keyed here goes on to its next key, or how some of its channels do.
+    pub ease: Option<Eases>,
     /// Channels that differ from the named pose, or the only channels keyed here.
     #[serde(default, skip_serializing_if = "Pose::is_empty")]
     pub set: Pose,
+}
+
+/// `ease = "linear"`, or `ease = { door_turn = "in" }` for some channels only.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(untagged)]
+pub enum Eases {
+    All(Ease),
+    Some(BTreeMap<String, Ease>),
 }
 
 /// What the clip must satisfy. Checked again after every edit.
@@ -67,6 +79,14 @@ pub struct Require {
     pub max_reach_miss: Option<f64>,
     /// Degrees per frame, for any limb bone.
     pub max_limb_turn: Option<f64>,
+    /// Degrees, for any joint of a finger.
+    pub max_finger_bend: Option<f64>,
+    /// Degrees that the eyes may turn away from the direction of the head.
+    pub max_eye_turn: Option<f64>,
+    /// How deep the body may stick into cloth, in model units.
+    pub max_cloth_overlap: Option<f64>,
+    /// How deep one part of an object may get into another. Model units.
+    pub max_overlap: Option<f64>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -90,10 +110,16 @@ pub struct Clip {
     /// Creatures only: frames by which each bone of a part trails the bone before it, so that a wave runs along it.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub trail: BTreeMap<String, f64>,
+    /// Loops only: how much a channel grows with every loop, such as 360 for a wheel that keeps turning.
+    #[serde(default, skip_serializing_if = "Pose::is_empty")]
+    pub advance: Pose,
     #[serde(default)]
     pub pose: BTreeMap<String, Pose>,
     #[serde(rename = "key")]
     pub keys: Vec<Key>,
+    /// Words that the mouth follows.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub say: Vec<Say>,
     /// What `aviato vary` may change.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub vary: Vec<Vary>,
@@ -124,6 +150,29 @@ pub enum Change {
     Add,
     /// Moves the keys by this many frames: 0 leaves them in place.
     Move,
+}
+
+impl Vary {
+    /// `frames` are those of the clip's keys. Whether the channels exist depends on the character.
+    pub fn validate(&self, frames: &[f64]) -> Result<()> {
+        let invalid = |message: &str| Err(Error::Invalid(format!("vary \"{}\": {message}", self.name)));
+        if self.range.iter().any(|v| !v.is_finite()) || self.range[0] > self.range[1] {
+            return invalid("range must be [smallest, largest]");
+        }
+        if let Some(frame) = self.keys.iter().find(|k| !frames.contains(k)) {
+            return invalid(&format!("there is no key at frame {frame}"));
+        }
+        if self.keys.is_empty() || (self.channels.is_empty() != (self.change == Change::Move)) {
+            return invalid("needs keys, and channels unless change is \"move\"");
+        }
+        Ok(())
+    }
+
+    /// The new value of a number for a value from `range`. `move` changes frames, not numbers.
+    pub fn changed(&self, number: f64, value: f64) -> f64 {
+        let changed = if self.change == Change::Scale { number * value } else { number + value };
+        (changed * 1e4).round() / 1e4
+    }
 }
 
 fn default_fps() -> f64 {
@@ -161,21 +210,19 @@ impl Clip {
         if self.keys.is_empty() {
             return invalid("the clip has no [[key]]".into());
         }
+        let frames: Vec<f64> = self.keys.iter().map(|k| k.frame).collect();
         for vary in &self.vary {
-            let place = format!("vary \"{}\"", vary.name);
-            if vary.range.iter().any(|v| !v.is_finite()) || vary.range[0] > vary.range[1] {
-                return invalid(format!("{place}: range must be [smallest, largest]"));
-            }
-            for frame in &vary.keys {
-                if !self.keys.iter().any(|k| k.frame == *frame) {
-                    return invalid(format!("{place}: there is no key at frame {frame}"));
-                }
-            }
-            if vary.keys.is_empty() || (vary.channels.is_empty() != (vary.change == Change::Move)) {
-                return invalid(format!("{place}: needs keys, and channels unless change is \"move\""));
-            }
+            vary.validate(&frames)?;
+        }
+        if !self.advance.is_empty() && !self.looped {
+            return invalid("advance is for a clip with loop = true".into());
         }
         let last = self.frames as f64;
+        for say in &self.say {
+            if !(say.from >= 0.0 && say.to > say.from && say.to <= last && say.loud.is_finite()) {
+                return invalid(format!("say \"{}\": needs from and to inside the clip (0 to {last})", say.text));
+            }
+        }
         for pair in self.keys.windows(2) {
             if pair[1].frame <= pair[0].frame {
                 return invalid(format!("key at frame {} must come after frame {}", pair[1].frame, pair[0].frame));
@@ -211,11 +258,24 @@ impl Clip {
                 known.join(", ")
             )));
         }
+        let strikes = self.require.hit_frame.is_some() && rig.kind != Kind::Biped;
+        if strikes && self.require.hit_with.is_none() {
+            return Err(Error::Invalid("require: hit_frame needs hit_with, the part that strikes".into()));
+        }
+        fits("advance", &self.advance, rig)?;
         for (name, pose) in &self.pose {
             fits(&format!("pose \"{name}\""), pose, rig)?;
         }
         for key in &self.keys {
             fits(&format!("key at frame {}", key.frame), &key.set, rig)?;
+            if let Some(Eases::Some(some)) = &key.ease
+                && let Some(name) = some.keys().find(|n| rig.channel(n).is_none())
+            {
+                return Err(unknown_channel(&format!("ease at frame {}", key.frame), name, rig));
+            }
+        }
+        if !self.say.is_empty() && rig.channel("jaw").is_none() && rig.channel("lips").is_none() {
+            return Err(Error::Invalid("the clip has [[say]], but this character has no mouth that can move".into()));
         }
         for name in self.lag.keys() {
             rig.channel(name).ok_or_else(|| unknown_channel("lag", name, rig))?;
@@ -249,16 +309,21 @@ impl Clip {
 
     /// Keys of one channel, with the named pose and its overrides merged. A named pose is a whole
     /// pose: a channel that it leaves out is at its default there, not on the way between other keys.
-    pub fn channel_keys(&self, channel: &Channel) -> Vec<(f64, Vec<f64>)> {
+    pub fn channel_keys(&self, channel: &Channel) -> Vec<(f64, Vec<f64>, Ease)> {
         self.keys
             .iter()
             .filter_map(|key| {
+                let ease = match &key.ease {
+                    None => Ease::Smooth,
+                    Some(Eases::All(ease)) => *ease,
+                    Some(Eases::Some(some)) => some.get(&channel.name).copied().unwrap_or_default(),
+                };
                 if let Some(value) = key.set.get(&channel.name) {
-                    return Some((key.frame, value.to_vec()));
+                    return Some((key.frame, value.to_vec(), ease));
                 }
                 let pose = &self.pose[key.pose.as_ref()?];
                 let value = pose.get(&channel.name).map_or_else(|| channel.default.clone(), Value::to_vec);
-                Some((key.frame, value))
+                Some((key.frame, value, ease))
             })
             .collect()
     }

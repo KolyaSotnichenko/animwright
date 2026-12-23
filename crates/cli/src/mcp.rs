@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use aviato_project::{Author, Project, Variants};
+use aviato_unreal::Options;
 use base64::Engine;
 use image::codecs::jpeg::JpegEncoder;
 use rmcp::handler::server::{router::tool::ToolRouter, wrapper::Parameters};
@@ -53,15 +54,51 @@ struct LookInput {
     clip: PathBuf,
     /// Path to an earlier version of the clip. It is drawn as a blue shape behind.
     before: Option<PathBuf>,
-    /// Side of the character to look from, besides the front: "right", the default, or "left".
+    /// Side of the character to look from, besides the front: "right", the default, "left", or "top" for the view from above.
     /// Choose the one where nothing hides the limb that matters.
     side: Option<String>,
+    /// Look closely at one part: "face", "hand_r", "hand_l" or "cloth". The picture moves with it.
+    /// Fingers and faces are too small to judge without it.
+    zoom: Option<String>,
     /// Show only these frames, twice as large. Up to four.
     #[schemars(length(max = 4))]
     frames: Option<Vec<usize>>,
     /// One or two sentences for the person: what you saw last time and what you changed because of it.
     /// Write in the person's language.
     note: Option<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct UnrealInput {
+    /// Path to the character.toml beside the model.
+    character: PathBuf,
+    /// Folder to write to. Not the game's Content folder: Unreal keeps its own copies.
+    out: PathBuf,
+    /// Paths to the clips. Without it, every clip that the person accepted.
+    clips: Option<Vec<PathBuf>>,
+    /// Unreal folder for the assets, such as "/Game/Characters/Knight".
+    to: Option<String>,
+    /// Skeleton that an earlier export of this character made in the Unreal project, such as
+    /// "/Game/Characters/Knight/SK_Knight_Skeleton". Then only animations are imported.
+    skeleton: Option<String>,
+    /// Export clips that the person has not accepted too. Only if they asked for it.
+    drafts: Option<bool>,
+    /// Let the root bone carry a character that travels. On by default.
+    root_motion: Option<bool>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct UnrealSpritesInput {
+    /// Folder with the sprite sheets, each a .png with its .json.
+    folder: PathBuf,
+    /// Unreal folder for the assets, such as "/Game/Sprites/Knight".
+    to: Option<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct ImportedInput {
+    /// The folder that `unreal` or `unreal_sprites` prepared.
+    out: PathBuf,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -149,7 +186,10 @@ impl Server {
         work::guide().to_owned()
     }
 
-    #[tool(description = "Show the bones and sizes of a character.", annotations(read_only_hint = true))]
+    #[tool(
+        description = "Show the parts, sizes and channels of a character or an object.",
+        annotations(read_only_hint = true)
+    )]
     async fn rig(&self, Parameters(input): Parameters<RigInput>) -> CallToolResult {
         run(move || Ok(vec![ContentBlock::text(work::describe(&input.character)?)])).await
     }
@@ -192,6 +232,7 @@ impl Server {
                 &input.clip,
                 input.before.as_deref(),
                 work::side(input.side.as_deref())?,
+                work::zoom(input.zoom.as_deref())?,
                 &input.frames.unwrap_or_default(),
             )?;
             let mut text = look.report;
@@ -236,14 +277,14 @@ impl Server {
     ) -> CallToolResult {
         let agent = agent(&context);
         run(move || {
-            let rig = work::load_rig(&input.character)?;
+            let figure = work::Figure::load(&input.character)?;
             let count = input.count.unwrap_or(300).clamp(1, 5000);
             let keep = input.keep.unwrap_or(6).clamp(1, 9);
             let place = place(&input.character, &input.clip);
             if let Some((project, clip)) = &place {
                 project.report_activity(&agent, "vary", Some(clip.clone()), "")?;
             }
-            let varied = work::vary(&rig, &input.clip, &input.out, count, keep, input.seed.unwrap_or(1))?;
+            let varied = work::vary(&figure, &input.clip, &input.out, count, keep, input.seed.unwrap_or(1))?;
             let mut text = varied.summary;
             if let Some((project, clip)) = place {
                 if !varied.items.is_empty() {
@@ -264,6 +305,45 @@ impl Server {
             }
             content.push(ContentBlock::text(text));
             Ok(content)
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Write the accepted clips for Unreal Engine 5.8: GLB files and a script that imports them with notifies for strikes and steps and a montage for each clip that does not loop.",
+        annotations(read_only_hint = false, destructive_hint = false)
+    )]
+    async fn unreal(&self, Parameters(input): Parameters<UnrealInput>) -> CallToolResult {
+        run(move || {
+            let options = Options {
+                to: input.to,
+                skeleton: input.skeleton,
+                root_motion: input.root_motion.unwrap_or(true),
+                drafts: input.drafts.unwrap_or(false),
+            };
+            let clips = input.clips.unwrap_or_default();
+            let exported = aviato_unreal::export(&input.character, &clips, &input.out, &options)?;
+            Ok(vec![ContentBlock::text(exported.summary())])
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Add a script to a folder of sprite sheets that imports them into Unreal Engine 5.8 as sprites and flipbooks for Paper2D.",
+        annotations(read_only_hint = false, destructive_hint = false)
+    )]
+    async fn unreal_sprites(&self, Parameters(input): Parameters<UnrealSpritesInput>) -> CallToolResult {
+        run(move || Ok(vec![ContentBlock::text(work::unreal_sprites(&input.folder, input.to.as_deref())?)])).await
+    }
+
+    #[tool(
+        description = "Read what Unreal made of an export, after its script has run: assets, notifies, and how far each joint is from where it should be.",
+        annotations(read_only_hint = true)
+    )]
+    async fn imported(&self, Parameters(input): Parameters<ImportedInput>) -> CallToolResult {
+        run(move || {
+            let found = aviato_unreal::result(&input.out)?;
+            Ok(vec![ContentBlock::text(found.map_or(work::NOT_IMPORTED.to_owned(), |(_, text)| text))])
         })
         .await
     }

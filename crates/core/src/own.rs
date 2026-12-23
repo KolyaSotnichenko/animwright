@@ -5,7 +5,8 @@ use std::collections::HashMap;
 use glam::{DMat3, DMat4, DQuat, DVec3, Quat, Vec3};
 use gltf::animation::{Interpolation, util::ReadOutputs};
 
-use crate::rig::{Bone, Character, Rig, engine};
+use crate::object;
+use crate::rig::{Bone, Character, Kind, Rig, engine, shape_name};
 use crate::skeleton::Skeleton;
 use crate::solve::{Frame, Motion, Placed};
 use crate::{Clip, Error, Result};
@@ -32,6 +33,8 @@ enum Values {
     Place(Vec<DVec3>),
     Turn(Vec<DQuat>),
     Size(Vec<DVec3>),
+    /// How strong each blend shape is, one list for each key.
+    Shapes(Vec<Vec<f64>>),
 }
 
 struct Track {
@@ -43,7 +46,8 @@ struct Track {
 
 impl Player {
     pub fn new(model: &[u8], character: &Character) -> Result<Self> {
-        let gltf::Gltf { document, blob } = gltf::Gltf::from_slice(model)?;
+        let prepared = object::prepare(model, character)?;
+        let gltf::Gltf { document, blob } = gltf::Gltf::from_slice(prepared.as_deref().unwrap_or(model))?;
         let blob = blob.ok_or_else(|| Error::Invalid("the model must be a single .glb file".into()))?;
         let mut skeleton = Skeleton::read(&document, &blob, character)?;
         // The skin may be bound at another height than the scene stands at, and the animations belong to the scene.
@@ -100,20 +104,22 @@ impl Player {
                 let placed = match nodes.get(&bone.bone) {
                     Some(&node) => {
                         let moved = self.skeleton.world * places[node] * self.skeleton.rest[node].inverse();
-                        let (_, turn, _) = moved.to_scale_rotation_translation();
+                        let (scale, turn, _) = moved.to_scale_rotation_translation();
                         let axes = DMat3::from_cols(DVec3::X, DVec3::Z, DVec3::NEG_Y);
                         let rest = self.skeleton.rest[node].w_axis.truncate();
                         Placed {
                             position: engine(moved.transform_point3(rest)),
                             turn: axes * DMat3::from_quat(turn) * axes.transpose(),
+                            size: if rig.kind == Kind::Object { scale.element_product().abs().cbrt() } else { 1.0 },
                         }
                     }
                     None => match bone.parent.and_then(|p| Some((p, *bones.get(&p)?))) {
                         Some((parent, above)) => Placed {
-                            position: above.position + above.turn * (rig.joints[&bone.bone] - rig.joints[&parent]),
+                            position: above.carry(rig.joints[&bone.bone] - rig.joints[&parent]),
                             turn: above.turn,
+                            size: above.size,
                         },
-                        None => Placed { position: rig.joints[&bone.bone], turn: DMat3::IDENTITY },
+                        None => Placed { position: rig.joints[&bone.bone], turn: DMat3::IDENTITY, size: 1.0 },
                     },
                 };
                 bones.insert(bone.bone, placed);
@@ -123,7 +129,12 @@ impl Player {
                 let held = bones.get(&hand)?;
                 Some(held.position + held.turn * (w.tip - rig.joints[&hand]))
             });
-            frames.push(Frame { bones, weapon_tip, foot_missed_by: vec![0.0; rig.feet.len()] });
+            frames.push(Frame {
+                bones,
+                weapon_tip,
+                foot_missed_by: vec![0.0; rig.feet.len()],
+                shapes: self.shapes(rig, &tracks, i as f64 / fps),
+            });
         }
         let first = rig.bones[0].bone;
         let off = (rig.joints[&first] - frames[0].bones[&first].position) * DVec3::new(1.0, 1.0, 0.0);
@@ -132,6 +143,23 @@ impl Player {
             frame.weapon_tip.iter_mut().for_each(|p| *p += off);
         }
         Ok(Motion { frames })
+    }
+
+    fn shapes(&self, rig: &Rig, tracks: &[Track], time: f64) -> Vec<f64> {
+        let mut all = vec![0.0; rig.mesh.shapes.len()];
+        for (track, keys) in tracks.iter().filter_map(|t| match &t.values {
+            Values::Shapes(keys) => Some((t, keys)),
+            _ => None,
+        }) {
+            let Some(node) = self.document.nodes().nth(track.node) else { continue };
+            for (i, weight) in track.weights(keys, time).into_iter().enumerate() {
+                let name = shape_name(&node, i);
+                if let Some(at) = rig.mesh.shapes.iter().position(|s| s.name == name) {
+                    all[at] = weight;
+                }
+            }
+        }
+        all
     }
 
     /// Where every node is in the scene at one moment.
@@ -143,6 +171,7 @@ impl Player {
                 Values::Place(all) => node.2 = track.vector(all, time),
                 Values::Size(all) => node.0 = track.vector(all, time),
                 Values::Turn(all) => node.1 = track.turn(all, time),
+                Values::Shapes(_) => {}
             }
         }
         in_scene(&own, &self.skeleton.parents)
@@ -161,13 +190,19 @@ impl Player {
                     ReadOutputs::Rotations(all) => {
                         Values::Turn(all.into_f32().map(|q| Quat::from_array(q).as_dquat()).collect())
                     }
-                    ReadOutputs::MorphTargetWeights(_) => return None,
+                    ReadOutputs::MorphTargetWeights(all) => {
+                        let all: Vec<f64> = all.into_f32().map(f64::from).collect();
+                        let mesh = channel.target().node().mesh()?;
+                        let count = mesh.primitives().map(|p| p.morph_targets().count()).max().filter(|c| *c > 0)?;
+                        Values::Shapes(all.chunks_exact(count).map(<[f64]>::to_vec).collect())
+                    }
                 };
                 let how = channel.sampler().interpolation();
                 let parts = if how == Interpolation::CubicSpline { 3 } else { 1 };
                 let count = match &values {
                     Values::Place(all) | Values::Size(all) => all.len(),
                     Values::Turn(all) => all.len(),
+                    Values::Shapes(all) => all.len(),
                 };
                 // A track that is cut off would be read past its end.
                 (!times.is_empty() && count >= times.len() * parts).then(|| Track {
@@ -221,6 +256,18 @@ impl Track {
         all[k.a].lerp(all[k.b], k.part)
     }
 
+    fn weights(&self, all: &[Vec<f64>], time: f64) -> Vec<f64> {
+        let k = self.between(time);
+        let mix = |parts: &[(usize, f64)]| {
+            (0..all[0].len()).map(|i| parts.iter().map(|(key, share)| all[*key][i] * share).sum()).collect()
+        };
+        if self.how == Interpolation::CubicSpline {
+            let [a, out, into, b] = weights(&k);
+            return mix(&[(k.a * 3 + 1, a), (k.a * 3 + 2, out), (k.b * 3, into), (k.b * 3 + 1, b)]);
+        }
+        mix(&[(k.a, 1.0 - k.part), (k.b, k.part)])
+    }
+
     fn turn(&self, all: &[DQuat], time: f64) -> DQuat {
         let k = self.between(time);
         if self.how == Interpolation::CubicSpline {
@@ -265,7 +312,8 @@ mod tests {
             let first = rig.bones[0].bone;
             let off = (rig.joints[&first] - motion.frames[0].bones[&first].position) * DVec3::new(1.0, 1.0, 0.0);
             for (i, (a, b)) in again.frames.iter().zip(&motion.frames).enumerate() {
-                for bone in &rig.bones {
+                // Bones that the engine makes for cloth are not in the character's own file.
+                for bone in rig.bones.iter().filter(|b| player.skeleton.bones.contains_key(&b.bone)) {
                     let (a, b) = (&a.bones[&bone.bone], &b.bones[&bone.bone]);
                     let far = a.position.distance(b.position + off);
                     assert!(far < 2e-3, "{name}, frame {i}: {} is off by {far}", bone.name);

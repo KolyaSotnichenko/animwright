@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
+use aviato_core::clip::Vary;
 use aviato_core::math::Curve;
 use glam::{DAffine2, DMat2, DVec2};
 use image::RgbaImage;
@@ -176,6 +177,15 @@ pub struct PuppetClip {
     pub pose: BTreeMap<String, Pose>,
     #[serde(rename = "key")]
     pub keys: Vec<Key>,
+    /// What `aviato vary` may change.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub vary: Vec<Vary>,
+}
+
+impl PuppetClip {
+    pub fn to_toml(&self) -> Result<String> {
+        Ok(toml::to_string(self)?)
+    }
 }
 
 fn default_fps() -> f64 {
@@ -242,6 +252,11 @@ pub struct PuppetReport {
 impl PuppetReport {
     pub fn passed(&self) -> bool {
         self.checks.iter().all(|c| c.passed)
+    }
+
+    /// How much of the limits is used up, all checks together.
+    pub fn strain(&self) -> f64 {
+        self.checks.iter().map(|c| c.value / c.limit.max(1e-9)).sum()
     }
 }
 
@@ -390,6 +405,11 @@ impl Puppet {
 
     pub fn parse(&self, text: &str) -> Result<PuppetClip> {
         let clip: PuppetClip = toml::from_str(text)?;
+        self.validate(&clip)?;
+        Ok(clip)
+    }
+
+    pub(crate) fn validate(&self, clip: &PuppetClip) -> Result<()> {
         if clip.frames == 0 || !(clip.fps.is_finite() && clip.fps > 0.0) {
             bail!("frames must be at least 1 and fps above 0");
         }
@@ -437,7 +457,14 @@ impl Puppet {
         if clip.require.hit_frame.is_some() && clip.require.hit_with.is_none() {
             bail!("require: hit_frame needs hit_with, the part that strikes");
         }
-        Ok(clip)
+        let frames: Vec<f64> = clip.keys.iter().map(|k| k.frame).collect();
+        for vary in &clip.vary {
+            vary.validate(&frames)?;
+            for channel in &vary.channels {
+                self.component(channel).with_context(|| format!("vary \"{}\"", vary.name))?;
+            }
+        }
+        Ok(())
     }
 
     fn channels(&self) -> Vec<&str> {
@@ -450,6 +477,27 @@ impl Puppet {
             bail!("{place}: this character has no \"{name}\", there are: {}", self.channels().join(", "));
         }
         Ok(())
+    }
+
+    /// The channel and the place in `numbers` that a path such as "head", "head.up" or "leg_r.right" means.
+    pub(crate) fn component<'a>(&self, path: &'a str) -> Result<(&'a str, usize)> {
+        if self.part(path).is_some() {
+            return Ok((path, 0));
+        }
+        let (name, number) = path.rsplit_once('.').unwrap_or((path, ""));
+        self.check_channel(&format!("\"{path}\""), name)?;
+        let number = match number {
+            "right" => 1,
+            "up" => 2,
+            "turn" if self.part(name).is_some() => 0,
+            "width" if self.part(name).is_some() => 3,
+            "height" if self.part(name).is_some() => 4,
+            _ if self.part(name).is_some() => {
+                bail!("\"{path}\": write {name}.turn, .right, .up, .width or .height")
+            }
+            _ => bail!("\"{path}\": write {name}.right or {name}.up"),
+        };
+        Ok((name, number))
     }
 
     fn check_pose(&self, place: &str, pose: &Pose) -> Result<()> {
@@ -608,6 +656,17 @@ impl Puppet {
         PuppetFrame { parts, tips, missed_by }
     }
 
+    /// Mean distance between the same points of two motions: both ends of every part.
+    pub(crate) fn difference(&self, a: &[PuppetFrame], b: &[PuppetFrame]) -> f64 {
+        let points = |frames: &[PuppetFrame]| -> Vec<DVec2> {
+            let parts = self.drawing.parts.iter().zip(&self.ends).enumerate();
+            let rest: Vec<(usize, DVec2)> = parts.flat_map(|(i, (p, e))| [(i, p.pivot.into()), (i, *e)]).collect();
+            frames.iter().flat_map(|f| rest.iter().map(|(i, p)| f.placed(*i).transform_point2(*p))).collect()
+        };
+        let (a, b) = (points(a), points(b));
+        a.iter().zip(&b).map(|(a, b)| a.distance(*b)).sum::<f64>() / a.len().max(1) as f64
+    }
+
     /// Whether the end of this limb is on the ground.
     pub fn stands(&self, limb: usize, frame: &PuppetFrame) -> bool {
         frame.tips[limb].y > self.drawing.limbs[limb].tip[1] - self.height / 100.0
@@ -760,7 +819,7 @@ impl Puppet {
 }
 
 /// Turn, offset and scale. For a limb and `root` only the offset means something.
-fn numbers(value: Option<&Value>) -> Vec<f64> {
+pub(crate) fn numbers(value: Option<&Value>) -> Vec<f64> {
     let (turn, moved, scale) = match value {
         None => (0.0, [0.0; 2], [1.0; 2]),
         Some(Value::Turn(turn)) => (*turn, [0.0; 2], [1.0; 2]),

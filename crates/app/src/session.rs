@@ -196,7 +196,7 @@ impl Session {
             let Some(name) = channel.row.as_deref().filter(|r| *r != "weapon" || rig.weapon.is_some()) else {
                 continue;
             };
-            let keys = clip.channel_keys(channel).into_iter().map(|(frame, _)| frame);
+            let keys = clip.channel_keys(channel).into_iter().map(|(frame, ..)| frame);
             match rows.iter_mut().find(|(row, _)| *row == name) {
                 Some((_, frames)) => frames.extend(keys),
                 None => rows.push((name, keys.collect())),
@@ -381,7 +381,7 @@ fn placements(rig: &Rig, motion: &Motion) -> Vec<Vec<f32>> {
         .frames
         .iter()
         .map(|frame| {
-            let mut numbers = Vec::with_capacity(bones.len() * 7);
+            let mut numbers = Vec::with_capacity(bones.len() * 8);
             for (bone, before) in bones.iter().zip(&mut before) {
                 let placed = &frame.bones[&bone.bone];
                 let mut turn = DQuat::from_mat3(&placed.turn);
@@ -392,6 +392,7 @@ fn placements(rig: &Rig, motion: &Motion) -> Vec<Vec<f32>> {
                 *before = turn;
                 numbers.extend(placed.position.as_vec3().to_array());
                 numbers.extend(turn.as_quat().to_array());
+                numbers.push(placed.size as f32);
             }
             numbers
         })
