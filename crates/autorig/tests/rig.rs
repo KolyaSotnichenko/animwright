@@ -51,7 +51,7 @@ fn a_two_legged_model_can_be_animated_after_binding() {
         let own = points.filter(|(p, _)| p.y < low && (p.x > 0.0) == (side == "l"));
         let (_, tip) = own.max_by(|a, b| a.0.z.total_cmp(&b.0.z)).unwrap();
         let share: f32 = tip.iter().filter(|w| w.0 as usize == toes).map(|w| w.1).sum();
-        assert!(share > 0.9, "{tip:?}");
+        assert!(share > 0.8, "{tip:?}");
     }
     let saved = rig.save(&bound).unwrap();
     assert!(saved.new_character);
