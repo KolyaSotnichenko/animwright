@@ -11,6 +11,7 @@ tauri-build = "2"
 anyhow.workspace = true
 aviato-autorig = { path = "../autorig" }
 aviato-cli = { path = "../cli" }
+aviato-agents = { path = "../agents" }
 aviato-core = { path = "../core" }
 aviato-project = { path = "../project" }
 aviato-sprites = { path = "../sprites" }
