@@ -206,6 +206,35 @@ fn a_strike_is_measured_at_the_far_end() {
 }
 
 #[test]
+fn a_piston_hits_at_full_reach() {
+    let (_, rig) = load("turret", None).unwrap();
+    let passes = |frame: usize| {
+        let text = format!(
+            "frames = 24\n[require]\nhit_frame = {frame}\nhit_with = 'barrel_l'\nmax_rival_speed = 1\n\
+             [[key]]\nframe = 0\n[key.set]\nbarrel_l_slide = -0.07\n\
+             [[key]]\nframe = 10\n[key.set]\nbarrel_l_slide = 0\n\
+             [[key]]\nframe = 24\n[key.set]\nbarrel_l_slide = -0.07"
+        );
+        play(&rig, &text).1.worst(Kind::Hit).unwrap().passed()
+    };
+    assert!(passes(10));
+    assert!(!passes(2));
+    assert!(!passes(14));
+}
+
+#[test]
+fn parts_built_into_each_other_may_stay_so() {
+    // The rods sit in their barrels and the stick in the boom, which nobody says here.
+    let text = std::fs::read_to_string(examples().join("digger/character.toml")).unwrap();
+    let silent: String = text.lines().filter(|l| !l.starts_with("through")).map(|l| format!("{l}\n")).collect();
+    let (_, rig) = load("digger", Some(&silent)).unwrap();
+    let clip = Clip::load(&examples().join("digger/dig.toml"), &rig).unwrap();
+    let report = check(&clip, &rig, &solve(&clip, &rig));
+    let deepest = report.worst(Kind::Through).unwrap();
+    assert!(deepest.value < 0.01, "{}: {}", deepest.what, deepest.value);
+}
+
+#[test]
 fn mistakes_in_an_object_are_explained() {
     let error = |parts: &str| {
         load("fridge", Some(&format!("kind = 'object'\nmodel = 'Fridge.glb'\n{parts}"))).unwrap_err().to_string()

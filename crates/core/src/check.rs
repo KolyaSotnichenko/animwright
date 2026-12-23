@@ -144,7 +144,9 @@ pub fn check(clip: &Clip, rig: &Rig, motion: &Motion) -> Report {
     let speeds = strike_speeds(clip, rig, motion);
     let fastest = (0..speeds.len()).max_by(|a, b| speeds[*a].total_cmp(&speeds[*b])).map(|i| (i + 1, speeds[i]));
     if let (Some(wanted), Some((frame, _))) = (require.hit_frame, fastest) {
-        let off = frame.abs_diff(wanted);
+        // A piston hits at full reach, where it is no longer at its fastest.
+        let last = if rig.object.is_some() { full_reach(&strike_path(clip, rig, motion), frame) } else { frame };
+        let off = wanted.abs_diff(wanted.clamp(frame, last));
         checks.push(Check {
             kind: Kind::Hit,
             what: format!("the strike is at frame {frame}, not {wanted}"),
@@ -175,6 +177,18 @@ pub fn strike_path(clip: &Clip, rig: &Rig, motion: &Motion) -> Vec<DVec3> {
     }
     let bone = rig.find(clip.striker());
     motion.frames.iter().filter_map(|f| bone.map_or(f.weapon_tip, |b| Some(f.bones[&b].position))).collect()
+}
+
+/// Where the movement that is fastest just before `frame` ends: it turns back or nearly stops.
+fn full_reach(path: &[DVec3], frame: usize) -> usize {
+    let step = |f: usize| path[f] - path[f - 1];
+    let still = 0.1 * step(frame).length();
+    if still == 0.0 {
+        return frame;
+    }
+    (frame..path.len() - 1)
+        .find(|f| step(f + 1).length() < still || step(f + 1).dot(step(*f)) < 0.0)
+        .unwrap_or(path.len() - 1)
 }
 
 /// Units per second between each frame and the next.

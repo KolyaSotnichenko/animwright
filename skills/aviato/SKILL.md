@@ -145,7 +145,7 @@ Clips to start from are in the repository under `examples`: wolf (walk, gallop, 
 
 Anything that is not a body: `kind = "object"` in `character.toml`. The engine knows only stiff parts, what carries them and how they move, so describe the object yourself. A model may have a skeleton or be made of separate nodes. One solid mesh moves only as a whole.
 
-1. Write only `kind` and `model`, call `rig`, and `look` at any clip with one empty key. `rig` lists every part with its pivot and its box, all as `[left, forward, up]`. If the front shows its back, add `forward = "-z"`.
+1. Write only `kind` and `model`, call `rig`, and `look` at any clip with one empty key. `rig` lists every part with its pivot and its box, all as `[left, forward, up]`. If the front shows its back, add `forward = "-z"`. If it shows a side, `"+x"` or `"-x"`.
 2. Then list the parts that move, each with an axis and limits:
 
 ```toml
@@ -197,7 +197,7 @@ body_turn = [0, 360, 0]  # a coin that keeps turning; one key is enough
 
 What makes it look real: a heavy part starts late and stops with a small overswing, a door bounces once in its frame, recoil takes 1 or 2 frames and the return 8 or more, and what carries the moving part answers with a small movement of its own.
 
-**Checks.** Parts past their limits, parts that pass through each other, and turns of 150 degrees or more in a frame, which a game shows the wrong way round. For fast wheels use a higher `fps`. `max_overlap` allows more overlap, for example at hinges. The inside of an open or hollow model is not checked, only its walls if they have thickness, so look as well. The ground is checked only if `max_below_ground` is set: set it for what lands or rolls. A strike needs `hit_with = "<part>"` and is measured at the far end of the part.
+**Checks.** Parts past their limits, parts that pass through each other, and turns of 150 degrees or more in a frame, which a game shows the wrong way round. For fast wheels use a higher `fps`. Parts may go as deep into each other as the model has them at rest. `max_overlap` allows more, for example at hinges. The inside of an open or hollow model is not checked, only its walls if they have thickness, so look as well. The ground is checked only if `max_below_ground` is set: set it for what lands or rolls. A strike needs `hit_with = "<part>"` and is measured at the far end of the part. `hit_frame` may be anywhere from its fastest frame to its full reach.
 
 `side = "top"` in `look` shows the object from above. Examples: turret (fire), fridge (open), digger (dig: treads, wheels and cylinders that follow).
 

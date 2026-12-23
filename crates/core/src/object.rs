@@ -787,6 +787,7 @@ fn overlaps(plan: &Plan, rig: &Rig, frames: &[Frame]) -> Vec<Fault> {
             return None;
         }
         let mut depth = vec![0.0f64; frames.len()];
+        let mut nested = 0.0f64;
         let mut tested = false;
         for (hx, mx) in a.solids.iter().zip(&all[i]) {
             for (hy, my) in b.solids.iter().zip(&all[j]) {
@@ -794,11 +795,28 @@ fn overlaps(plan: &Plan, rig: &Rig, frames: &[Frame]) -> Vec<Fault> {
                 tested = true;
                 inside(hx, mx, hy, my, &mut depth);
                 inside(hy, my, hx, mx, &mut depth);
+                if depth.iter().any(|d| *d > 0.0) {
+                    nested = nested.max(rest_depth(hx, hy)).max(rest_depth(hy, hx));
+                }
             }
         }
+        // Parts built into each other, such as a head on its neck, go as deep when they move.
+        depth.iter_mut().for_each(|d| *d = (*d - nested).max(0.0));
         tested.then(|| Fault::Through(format!("{} passes through {}", b.name, a.name), depth))
     };
     pairs.into_par_iter().filter_map(test).collect()
+}
+
+/// How deep one part sits in another as the model was made.
+fn rest_depth(points: &Hull, solid: &Hull) -> f64 {
+    let solid = &solid.solid;
+    points.points.iter().fold(0.0, |deepest, p| {
+        if solid.distance_to_box(*p) > 0.0 {
+            return deepest;
+        }
+        let deep = solid.distance(*p);
+        if deep > deepest && solid.contains(*p) { deep } else { deepest }
+    })
 }
 
 /// How deep the points of one part get into another. Points that are inside at rest are meant to be there.
