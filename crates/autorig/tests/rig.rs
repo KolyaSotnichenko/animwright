@@ -44,6 +44,15 @@ fn a_two_legged_model_can_be_animated_after_binding() {
         let shin: f32 = weights.iter().filter(|w| calves.contains(&(w.0 as usize))).map(|w| w.1).sum();
         assert!(shin < 0.35, "{weights:?}");
     }
+    // The toes stay flat when the heel lifts, so the tip of the shoe is theirs.
+    for side in ["l", "r"] {
+        let toes = bound.bones.iter().position(|b| b.name == format!("ball_{side}")).unwrap();
+        let points = rig.model.parts.iter().zip(&bound.weights).flat_map(|(p, w)| p.points.iter().zip(w));
+        let own = points.filter(|(p, _)| p.y < low && (p.x > 0.0) == (side == "l"));
+        let (_, tip) = own.max_by(|a, b| a.0.z.total_cmp(&b.0.z)).unwrap();
+        let share: f32 = tip.iter().filter(|w| w.0 as usize == toes).map(|w| w.1).sum();
+        assert!(share > 0.9, "{tip:?}");
+    }
     let saved = rig.save(&bound).unwrap();
     assert!(saved.new_character);
 
