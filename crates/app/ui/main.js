@@ -1,6 +1,7 @@
 import { $, fill, h, icon, sign, tool } from './dom.js';
 import * as agents from './agents.js';
 import * as character from './character.js';
+import * as exporting from './export.js';
 import { Flat } from './flat.js';
 import * as sprites from './sprites.js';
 import { Stage } from './stage.js';
@@ -315,12 +316,14 @@ function render() {
   $('first').hidden = open || S.tab === 'model';
   $('work').hidden = !open || S.tab !== 'clip';
   $('tests').hidden = !open || S.tab !== 'tests';
+  $('export').hidden = !open || S.tab !== 'export';
   $('model').hidden = S.tab !== 'model';
   document.querySelector('header').hidden = document.querySelector('footer').hidden = !open && S.tab !== 'model';
   header();
   if (S.tab === 'model') return character.draw();
   if (!open) return first();
   if (S.tab === 'tests') tests();
+  else if (S.tab === 'export') exporting.screen(S.data);
   else {
     toolbar();
     clips();
@@ -345,6 +348,7 @@ function header() {
     tab('clip', 'clips', t('Clips'), t('Every motion of the character'), open('clip')),
     tab('tests', 'tests', t('Tests'), sound ? t('The whole set of clips passed') : t('Some clips need fixing'), open('tests'), all.length > 0 && h('span', { cls: `num ${sound ? '' : 'warn'}` }, `${good}/${all.length}`)),
     !S.data.flat && tab('model', 'char', t('Character'), t('Model, bones, weapon and height'), own),
+    !S.data.flat && S.data.clips.length > 0 && tab('export', 'export', t('Export'), t('Take the clips to a game engine'), open('export')),
   ] : []);
   $('title').textContent = S.data?.name ?? '';
   // An agent speaks only while it works, so a quiet one is still connected. It is also the same in every folder.
@@ -754,6 +758,7 @@ async function begin() {
   document.addEventListener('keydown', keys);
   new ResizeObserver(() => { poses(); dirty = true; }).observe($('view'));
   setInterval(() => { if (S.data && !S.home) { header(); bar(); } }, 15_000);
+  setInterval(() => { if (S.tab === 'export' && !S.home) exporting.look(); }, 3_000);
   const over = (on) => () => document.body.classList.toggle('dropping', on && S.tab !== 'model');
   await listen('tauri://drag-enter', over(true));
   await listen('tauri://drag-leave', over(false));
