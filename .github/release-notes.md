@@ -4,4 +4,4 @@
 
 **Linux:** `sudo apt install ./Aviato-Linux.deb`
 
-Then press «Підключити» beside your agent (Claude Code, Codex, Cursor, Gemini CLI or VS Code) and pick a character. No Rust or terminal is needed. The interface is in Ukrainian.
+Then press the button beside your agent (Claude Code, Codex, Cursor, Gemini CLI or VS Code) to connect it, and pick a character. No Rust or terminal is needed.

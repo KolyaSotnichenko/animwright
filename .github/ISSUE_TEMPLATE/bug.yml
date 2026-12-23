@@ -1,0 +1,22 @@
+name: Something is broken
+description: The app, the command or an export does not do what it should
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes: { label: What happened, description: "What you did, what you expected, and what you got instead." }
+    validations: { required: true }
+  - type: input
+    id: version
+    attributes: { label: Version of Aviato, placeholder: "0.1.0, or the commit" }
+    validations: { required: true }
+  - type: dropdown
+    id: system
+    attributes: { label: System, options: [macOS, Windows, Linux] }
+    validations: { required: true }
+  - type: input
+    id: agent
+    attributes: { label: Agent, description: "If an agent was involved.", placeholder: "Claude Code, Codex, Cursor…" }
+  - type: textarea
+    id: files
+    attributes: { label: Clip and picture, description: "The clip's TOML and the picture from `aviato look`, if it is about a motion." }

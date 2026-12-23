@@ -1,139 +1,109 @@
-# Aviato
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg">
+    <img src="assets/logo-light.svg" alt="Aviato" width="320">
+  </picture>
+</p>
 
-A desktop tool with which a coding agent makes game animations: it writes poses as text, sees and measures the result, and fixes it.
+<p align="center"><b>Game animations that your coding agent can write, see and fix.</b></p>
 
-This is an early stage: the Rust engine, a command line, an MCP server, the first version of the window and export to Unreal Engine.
+<p align="center">
+  <a href="https://github.com/KolyaSotnichenko/aviato/actions/workflows/ci.yml"><img src="https://github.com/KolyaSotnichenko/aviato/actions/workflows/ci.yml/badge.svg?branch=main" alt="Tests"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-ff6a3d" alt="License: GPL-3.0"></a>
+  <img src="https://img.shields.io/badge/status-early-96969c" alt="Status: early">
+</p>
 
-```
-cargo run -- check examples/knight/character.toml examples/knight/attack.toml
-```
+<p align="center">
+  <a href="#install">Install</a> ·
+  <a href="#make-your-first-animation">First animation</a> ·
+  <a href="docs/usage.md">Docs</a> ·
+  <a href="#where-it-stands">Where it stands</a>
+</p>
 
-See the motion as the agent does, and compare it with an earlier version:
+<p align="center">
+  <img src="assets/write-and-play.webp" alt="A clip file is written pose by pose while a knight takes each pose. Then the sword attack plays at full speed." width="100%">
+</p>
 
-```
-cargo run --release -- look examples/knight/character.toml examples/knight/attack.toml attack.png --before old.toml
-```
+Aviato is a desktop app and an MCP server for Claude Code, Codex, Cursor, Gemini CLI and VS Code. The agent writes an animation as a small text file of poses. Aviato solves the joints, draws the result for the agent, and measures what is wrong with it. You watch in a 3D window, compare versions, and leave marks where something looks off.
 
-Try variants. The clip's `[[vary]]` sections say what may change and how much. Broken variants are discarded, and the most different of the rest are drawn side by side:
+- **It is text.** You can read a clip, diff it, and change one pose without touching the rest.
+- **The agent sees its work.** It gets pictures of the motion and measurements such as sliding feet or a late hit.
+- **There is no motion model inside.** Aviato generates nothing by itself and needs no graphics card. The poses come from your agent, or from you.
 
-```
-cargo run --release -- vary examples/knight/character.toml examples/knight/attack.toml variants
-```
+## Not only knights
 
-## A model without a skeleton
+<img src="assets/examples.webp" alt="Twelve clips playing: a knight, a person, a wolf, an eagle, a dragon, a spider, a snake, a piranha, a digger, a turret, a fridge and a jumping knight." width="100%">
 
-```
-cargo run --release -- joints hero.glb joints.png
-cargo run --release -- bind hero.rig.toml poses.png
-```
+Every clip above is a text file in [`examples`](examples). People get fingers, a face and simulated cloth. Animals, insects and monsters are posed by the parts that Aviato finds in their skeleton. Machines are described by their hinges, sliders and wheels.
 
-`joints` guesses the joints of a two-legged model, writes them to `hero.rig.toml` and draws them over the model with rulers. The agent or a person corrects the text. `bind` writes `hero-rigged.glb`, with bones named as in Unreal's mannequin, and a `character.toml`, and draws the model in test poses. With `--kind creature` the agent marks the joints of any other body itself. It runs on the processor and needs no neural network.
+## What the agent sees
 
-## Sprites and 2D characters
+<img src="assets/what-the-agent-sees.webp" alt="A sheet with the attack from the front and from the side, the path of the sword, a graph of its speed, and the line: all checks passed." width="100%">
 
-Turn a clip into sprites from 8 directions. It writes `attack.png` and `attack.json`, which has the places, durations and pivots of the frames in TexturePacker's format, with the hit and the steps beside them:
-
-```
-cargo run --release -- sprites examples/knight/character.toml examples/knight/attack.toml sprites
-```
-
-A 2D character made of PNG parts is animated in the same way as a 3D one. `cut` makes such a character from a 3D model:
-
-```
-cargo run --release -- look examples/knight-2d/character.toml examples/knight-2d/attack.toml attack.png
-```
-
-Sprites that were drawn or generated one by one tremble when played. `align` puts them in line:
-
-```
-cargo run --release -- align walk.align.toml
-```
-
-`aviato guide` explains the settings of all three.
+After each edit the agent gets a sheet like this one. The orange line is the path of the sword, the marks under the feet show which foot stands on the ground, and the graph shows where the strike is fastest. `[require]` in a clip holds what must stay true, such as the frame of the hit, and is checked again after every edit.
 
 ## Install
 
-Download the app from [the latest release](https://github.com/KolyaSotnichenko/aviato/releases/latest). It opens with the coding agents found on the computer and a button to connect each: Claude Code, Codex, Cursor, Gemini CLI and VS Code. When a character is open, agents that live in a terminal can be started from the same list.
+Get the installer for your system from [Releases](https://github.com/KolyaSotnichenko/aviato/releases). The builds are not signed yet, so macOS and Windows ask you to confirm the first start; the release notes say how.
 
-## Connect an agent
+Open Aviato and press the button beside your agent to connect it. To see what that changes on your computer, read [Connecting an agent](docs/usage.md#connecting-an-agent).
 
-The button writes only what belongs to Aviato and leaves the rest of the agent's settings as they are:
+<details>
+<summary>Build from source, or use only the command line</summary>
 
-- Claude Code gets a plugin in `~/.claude/skills/aviato`, with the MCP server and the skill together.
-- Codex gets the server in `~/.codex/config.toml` and the skill in `~/.agents/skills/aviato`.
-- Cursor, Gemini CLI and VS Code get the server in their own settings.
-
-Without the window, install the command with `cargo install --path crates/cli` and run `aviato connect`, or `aviato connect codex` for only one. `aviato disconnect codex` undoes it. For any other agent, the server is started with `aviato mcp`; give it the full path of the program.
-
-The agent gets fifteen tools: `guide`, `rig`, `joints`, `bind`, `look`, `check`, `vary`, `sprites`, `align`, `cut`, `feedback`, `close_mark`, `unreal`, `unreal_sprites` and `imported`. `joints`, `bind`, `look`, `vary`, `sprites` and `align` return pictures in the answer. `skills/aviato` holds the same guide as a skill, for agents that work through the command line; `aviato guide` prints it.
-
-## The window
+You need [Rust](https://rustup.rs). On Linux the window also needs `libwebkit2gtk-4.1-dev`.
 
 ```
-cargo run --release -p aviato-app
+git clone https://github.com/KolyaSotnichenko/aviato
+cd aviato
+cargo run --release -p aviato-app      # the window
+
+cargo install --path crates/cli        # only the command
+aviato connect                         # connect the agents found on this computer
 ```
 
-It opens a folder with a `character.toml`, starts one with the example knight, or adds a model of your own. A model can be a GLB, a VRM or an FBX with a skeleton. For a two-legged one the window finds the bones, asks about those it could not recognise, and writes the `character.toml`. While the agent works in the same folder, the window shows every version it makes, plays it in 3D and measures it. The person can compare versions, choose among variants, and leave marks on an exact frame and body part, which the agent reads with `feedback`. The same clip can be seen as sprites from up to eight directions and saved as an atlas, and a character made of flat parts opens like any other. The interface is in Ukrainian.
+</details>
 
-The window and the agent's server meet in the `.aviato` folder beside the character. The program of the window also serves MCP, as `aviato-app mcp`, so nothing else has to be installed.
+## Make your first animation
 
-On Linux it needs WebKitGTK: `apt install libwebkit2gtk-4.1-dev`.
+Take the example knight on the start screen, or drop in your own GLB, VRM or FBX model. Then ask your agent:
 
-## Unreal Engine 5.8
+> Use Aviato to make a heavy overhead strike for this character. The hit should land on frame 18.
 
-```
-aviato unreal character.toml for-unreal --to /Game/Characters/Knight
-```
+Each version appears in the window as the agent works. Click a body part on any frame to leave a mark, and ask the agent to fix it.
 
-It takes the accepted version of every clip and writes a folder with the character, the clips and `aviato_import.py`. In the editor, run that script with Tools > Execute Python Script (the Python Editor Script Plugin must be on). It makes:
+## Into the game
 
-- the skeletal mesh, or only animations if `--skeleton` names a skeleton that this script made before;
-- a sequence for each clip, with the notifies `Hit`, `Step_L` and `Step_R`, and sync markers for the steps of a loop. Each notify is a small Blueprint, `AnimNotify_Hit` and so on: put what must happen, such as a sound, in its `Received Notify`;
-- a montage for each clip that does not loop. `Play Montage` hears its `Hit`. The character's Animation Blueprint needs a `DefaultSlot` node to show it. After a clip that ends in another pose, such as a death, the montage stays in that pose.
+- **Unreal Engine 5.8.** Aviato writes the character, the clips and an import script. Hits and steps become notifies, and a clip that does not loop also gets a montage. [How to import](docs/usage.md#unreal-engine-58)
+- **Sprites.** Any 3D clip becomes a sprite sheet from up to 8 directions, with a JSON in TexturePacker's format.
 
-One model unit is one metre, so a model that is 1.8 units tall is 180 cm in Unreal. `scale` in `character.toml` changes the size. Running the script again updates the same assets and leaves your own notify tracks alone. The script also compares the joints in Unreal with Aviato's; `aviato imported for-unreal` shows the result.
+<img src="assets/sprites.webp" alt="The same attack as pixel sprites from eight directions." width="100%">
 
-For Paper2D, `aviato unreal-sprites folder` adds a similar script to a folder of sprite sheets. It makes the texture, the sprites and a flipbook for each direction. Flipbooks have no notifies, so the times of the strike and the steps, in seconds, are in the flipbook's metadata, as `Aviato.Hit` and `Aviato.Step_L`. Sprites seen from above reach a little below the point on the ground, so a floor in front of them would cut them off.
+## Also inside
 
-## Layout
+- Many variants of a clip at once: the broken ones are dropped and the most different of the rest are shown side by side.
+- A skeleton for a model that has none.
+- All clips of one character carried over to another, and checked there.
+- 2D characters made of parts, and alignment for sprites that tremble.
 
-- `crates/core`: reads a GLB, solves a clip into bone placements, checks it against its requirements.
-- `crates/view`: draws the frame sheets on the processor, without a graphics card.
-- `crates/autorig`: finds the joints of a model without a skeleton and binds its skin.
-- `crates/sprites`: sprites of 3D clips, characters made of parts, and ready-made sprites put in line.
-- `crates/project`: versions, marks and everything else that the window and the agent share.
-- `crates/unreal`: the files and the import script for Unreal Engine.
-- `crates/agents`: tells the agents on this computer how to start Aviato.
-- `crates/app`: the window, in Tauri. Its page is plain JavaScript in `crates/app/ui`.
-- `crates/cli`: the `aviato` command. Run it without arguments for help.
-- `examples/knight`: the KayKit Knight (CC0) and its clips: the five from the first trial and a jump.
-- `examples/human`: a person with fingers, a face of 52 shapes and a tunic (CC0), and two clips that use them.
-- `examples/wolf`, `eagle`, `spider`, `piranha`, `dragon`, `snake`: creatures (CC0) and their clips.
-- `examples/turret`, `fridge`, `digger`: objects (CC0) and their clips.
-- `examples/knight-2d`: the same knight cut into parts, with two clips.
+[How to use each of them](docs/usage.md)
 
-## Creatures
+## Where it stands
 
-Animals, insects, birds, fish and monsters use `kind = "creature"` in `character.toml`:
+Aviato is young, and files made with it may need changes in later versions.
 
-```
-cargo run --release -- look examples/wolf/character.toml examples/wolf/gallop.toml gallop.png
-```
+- Passing checks means that nothing is broken, not that the motion looks alive. Expect to give notes, as you would to a person.
+- The Unreal import was tested in 5.8 with the knight, the human, animals and machines. A packaged game was not tested. There is no importer for Unity or Godot.
+- The window does not show facial expressions yet; the agent's pictures and the export do.
+- Cloth does not collide with itself or with the weapon.
+- Fluids, smoke and explosions are out of scope.
 
-The engine finds the legs, spine, neck, tail and wings from the skeleton and the skin, whatever the joints are called. `aviato rig` prints what it found. If that is wrong, `[[part]]` sections say it by hand. The guide explains the channels.
+## Contributing
 
-## Objects
-
-`kind = "object"` animates what is not a body: doors, turrets, vehicles, weapons, pickups. Nothing in the engine is about any one of them. `character.toml` names the stiff parts, their axes and limits, and what follows what, so wheels and treads roll by themselves and pistons keep pointing at each other. `examples/digger`, `examples/fridge` and `examples/turret` show how.
-
-## Clip format
-
-The body, the fingers and the face are posed. Capes, skirts and hair are not: `[[cloth]]` in `character.toml` names them, the engine simulates them against the body, and the export bakes the result into bones. The face is exported as animated blend shapes.
-
-A clip is a TOML file: named poses, and keys that place them in time. A key can change some channels of its pose under `[key.set]`. Directions are `[left, forward, up]`, turns are `[pitch forward, yaw left, roll left]` in degrees. `aviato guide` explains every channel. `[require]` holds what must stay true after every edit, such as `hit_frame`.
-
-`cargo test` compares the engine with the joints of the trial clips.
+Bug reports, models that Aviato gets wrong, and new example clips are all welcome. [CONTRIBUTING.md](CONTRIBUTING.md) shows how to start. If Aviato is useful to you, a star helps other people find it.
 
 ## License
 
-GPL-3.0-only, see `LICENSE`. All example models are CC0. The Knight's licence, which the 2D knight cut from it shares, is in `examples/knight/KNIGHT-LICENSE.txt`; the source of every other model is in the first line of its `character.toml`.
+Aviato is [GPL-3.0](LICENSE). The license covers the program, not what you make with it: your animations and sprites are yours. The example models are CC0, and their sources are named in each example's folder.
+
+Aviato is not affiliated with Epic Games or with the makers of the agents named here.

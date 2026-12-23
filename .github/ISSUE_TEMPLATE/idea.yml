@@ -1,0 +1,11 @@
+name: An idea
+description: Something that Aviato should be able to do
+labels: [enhancement]
+body:
+  - type: textarea
+    id: need
+    attributes: { label: What you are trying to make, description: "The game, the character and the motion tell more than the feature alone." }
+    validations: { required: true }
+  - type: textarea
+    id: idea
+    attributes: { label: What would help }
