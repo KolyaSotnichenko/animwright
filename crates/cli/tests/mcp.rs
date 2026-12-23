@@ -93,9 +93,9 @@ fn an_agent_can_look_check_and_vary() {
 #[test]
 fn a_mistake_is_explained_and_the_server_keeps_running() {
     let (mut agent, _) = Agent::connect();
-    let wrong = agent.call("look", json!({"character": "character.toml", "clip": "jump.toml"}));
+    let wrong = agent.call("look", json!({"character": "character.toml", "clip": "missing.toml"}));
     assert_eq!(wrong["isError"], true);
-    assert!(wrong["content"][0]["text"].as_str().unwrap().contains("cannot read jump.toml"));
+    assert!(wrong["content"][0]["text"].as_str().unwrap().contains("cannot read missing.toml"));
     let guide = agent.call("guide", json!({}));
     assert!(guide["content"][0]["text"].as_str().unwrap().starts_with("# Making an animation"));
 }
