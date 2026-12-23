@@ -104,11 +104,8 @@ pub struct Taste {
 impl Project {
     /// `root` is the folder that holds `character.toml`.
     pub fn open(root: &Path) -> Result<Self> {
-        let root = dunce::canonicalize(root).with_context(|| format!("cannot open {}", root.display()))?;
-        if !root.join(CHARACTER).is_file() {
-            bail!("{} has no {CHARACTER}", root.display());
-        }
-        let (old, new) = (root.join(OLD_DATA), root.join(DATA));
+        let project = Self::glance(root)?;
+        let (old, new) = (project.root.join(OLD_DATA), project.root.join(DATA));
         if old.is_dir()
             && !new.exists()
             && let Err(error) = fs::rename(&old, &new)
@@ -116,6 +113,15 @@ impl Project {
             && !new.exists()
         {
             return Err(error).with_context(|| format!("cannot rename {} to {DATA}", old.display()));
+        }
+        Ok(project)
+    }
+
+    /// Like `open`, for a look at the clips: a folder from an older version stays as it is.
+    pub fn glance(root: &Path) -> Result<Self> {
+        let root = dunce::canonicalize(root).with_context(|| format!("cannot open {}", root.display()))?;
+        if !root.join(CHARACTER).is_file() {
+            bail!("{} has no {CHARACTER}", root.display());
         }
         Ok(Self { root })
     }
