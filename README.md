@@ -103,7 +103,6 @@ Aviato is young, and files made with it may need changes in later versions.
 
 - Passing checks means that nothing is broken, not that the motion looks alive. Expect to give notes, as you would to a person.
 - The Unreal import was tested in 5.8 with the knight, the human, animals and machines. A packaged game was not tested. The Godot export was tested in 4.7. The Unity script compiles but has not been run in the editor.
-- The window does not show facial expressions yet; the agent's pictures and the export do.
 - Cloth does not collide with itself or with the weapon.
 - Fluids, smoke and explosions are out of scope.
 

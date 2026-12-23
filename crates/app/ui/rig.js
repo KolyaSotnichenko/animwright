@@ -1,15 +1,16 @@
 // Giving a skeleton to a model that has none: joints over the model, and how the body bends with them.
 import { h, icon, tool } from './dom.js';
 import { part } from './words.js';
+import { t } from './language.js';
 
 const { invoke } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
 
-const POSES = { squat: 'Присідання', 'arms up': 'Руки вгору', turn: 'Поворот' };
-const BONES = { pelvis: 'таз', spine: 'спина', neck: 'шия', head: 'голова', clavicle: 'ключиця', upperarm: 'плече', lowerarm: 'лікоть', hand: 'кисть', thigh: 'стегно', calf: 'коліно', foot: 'стопа', ball: 'носок' };
+const POSES = { squat: t('Squat'), 'arms up': t('Arms up'), turn: t('Turn') };
+const BONES = { pelvis: t('pelvis'), spine: t('spine'), neck: t('neck'), head: t('head'), clavicle: t('collarbone'), upperarm: t('shoulder'), lowerarm: t('elbow'), hand: t('hand'), thigh: t('thigh'), calf: t('knee'), foot: t('foot'), ball: t('toes') };
 const STEP = 0.5; // percent of the height that an arrow key moves a joint by
 /** The two pictures, and which numbers of a place they show across and up. */
-const VIEWS = [['front', 0, 'спереду'], ['side', 1, 'збоку']];
+const VIEWS = [['front', 0, t('from the front')], ['side', 1, t('from the side')]];
 
 const SVG = 'http://www.w3.org/2000/svg';
 function draw(tag, props) {
@@ -37,26 +38,28 @@ export class Rig {
   }
 
   open(model) {
-    return this.work('Шукаю суглоби…', async () => { this.view = await invoke('rig_open', { model }); });
+    return this.work(t('Looking for joints…'), async () => { this.view = await invoke('rig_open', { model }); });
   }
 
   turn() {
-    return this.work('Повертаю модель…', async () => { this.view = await invoke('rig_turn'); });
+    return this.work(t('Turning the model…'), async () => { this.view = await invoke('rig_turn'); });
   }
 
   async bind() {
     this.done = 0;
+    this.binding = true;
     const stop = await listen('rigging', ({ payload }) => {
       this.done = payload;
       const bar = document.getElementById('binding');
       if (bar) bar.value = payload;
     });
-    await this.work('Прив’язую тіло…', async () => { Object.assign(this, { poses: await invoke('rig_bind'), pose: 0 }); });
+    await this.work(t('Attaching the body…'), async () => { Object.assign(this, { poses: await invoke('rig_bind'), pose: 0 }); });
+    this.binding = false;
     stop();
   }
 
   save() {
-    return this.work('Записую модель…', async () => { await this.finish(await invoke('rig_save')); });
+    return this.work(t('Saving the model…'), async () => { await this.finish(await invoke('rig_save')); });
   }
 
   /** Left, forward and up. Numbers that are null stay as they are. */
@@ -102,7 +105,7 @@ export class Rig {
     };
     const dots = joints.list.map((j) => {
       const dot = draw('circle', {
-        r: 1.1, tabindex: 0, role: 'button', 'aria-label': part(j.name), 'data-tip': j.doubts.length ? 'Перевір це місце. Тягни або рухай стрілками' : 'Тягни або рухай стрілками',
+        r: 1.1, tabindex: 0, role: 'button', 'aria-label': part(j.name), 'data-tip': j.doubts.length ? t('Check this place. Drag it or use the arrow keys') : t('Drag it or use the arrow keys'),
         class: `${j.doubts.length ? 'doubt' : ''} ${this.chosen === j.name ? 'chosen' : ''}`,
       });
       const send = () => this.move(j.name, across === 0 ? j.at[0] : null, across === 1 ? j.at[1] : null, j.at[2]);
@@ -140,36 +143,36 @@ export class Rig {
     });
     place();
     this.dots.push(place);
-    return h('div', { cls: 'figure' }, h('img', { src: this.view[side], alt: `Модель ${label}`, draggable: false }), svg);
+    return h('div', { cls: 'figure' }, h('img', { src: this.view[side], alt: t('Model {side}', { side: label }), draggable: false }), svg);
   }
 
   // ---- The panel ----
 
   side(cancel) {
     const button = (label, go, main) => h('button', { type: 'button', cls: `b ${main ? 'p' : ''}`, disabled: !!this.busy, onclick: go }, label);
-    const wait = this.busy && [h('p', { role: 'status' }, this.busy), this.done > 0 || this.busy.startsWith('Прив') ? h('progress', { id: 'binding', max: 1, value: this.done }) : null];
+    const wait = this.busy && [h('p', { role: 'status' }, this.busy), this.done > 0 || this.binding ? h('progress', { id: 'binding', max: 1, value: this.done }) : null];
     const error = this.error && h('p', { cls: 'warn', role: 'alert' }, this.error);
     if (this.poses) {
       return [
-        h('h2', {}, 'Так тіло гнеться'),
+        h('h2', {}, t('How the body bends')),
         this.poses.map((pose, i) => h('button', { type: 'button', cls: `version ${this.pose === i ? 'lit' : ''}`, 'aria-pressed': this.pose === i, onclick: () => { this.pose = i; this.changed(); } },
-          h('span', { cls: 'grow' }, POSES[pose.name] ?? pose.name, pose.torn.length > 0 && [h('br'), h('span', { cls: 'warn' }, `Розтягується: ${bones(pose.torn)}`)]),
+          h('span', { cls: 'grow' }, POSES[pose.name] ?? pose.name, pose.torn.length > 0 && [h('br'), h('span', { cls: 'warn' }, t('Stretches: {bones}', { bones: bones(pose.torn) }))]),
           h('span', { cls: pose.torn.length ? 'warn' : 'good' }, icon(pose.torn.length ? 'bad' : 'ok')))),
         error, wait,
-        h('div', { cls: 'buttons end' }, button('До суглобів', () => { this.poses = null; this.changed(); }), button('Далі', () => this.save(), true)),
+        h('div', { cls: 'buttons end' }, button(t('Back to joints'), () => { this.poses = null; this.changed(); }), button(t('Next'), () => this.save(), true)),
       ];
     }
     const doubts = this.view?.joints.list.filter((j) => j.doubts.length) ?? [];
     return [
       this.view && [
-        h('div', { cls: 'head' }, h('h2', {}, 'У моделі немає скелета'), tool('rerun', 'Повернути модель', 'Обличчя має бути на лівій картинці. Суглоби знайдуться заново', () => this.turn())),
-        h('p', {}, 'Суглоби вже розставлено. Якщо якийсь не на місці, перетягни його.'),
-        this.view.joints.backwards && h('p', { cls: 'warn' }, 'Схоже, модель стоїть спиною. Поверни її.'),
-        doubts.length > 0 && h('h2', { cls: 'warn' }, 'Перевір ці місця'),
+        h('div', { cls: 'head' }, h('h2', {}, t('The model has no skeleton')), tool('rerun', t('Turn the model'), t('The face should be in the left picture. The joints are found again'), () => this.turn())),
+        h('p', {}, t('The joints are in place already. If one is off, drag it.')),
+        this.view.joints.backwards && h('p', { cls: 'warn' }, t('The model seems to stand with its back to you. Turn it.')),
+        doubts.length > 0 && h('h2', { cls: 'warn' }, t('Check these places')),
         doubts.map((j) => h('button', { type: 'button', cls: `version ${this.chosen === j.name ? 'lit' : ''}`, onclick: () => { this.chosen = j.name; this.changed(); } }, part(j.name))),
       ],
       error, wait,
-      h('div', { cls: 'buttons end' }, button('Скасувати', cancel), this.view && button('Прив’язати тіло', () => this.bind(), true)),
+      h('div', { cls: 'buttons end' }, button(t('Cancel'), cancel), this.view && button(t('Attach the body'), () => this.bind(), true)),
     ];
   }
 }
@@ -178,8 +181,8 @@ export class Rig {
 function bones(names) {
   const said = names.map((name) => {
     const [root] = name.split('_');
-    const side = name.endsWith('_l') ? ' ліворуч' : name.endsWith('_r') ? ' праворуч' : '';
-    return `${BONES[root] ?? name}${side}`;
+    const side = name.endsWith('_l') ? 'left {bone}' : name.endsWith('_r') ? 'right {bone}' : '{bone}';
+    return t(side, { bone: BONES[root] ?? name });
   });
   return [...new Set(said)].join(', ');
 }

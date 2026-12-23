@@ -120,7 +120,7 @@ impl Session {
         if let Some((rig, clip, motion)) = self.own(id)? {
             return Ok(json!({
                 "name": clip.name, "frames": clip.frames, "fps": clip.fps, "loop": clip.looped, "keys": [], "rows": [],
-                "contacts": {}, "checks": [], "fastest": null, "motion": placements(rig, &motion), "striker": "weapon",
+                "contacts": {}, "checks": [], "fastest": null, "motion": placements(rig, &motion), "shapes": shapes(&motion), "striker": "weapon",
                 "tip": motion.frames.iter().filter_map(|f| f.weapon_tip).map(|p| p.as_vec3().to_array()).collect::<Vec<_>>(),
             }));
         }
@@ -179,7 +179,7 @@ impl Session {
         };
         json!({
             "name": "", "frames": 1, "fps": 30, "loop": true, "keys": [], "rows": [], "contacts": {}, "checks": [],
-            "fastest": null, "motion": placements(rig, &Motion::at_rest(rig)), "striker": "weapon", "tip": [],
+            "fastest": null, "motion": placements(rig, &Motion::at_rest(rig)), "shapes": [], "striker": "weapon", "tip": [],
         })
     }
 
@@ -218,14 +218,15 @@ impl Session {
             "contacts": contacts,
             "checks": checks(&clip, &report),
             "fastest": report.fastest.map(|f| f.0),
-            "motion": placements(rig, &motion),
+            "motion": placements(rig, &motion), "shapes": shapes(&motion),
             "striker": clip.striker(),
             "tip": strike_path(&clip, rig, &motion).iter().map(|p| p.as_vec3().to_array()).collect::<Vec<_>>(),
         }))
     }
 
     /// The model as one block: the length of a JSON header, the header, then 16 numbers per
-    /// triangle corner (position, texture place, colour, four bones, four weights).
+    /// triangle corner (position, texture place, colour, four bones, four weights), then for each blend
+    /// shape the corners that it moves, each with its number and how far it goes.
     pub fn model(&self) -> Result<Vec<u8>> {
         let rig = match &self.figure {
             Figure::Solid(rig) => rig,
@@ -239,7 +240,7 @@ impl Session {
         order.sort_by_key(|t| t.texture);
         let mut groups: Vec<(Option<usize>, usize)> = Vec::new();
         let mut numbers: Vec<f32> = Vec::with_capacity(order.len() * 48);
-        for triangle in order {
+        for triangle in &order {
             match groups.last_mut() {
                 Some((texture, count)) if *texture == triangle.texture => *count += 3,
                 _ => groups.push((triangle.texture, 3)),
@@ -258,6 +259,21 @@ impl Session {
                 numbers.extend((0..4).map(|i| part(i).map_or(0.0, |w| (w.1 / total) as f32)));
             }
         }
+        let corners = numbers.len() / 16;
+        let mut corners_of = vec![Vec::new(); mesh.vertices.len()];
+        let soup = order.iter().flat_map(|t| t.vertices);
+        soup.enumerate().for_each(|(corner, vertex)| corners_of[vertex].push(corner));
+        let mut shapes = Vec::with_capacity(mesh.shapes.len());
+        for shape in &mesh.shapes {
+            let before = numbers.len();
+            for (vertex, by) in &shape.moves {
+                for corner in &corners_of[*vertex as usize] {
+                    numbers.push(*corner as f32);
+                    numbers.extend(by.as_vec3().to_array());
+                }
+            }
+            shapes.push((numbers.len() - before) / 4);
+        }
         let textures: Vec<String> = mesh
             .textures
             .iter()
@@ -272,6 +288,8 @@ impl Session {
             "joints": bones.iter().map(|b| rig.joints[&b.bone].as_vec3().to_array()).collect::<Vec<_>>(),
             "weapon": rig.weapon.as_ref().map(|w| [w.grip.as_vec3().to_array(), w.tip.as_vec3().to_array()]),
             "groups": groups,
+            "corners": corners,
+            "shapes": shapes,
             "textures": textures,
         });
         Ok(block(&header, &numbers))
@@ -399,6 +417,14 @@ fn placements(rig: &Rig, motion: &Motion) -> Vec<Vec<f32>> {
         .collect()
 }
 
+/// How strong each blend shape is in every frame. Empty when nothing on the face moves.
+fn shapes(motion: &Motion) -> Vec<Vec<f32>> {
+    if motion.frames.iter().all(|f| f.shapes.iter().all(|w| *w == 0.0)) {
+        return Vec::new();
+    }
+    motion.frames.iter().map(|f| f.shapes.iter().map(|w| *w as f32).collect()).collect()
+}
+
 fn checks(clip: &Clip, report: &Report) -> Vec<Value> {
     Kind::ALL
         .into_iter()
@@ -467,6 +493,14 @@ mod tests {
         assert_eq!(clip["passed"], true);
         assert_eq!(clip["current"], 3);
         assert_eq!(session.clip("attack.toml", None).unwrap()["motion"].as_array().unwrap().len(), 27);
+    }
+
+    #[test]
+    fn the_window_knows_every_check() {
+        let words = include_str!("../ui/words.js");
+        for kind in Kind::ALL {
+            assert!(words.contains(&format!("\n  {}: [t(", kind.name())), "{} has no words", kind.name());
+        }
     }
 
     #[test]

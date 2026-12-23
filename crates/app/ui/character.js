@@ -1,5 +1,6 @@
 // Adding a model and choosing what is what in it: bones, weapon, hidden pieces.
 import { $, fill, h, icon, sign, tool } from './dom.js';
+import { lang, t } from './language.js';
 import { Rig } from './rig.js';
 import { LIMBS, PARTS, part } from './words.js';
 
@@ -8,10 +9,10 @@ const { invoke } = window.__TAURI__.core;
 const EMPTY = { model: '', bones: {}, hide: [], loose: [] };
 const WAYS = ['+z', '+x', '-z', '-x'];
 const PROBLEMS = [
-  ['has no mesh', 'У цьому файлі лише рух, без самої моделі. Обери файл із персонажем.'],
-  ['cannot read the model', 'Файл пошкоджений або це не GLB.'],
-  ['already has a character', 'У цій папці вже є персонаж. Обери іншу.'],
-  ['single .glb file', 'Модель має бути одним файлом GLB.'],
+  ['has no mesh', t('This file holds only motion, without a model. Choose the file with the character.')],
+  ['cannot read the model', t('The file is damaged, or it is not a GLB.')],
+  ['already has a character', t('This folder already has a character. Choose another one.')],
+  ['single .glb file', t('The model has to be a single GLB file.')],
 ];
 const explain = (error) => PROBLEMS.find(([part]) => String(error).includes(part))?.[1] ?? String(error);
 
@@ -27,9 +28,9 @@ export async function pick(whenDone, show, moves, carry = false, given = null) {
   const path = given ?? await invoke('choose_model');
   if (!path) return;
   const file = path.split(/[\\/]/).at(-1);
-  const name = file.replace(/\.[^.]+$/, '').replace(/[\\/:*?"<>|.]+/g, ' ').trim() || 'Персонаж';
+  const name = file.replace(/\.[^.]+$/, '').replace(/[\\/:*?"<>|.]+/g, ' ').trim() || t('Character');
   done = whenDone;
-  M = { fresh: true, path, name, folder: '', character: structuredClone(EMPTY), moves, carry, busy: 'Читаю модель…' };
+  M = { fresh: true, path, name, folder: '', character: structuredClone(EMPTY), moves, carry, busy: t('Reading the model…') };
   show();
   try {
     if (/\.fbx$/i.test(file)) M.path = await convert(path);
@@ -42,7 +43,7 @@ export async function pick(whenDone, show, moves, carry = false, given = null) {
 }
 
 async function convert(path) {
-  M.busy = 'Перетворюю FBX…';
+  M.busy = t('Converting the FBX…');
   draw();
   const [{ fbxToGlb }, bytes] = await Promise.all([import('./vendor/convert.js'), invoke('read_model', { path })]);
   return invoke('keep_model', new Uint8Array(await fbxToGlb(bytes)));
@@ -52,7 +53,7 @@ async function convert(path) {
 export async function edit(whenDone, swap) {
   done = whenDone;
   const [path, character] = await invoke('character');
-  M = { fresh: false, path, name: '', folder: '', character: { ...structuredClone(EMPTY), ...character }, swap, busy: 'Читаю модель…' };
+  M = { fresh: false, path, name: '', folder: '', character: { ...structuredClone(EMPTY), ...character }, swap, busy: t('Reading the model…') };
   draw();
   await examine(false);
 }
@@ -100,7 +101,7 @@ function rig(model) {
 function change(edit) {
   edit(M.character);
   M.changed = true;
-  M.busy = 'Перевіряю…';
+  M.busy = t('Checking…');
   draw();
   examine(false);
 }
@@ -128,7 +129,7 @@ function boneRow(role, joints) {
     change((c) => { if (node) c.bones[role.name] = node; else if (role.optional) c.bones[role.name] = ''; else delete c.bones[role.name]; });
   };
   const select = h('select', { id: `bone-${role.name}`, cls: 'f', onchange: pickBone },
-    h('option', { value: '' }, role.optional ? 'немає' : 'обери кістку'),
+    h('option', { value: '' }, role.optional ? t('none') : t('choose a bone')),
     joints.map(([name, depth]) => h('option', { value: name, selected: name === role.node }, `${'\u2007'.repeat(depth)}${name}`)));
   return h('div', { cls: 'r' }, h('label', { for: `bone-${role.name}`, cls: `grow ${lost ? 'warn' : ''}` }, label), select);
 }
@@ -140,15 +141,15 @@ function kinds(found) {
     // Bones and parts belong to the kind they were chosen for.
     Object.assign(c, { kind, bones: {}, part: [], root: null, forward: null });
   }) }, icon(sign));
-  return h('div', { cls: 'r' }, h('span', { cls: 'grow' }, now === 'creature' ? 'Істота' : 'Людина чи двоногий'),
-    now === 'creature' && tool('rerun', 'Повернути модель', 'На лівій картинці істота має дивитися на тебе', () => change((c) => { c.forward = WAYS[(WAYS.indexOf(c.forward ?? '+z') + 1) % WAYS.length]; })),
-    one('biped', 'char', 'Людина чи двоногий', 'Дві ноги, дві руки, голова'), one('creature', 'creature', 'Істота', 'Чотири лапи, вісім, крила або зовсім без ніг'));
+  return h('div', { cls: 'r' }, h('span', { cls: 'grow' }, now === 'creature' ? t('Creature') : t('Person or other biped')),
+    now === 'creature' && tool('rerun', t('Turn the model'), t('The creature should face you in the left picture'), () => change((c) => { c.forward = WAYS[(WAYS.indexOf(c.forward ?? '+z') + 1) % WAYS.length]; })),
+    one('biped', 'char', t('Person or other biped'), t('Two legs, two arms and a head')), one('creature', 'creature', t('Creature'), t('Four legs, eight, wings, or no legs at all')));
 }
 
 function build(found) {
   return [
-    h('h2', { cls: found.limbs.length ? 'good' : 'warn', role: 'status' }, found.limbs.length ? 'З чого складається' : 'Частини тіла не знайдено'),
-    found.limbs.map((limb) => h('div', { cls: 'r', 'data-tip': limb.joints.join(', ') }, h('span', { cls: 'grow' }, limb.name === 'spine' ? 'Спина' : part(limb.name)), h('span', { cls: 'm' }, LIMBS[limb.kind]))),
+    h('h2', { cls: found.limbs.length ? 'good' : 'warn', role: 'status' }, found.limbs.length ? t('What it is made of') : t('No body parts found')),
+    found.limbs.map((limb) => h('div', { cls: 'r', 'data-tip': limb.joints.join(', ') }, h('span', { cls: 'grow' }, limb.name === 'spine' ? t('Spine') : part(limb.name)), h('span', { cls: 'm' }, LIMBS[limb.kind]))),
   ];
 }
 
@@ -162,7 +163,7 @@ function pieces(found) {
   return found.parts.map((p, i) => h('div', { cls: 'r' },
     h('input', { type: 'checkbox', id: `piece-${i}`, checked: !c.hide.includes(p.name), onchange: () => toggle(p.name) }),
     h('label', { for: `piece-${i}`, cls: 'grow' }, p.name),
-    p.held === 'r' && h('button', { type: 'button', cls: `o ${c.weapon === p.name ? 'lit' : ''}`, 'aria-pressed': c.weapon === p.name, 'data-tip': 'Цим персонаж б’є', onclick: () => arm(p.name) }, 'Зброя')));
+    p.held === 'r' && h('button', { type: 'button', cls: `o ${c.weapon === p.name ? 'lit' : ''}`, 'aria-pressed': c.weapon === p.name, 'data-tip': t('The character strikes with it'), onclick: () => arm(p.name) }, t('Weapon'))));
 }
 
 /** Draws the screen. Nothing is shown when no model is chosen. */
@@ -171,31 +172,31 @@ export function draw() {
   if (!M) return fill(place);
   const leave = () => { M = null; done(null); };
   if (M.rig) {
-    return fill(place, h('main', { cls: M.rig.busy ? 'busy' : '' }, M.rig.main()), h('aside', { 'aria-label': 'Скелет' }, M.rig.side(leave)));
+    return fill(place, h('main', { cls: M.rig.busy ? 'busy' : '' }, M.rig.main()), h('aside', { 'aria-label': t('Skeleton') }, M.rig.side(leave)));
   }
   const { found, character } = M;
   const lost = found?.roles.filter((r) => !r.node && !r.optional) ?? [];
   const known = found?.roles.filter((r) => r.node || r.optional) ?? [];
   const tall = found && found.height * (character.scale ?? 1);
-  const metres = tall?.toLocaleString('uk', { maximumFractionDigits: 2 });
+  const metres = tall?.toLocaleString(lang, { maximumFractionDigits: 2 });
   const wasOpen = $('all-bones')?.open;
   // A chair or a sword may have joints too. Asking for every bone of a person would make no sense there.
   const strange = lost.length > known.length;
   const picture = found?.picture
-    ? h('img', { src: found.picture, alt: 'Модель спереду і збоку' })
-    : h('p', { cls: 'm' }, M.busy || (lost.length && !strange ? 'Модель з’явиться, щойно знайдуться всі кістки.' : ''));
+    ? h('img', { src: found.picture, alt: t('The model from the front and the side') })
+    : h('p', { cls: 'm' }, M.busy || (lost.length && !strange ? t('The model appears as soon as every bone is found.') : ''));
   fill(place,
     h('main', { cls: M.busy ? 'busy' : '' }, picture),
-    h('aside', { 'aria-label': 'Модель' },
+    h('aside', { 'aria-label': t('Model') },
       M.fresh && [
-        h('label', { for: 'model-name', cls: 'm' }, 'Ім’я'),
+        h('label', { for: 'model-name', cls: 'm' }, t('Name')),
         h('input', { id: 'model-name', cls: 'f', value: M.name, onchange: async (e) => {
           M.name = e.target.value.replace(/[\\/:*?"<>|.]+/g, ' ').trim() || M.name;
           M.folder = await invoke('new_place', { name: M.name, inside: M.inside });
           draw();
         } }),
         h('div', { cls: 'r' }, h('span', { cls: 'grow m path', 'data-tip': M.folder }, M.folder),
-          h('button', { type: 'button', cls: 'i', 'aria-label': 'Змінити папку', 'data-tip': 'Де лежатиме персонаж', onclick: async () => {
+          h('button', { type: 'button', cls: 'i', 'aria-label': t('Change the folder'), 'data-tip': t('Where the character will be kept'), onclick: async () => {
             const inside = await invoke('choose_place');
             if (!inside) return;
             M.inside = inside;
@@ -205,29 +206,29 @@ export function draw() {
       ],
       M.moves?.count > 0 && M.moves.kind === (character.kind ?? 'biped') && h('div', { cls: 'r' },
         h('input', { type: 'checkbox', id: 'carry', checked: M.carry, onchange: (e) => { M.carry = e.target.checked; } }),
-        h('label', { for: 'carry', cls: 'grow' }, `Перенести рухи з «${M.moves.name}»: ${M.moves.count}`),
-        sign('info', 'Перенести рухи', 'm', 'Кроки підженуться під довжину ніг, і всі тести пройдуть знову. Старий персонаж лишиться як був.')),
-      M.carry && found && M.moves?.count > 0 && M.moves.kind !== (character.kind ?? 'biped') && h('p', { cls: 'warn' }, `Рухи з «${M.moves.name}» сюди не перейдуть: у цього персонажа інша будова тіла.`),
-      M.swap && h('div', { cls: 'r' }, h('span', { cls: 'grow' }, 'Інший персонаж із цими рухами'), tool('swap', 'Замінити персонажа', 'Обери модель, і всі рухи перейдуть на неї', M.swap)),
+        h('label', { for: 'carry', cls: 'grow' }, t('Bring over the clips of “{name}”: {n}', { name: M.moves.name, n: M.moves.count })),
+        sign('info', t('Bring over the clips'), 'm', t('Steps are fitted to the length of the legs, and all tests run again. The old character stays as it was.'))),
+      M.carry && found && M.moves?.count > 0 && M.moves.kind !== (character.kind ?? 'biped') && h('p', { cls: 'warn' }, t('The clips of “{name}” cannot come along: this character has another build.', { name: M.moves.name })),
+      M.swap && h('div', { cls: 'r' }, h('span', { cls: 'grow' }, t('Another character with these clips')), tool('swap', t('Swap the character'), t('Choose a model, and all clips move to it'), M.swap)),
       M.error && h('p', { cls: 'warn', role: 'alert' }, M.error),
       found && kinds(found),
       found && character.kind === 'creature' && build(found),
       found && character.kind !== 'creature' && [
-        h('h2', { cls: lost.length ? 'warn' : 'good', role: 'status' }, strange ? 'Не схоже на двоногого персонажа' : lost.length ? `Не знайдено кісток: ${lost.length}` : 'Усі кістки знайдено'),
+        h('h2', { cls: lost.length ? 'warn' : 'good', role: 'status' }, strange ? t('This does not look like a biped') : lost.length ? t('Bones not found: {n}', { n: lost.length }) : t('All bones found')),
         !strange && lost.map((r) => boneRow(r, found.joints)),
-        h('details', { id: 'all-bones', open: wasOpen }, h('summary', {}, strange ? 'Вказати кістки самому' : 'Кістки'), (strange ? found.roles : known).map((r) => boneRow(r, found.joints))),
+        h('details', { id: 'all-bones', open: wasOpen }, h('summary', {}, strange ? t('Name the bones yourself') : t('Bones')), (strange ? found.roles : known).map((r) => boneRow(r, found.joints))),
       ],
       found && [
-        h('h2', {}, 'Що показувати'), pieces(found),
-        h('h2', {}, 'Зріст'),
-        h('div', { cls: 'r' }, h('span', { cls: `grow ${tall > 10 || tall < 0.1 ? 'warn' : ''}` }, `${metres} м`),
-          h('label', { for: 'model-scale', cls: 'm' }, 'масштаб'),
+        h('h2', {}, t('What to show')), pieces(found),
+        h('h2', {}, t('Height')),
+        h('div', { cls: 'r' }, h('span', { cls: `grow ${tall > 10 || tall < 0.1 ? 'warn' : ''}` }, t('{n} m', { n: metres })),
+          h('label', { for: 'model-scale', cls: 'm' }, t('scale')),
           h('input', { id: 'model-scale', cls: 'f', style: { width: '90px' }, value: String(character.scale ?? 1), onchange: (e) => {
             const scale = Number(e.target.value.replace(',', '.'));
             if (scale > 0) change((c) => { c.scale = scale === 1 ? null : scale; });
           } })),
       ],
       h('div', { cls: 'buttons end' },
-        h('button', { type: 'button', cls: 'b', onclick: leave }, 'Скасувати'),
-        h('button', { type: 'button', cls: 'b p', disabled: !found?.complete || !!M.busy || !!M.error || (!M.fresh && !M.changed), onclick: save }, M.fresh ? 'Створити' : 'Зберегти'))));
+        h('button', { type: 'button', cls: 'b', onclick: leave }, t('Cancel')),
+        h('button', { type: 'button', cls: 'b p', disabled: !found?.complete || !!M.busy || !!M.error || (!M.fresh && !M.changed), onclick: save }, M.fresh ? t('Create') : t('Save')))));
 }
