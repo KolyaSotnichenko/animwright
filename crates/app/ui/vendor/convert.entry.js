@@ -11,6 +11,9 @@ export async function fbxToGlb(data) {
   let waiting = false;
   manager.onStart = () => { waiting = true; };
   const model = new FBXLoader(manager).parse(data, '');
+  let solid = false;
+  model.traverse((node) => { solid ||= node.isMesh; });
+  if (!solid) throw new Error('the file has no mesh');
   if (waiting) await Promise.race([pictures, new Promise((resolve) => setTimeout(resolve, 15000))]);
   model.traverse((node) => {
     // A picture that is not in the file cannot be written, and would stop the whole model.

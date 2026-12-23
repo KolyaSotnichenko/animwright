@@ -215,6 +215,10 @@ pixel = true
 
 In "all frames before" and "after" what stands still must be sharp. An even background is removed; `clear_background = false` keeps it.
 
+## Another character
+
+`aviato carry <character.toml> <other/character.toml>` takes the whole set to another character of the same kind. Steps are fitted to the new legs and every clip is checked. Fix only the clips that fail there, and look at the rest once: another body can pass every check and still look wrong.
+
 ## Common mistakes
 
 - **Foot slides:** its `foot_*` or the yaw in `foot_*_turn` differs between keys while it stands. To step, key the foot in the air (`up` about 0.06) between the two places.

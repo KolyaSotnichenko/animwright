@@ -5,6 +5,7 @@
 
 pub mod adopt;
 pub mod biped;
+pub mod carry;
 pub mod check;
 pub mod clip;
 pub mod export;
