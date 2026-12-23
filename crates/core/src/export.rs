@@ -1,6 +1,6 @@
 //! Writes motion as animated GLB files on the model's own skeleton.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use glam::{DMat3, DMat4, DQuat, DVec3};
 use serde_json::{Map, Value, json};
@@ -73,10 +73,11 @@ impl Exporter {
 
         attach(&mut json, &mut blob, &document, &skeleton, &character.hide);
         for mesh in character.cloth.iter().filter_map(|c| c.mesh.as_ref()) {
-            tie_mesh(&mut json, &mut blob, &skeleton, &rig, &added, mesh)?;
+            tie_mesh(&mut json, &mut blob, &skeleton, &rig, mesh)?;
         }
         let new_place = drop_hidden(&mut json, &character.hide, &skeleton);
         let blob = drop_unused(&mut json, &blob);
+        own_names(&mut json, order.iter().map(|i| new_place[i]));
         let joints = order
             .iter()
             .map(|&i| {
@@ -108,6 +109,29 @@ impl Exporter {
     /// Every joint with its parent, parents first.
     pub fn joints(&self) -> impl Iterator<Item = (&str, Option<&str>)> {
         self.joints.iter().map(|j| (j.name.as_str(), j.parent.map(|p| self.joints[p].name.as_str())))
+    }
+
+    /// The name of a bone's joint in the written files. It is not always that in the model, because
+    /// there two joints may share one.
+    pub fn joint_name(&self, bone: Bone) -> Option<&str> {
+        self.joints.iter().find(|j| j.bone == Some(bone)).map(|j| j.name.as_str())
+    }
+
+    /// The corners of the box around the model at rest.
+    pub fn bounds(&self) -> [DVec3; 2] {
+        let mut out = [DVec3::INFINITY, DVec3::NEG_INFINITY];
+        let shown = self.document["nodes"].as_array().into_iter().flatten().filter(|n| n.get("skin").is_some());
+        for mesh in shown.filter_map(|n| n["mesh"].as_u64()) {
+            for part in self.document["meshes"][mesh as usize]["primitives"].as_array().into_iter().flatten() {
+                let positions = part["attributes"]["POSITION"].as_u64().unwrap_or(0) as usize;
+                for corner in ["min", "max"] {
+                    let at = |i: usize| self.document["accessors"][positions][corner][i].as_f64().unwrap_or(0.0);
+                    let place = DVec3::new(at(0), -at(2), at(1));
+                    out = [out[0].min(place), out[1].max(place)];
+                }
+            }
+        }
+        out
     }
 
     /// The model alone, at rest.
@@ -277,15 +301,8 @@ fn add_bones(json: &mut Value, skeleton: &mut Skeleton, rig: &Rig) -> Vec<(Bone,
     out
 }
 
-/// Ties a mesh to the bones that were made for it, in the skin that it has already.
-fn tie_mesh(
-    json: &mut Value,
-    blob: &mut Vec<u8>,
-    skeleton: &Skeleton,
-    rig: &Rig,
-    made: &[(Bone, usize)],
-    name: &str,
-) -> Result<()> {
+/// Ties a mesh to the bones that were made for it.
+fn tie_mesh(json: &mut Value, blob: &mut Vec<u8>, skeleton: &Skeleton, rig: &Rig, name: &str) -> Result<()> {
     let missing = || Error::Invalid(format!("cannot tie \"{name}\" to the bones of its cloth"));
     let nodes = json["nodes"].as_array().ok_or_else(missing)?;
     let node = nodes.iter().find(|n| n["name"] == name && n.get("mesh").is_some() && n.get("skin").is_some());
@@ -293,24 +310,13 @@ fn tie_mesh(
     let index = |field: &str| node[field].as_u64().map(|i| i as usize).ok_or_else(missing);
     let (mesh, skin) = (index("mesh")?, index("skin")?);
 
-    let mut joints: Vec<usize> = json["skins"][skin]["joints"]
+    let joints: Vec<usize> = json["skins"][skin]["joints"]
         .as_array()
-        .ok_or_else(missing)?
-        .iter()
+        .into_iter()
+        .flatten()
         .filter_map(Value::as_u64)
         .map(|i| i as usize)
         .collect();
-    let new: Vec<usize> = made.iter().map(|(_, node)| *node).filter(|n| !joints.contains(n)).collect();
-    if !new.is_empty() {
-        joints.extend(new);
-        // Written anew for all joints, from the same rest pose that the nodes have.
-        let place = skeleton.skins[skin];
-        let inverse: Vec<f32> =
-            joints.iter().flat_map(|j| (skeleton.rest[*j].inverse() * place).as_mat4().to_cols_array()).collect();
-        json["skins"][skin]["inverseBindMatrices"] =
-            json!(add(json, blob, &bytes(&inverse), FLOAT, "MAT4", joints.len()));
-        json["skins"][skin]["joints"] = json!(joints);
-    }
 
     let vertices = rig.mesh.parts.iter().find(|p| p.node == name).map(|p| p.vertices.clone()).ok_or_else(missing)?;
     let mut rest = &rig.mesh.vertices[vertices];
@@ -341,6 +347,24 @@ fn tie_mesh(
         }
     }
     Ok(())
+}
+
+/// Engines find joints by name, so each needs its own.
+fn own_names(json: &mut Value, joints: impl Iterator<Item = usize>) {
+    let joints: Vec<usize> = joints.collect();
+    let name = |json: &Value, i: usize| json["nodes"][i]["name"].as_str().unwrap_or("joint").to_owned();
+    let given: BTreeSet<String> = joints.iter().map(|i| plain(&name(json, *i))).collect();
+    let mut taken = BTreeSet::new();
+    for joint in joints {
+        let old = name(json, joint);
+        if !taken.insert(plain(&old)) {
+            let free =
+                (2..).map(|n| format!("{old}_{n}")).find(|n| !given.contains(&plain(n)) && taken.insert(plain(n)));
+            json["nodes"][joint]["name"] = json!(free);
+        } else if json["nodes"][joint].get("name").is_none() {
+            json["nodes"][joint]["name"] = json!(old);
+        }
+    }
 }
 
 fn faces(json: &Value, rig: &Rig) -> Vec<(usize, Vec<Option<usize>>)> {
@@ -603,6 +627,45 @@ mod tests {
                     assert!(off < 1e-3, "{name}, frame {i}: {} is off by {off}", bone.name);
                 }
             }
+        }
+    }
+
+    #[test]
+    fn every_model_becomes_one_mesh_on_one_skeleton_in_its_rest_pose() {
+        for name in ["digger", "dragon", "eagle", "fridge", "human", "piranha", "snake", "spider", "turret", "wolf"] {
+            let file = format!("{}/../../examples/{name}/character.toml", env!("CARGO_MANIFEST_DIR"));
+            let (character, rig) = Character::load(file.as_ref()).unwrap();
+            let exporter = Exporter::new(&std::fs::read(&character.model).unwrap(), &character).unwrap();
+            let bytes = exporter.character();
+            let document = gltf::Gltf::from_slice(&bytes).unwrap().document;
+            assert_eq!(document.skins().count(), 1, "{name}");
+            assert!(document.nodes().all(|n| n.mesh().is_none() || n.skin().is_some()), "{name}");
+
+            let joints: Vec<_> = document.skins().next().unwrap().joints().collect();
+            let names: BTreeSet<_> = joints.iter().map(|j| plain(j.name().unwrap())).collect();
+            assert_eq!(names.len(), joints.len(), "{name}");
+            let parent = |i: usize| document.nodes().find(|n| n.children().any(|c| c.index() == i)).map(|n| n.index());
+            let holders: BTreeSet<_> = joints
+                .iter()
+                .map(|j| j.index())
+                .filter(|j| {
+                    let mut above = std::iter::successors(parent(*j), |i| parent(*i));
+                    !above.any(|p| joints.iter().any(|j| j.index() == p))
+                })
+                .map(parent)
+                .collect();
+            assert_eq!(holders.len(), 1, "{name}");
+
+            // The skin leaves the vertices where the engine has them.
+            let near = |a: DVec3, b: DVec3| a.distance(b) < 1e-4 * rig.height.max(1.0);
+            let shown = vertices(&bytes, 0);
+            let box_of = |all: &mut dyn Iterator<Item = DVec3>| {
+                all.fold([DVec3::INFINITY, DVec3::NEG_INFINITY], |b, v| [b[0].min(v), b[1].max(v)])
+            };
+            let (now, want) = (box_of(&mut shown.iter().copied()), exporter.bounds());
+            assert!(near(now[0], want[0]) && near(now[1], want[1]), "{name}: {now:?}, not {want:?}");
+            let own = box_of(&mut rig.mesh.vertices.iter().map(|v| v.position));
+            assert!(near(now[0], own[0]) && near(now[1], own[1]), "{name}: {now:?}, not {own:?}");
         }
     }
 
