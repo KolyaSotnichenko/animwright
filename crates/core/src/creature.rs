@@ -54,6 +54,8 @@ const FOLD: f64 = 0.5;
 const SHUT: f64 = 2.7;
 /// A leg keeps this much of its bend, so that it does not lock with a jerk.
 const LOOSE: f64 = 0.04;
+/// A joint bent less than this at rest, in radians, is close to straight.
+const STRAIGHT: f64 = 0.3;
 
 pub(crate) fn plan(
     anatomy: &Anatomy,
@@ -316,15 +318,19 @@ fn curl_share(i: usize, count: usize) -> f64 {
 fn reach(leg: &Part, carrier: DMat3, target: DVec3, knee: f64) -> (Vec<DMat3>, f64) {
     let points: Vec<DVec3> = leg.pivots.iter().copied().chain([leg.end]).collect();
     let steps: Vec<DVec3> = points.windows(2).map(|w| w[1] - w[0]).collect();
-    let forward = if leg.pivots[0].y <= 0.0 { 1.0 } else { -1.0 };
-    let bends: Vec<(DVec3, f64)> = steps
+    let elbow = if leg.name.contains("front") { 1.0 } else { -1.0 };
+    let bends: Vec<(DVec3, DVec3, f64)> = steps
         .windows(2)
         .enumerate()
         .map(|(i, w)| {
             let angle = w[0].angle_between(w[1]);
-            // A perfectly straight leg folds like an animal's: the front elbow back, the hind knee forward.
-            let usual = DVec3::X * forward * if i % 2 == 0 { -1.0 } else { 1.0 };
-            (w[0].cross(w[1]).normalize_or(usual), if angle.is_finite() { angle } else { 0.0 })
+            let angle = if angle.is_finite() { angle } else { 0.0 };
+            // A straight leg folds like an animal's: the front elbow back, any other knee forward. The
+            // slight bend that it may have at rest says nothing about the way.
+            let usual = DVec3::X * elbow * if i % 2 == 0 { -1.0 } else { 1.0 };
+            let own = w[0].cross(w[1]).normalize_or(usual);
+            let folds = usual.lerp(own, (angle / STRAIGHT).min(1.0)).normalize_or(own);
+            (own, folds, angle)
         })
         .collect();
     // 0 is straight, 1 is as at rest, more is folded.
@@ -332,16 +338,16 @@ fn reach(leg: &Part, carrier: DMat3, target: DVec3, knee: f64) -> (Vec<DMat3>, f
         let mut turned = DMat3::IDENTITY;
         let mut end = steps[0];
         let mut turns = vec![turned];
-        for (step, (axis, angle)) in steps[1..].iter().zip(&bends) {
+        for (step, (own, folds, angle)) in steps[1..].iter().zip(&bends) {
             let by = if fold <= 1.0 { angle * fold } else { (angle + (fold - 1.0) * angle.max(FOLD)).min(SHUT) };
-            turned *= DMat3::from_axis_angle(*axis, by - angle);
+            turned *= DMat3::from_axis_angle(if fold <= 1.0 { *own } else { *folds }, by - angle);
             turns.push(turned);
             end += turned * *step;
         }
         (turns, end)
     };
     let distance = target.length();
-    let (mut open, mut shut) = (LOOSE, 1.0 + SHUT / FOLD);
+    let (mut open, mut shut) = if distance < shape(1.0).1.length() { (1.0, 1.0 + SHUT / FOLD) } else { (LOOSE, 1.0) };
     if shape(open).1.length() <= distance {
         shut = open;
     } else if shape(shut).1.length() >= distance {

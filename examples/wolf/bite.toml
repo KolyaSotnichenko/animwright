@@ -33,7 +33,7 @@ frame = 8
 pose = "stance"
 phase = "wind-up"
 [key.set]
-body = [0, -0.55, -0.55]
+body = [0, -0.5, -0.42]
 body_turn = [5, 0, 0]
 spine = [-4, 0, 0]
 neck = [-14, 0, 0]

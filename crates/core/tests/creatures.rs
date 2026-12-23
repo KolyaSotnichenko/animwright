@@ -206,3 +206,25 @@ fn a_walk_goes_along_to_a_smaller_animal() {
     let (a, b) = (at(&cub, &small, 5, "body"), at(&wolf, &large, 5, "body"));
     assert!(a.distance(b * 0.25) < 1e-3 * wolf.height, "{a} {b}");
 }
+
+#[test]
+fn a_foot_with_toes_stays_flat_and_knees_bend_forward() {
+    // A person read as a creature, because it has a flat foot, toes and straight legs.
+    let mut character = Character::load(&folder("knight").join("character.toml")).unwrap().0;
+    (character.kind, character.weapon) = (Kind::Creature, None);
+    let rig = Rig::from_glb(&std::fs::read(&character.model).unwrap(), &character).unwrap();
+    let motion = posed(&rig, "[[key]]\nframe = 0\n[key.set]\nbody = [0, 0, -0.12]");
+    let rest = Motion::at_rest(&rig);
+    let bone = |node: &str| rig.bones.iter().find(|b| b.node.as_deref() == Some(node)).unwrap().bone;
+    for side in ["l", "r"] {
+        for part in ["foot", "toes"] {
+            let bone = bone(&format!("{part}.{side}"));
+            let (now, then) = (&motion.frames[0].bones[&bone], &rest.frames[0].bones[&bone]);
+            assert!(now.position.distance(then.position) < 1e-3, "{part}.{side}");
+            assert!((now.turn.x_axis - then.turn.x_axis).length() < 1e-6, "{part}.{side}");
+        }
+        let knee = bone(&format!("lowerleg.{side}"));
+        let moved = motion.frames[0].bones[&knee].position - rest.frames[0].bones[&knee].position;
+        assert!(moved.y < -0.05 && moved.x.abs() < 0.01, "{moved}");
+    }
+}
