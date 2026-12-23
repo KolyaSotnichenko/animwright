@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>{title} | %VITE_NAME%</title>
+<meta name="description" content="{description}">
+<link rel="canonical" href="%VITE_URL%{path}">
+<meta name="theme-color" content="#0b0b0c">
+<meta name="color-scheme" content="dark">
+<meta property="og:type" content="article">
+<meta property="og:title" content="{title}">
+<meta property="og:description" content="{description}">
+<meta property="og:url" content="%VITE_URL%{path}">
+<meta property="og:site_name" content="%VITE_NAME%">
+<meta property="og:image" content="%VITE_URL%/social.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/src/style.css">
+<!-- data -->
+</head>
+<body class="guide">
+<svg hidden>
+  <symbol id="mark" viewBox="70 70 372 338"><path d="M256 84L428 256L352 332L256 236L160 332L84 256Z" fill="currentColor" stroke="currentColor" stroke-width="14" stroke-linejoin="round"/><path d="M256 298L304 346L256 394L208 346Z" fill="var(--hot)" stroke="var(--hot)" stroke-width="6" stroke-linejoin="round"/></symbol>
+</svg>
+<header class="solid">
+  <a class="brand" href="/"><svg aria-hidden="true"><use href="#mark"/></svg>%VITE_NAME%</a>
+  <nav aria-label="Page">
+    <a href="/#write">How it works</a>
+    <a href="/#cast">Examples</a>
+    <a href="/#guides">Guides</a>
+    <a href="https://github.com/%VITE_REPO%">GitHub</a>
+  </nav>
+  <a class="button small" href="/#download">Download</a>
+</header>
+<main class="wrap">
+  <article>
+    <h1>{title}</h1>
+    <!-- body -->
+  </article>
+  <section class="guides" aria-label="More guides">
+    <h2>More guides</h2>
+    <ul>
+    <!-- more -->
+    </ul>
+  </section>
+</main>
+<footer>
+  <div class="wrap">
+    <a class="brand" href="/"><svg aria-hidden="true"><use href="#mark"/></svg>%VITE_NAME%</a>
+    <nav aria-label="Project">
+      <a href="https://github.com/%VITE_REPO%">Source code</a>
+      <a href="https://github.com/%VITE_REPO%/releases">All versions</a>
+      <a href="https://github.com/%VITE_REPO%/issues">Report a problem</a>
+      <a href="https://github.com/%VITE_REPO%/blob/main/LICENSE">License</a>
+    </nav>
+  </div>
+</footer>
+</body>
+</html>
