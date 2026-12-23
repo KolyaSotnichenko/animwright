@@ -170,7 +170,7 @@ export async function film() {
     // The camera. On a phone the row of poses passes by, because it doesn't fit.
     sx = mix(sx, px, k * .4); sy = mix(sy, py, k * .4);
     const turn = clock / LAST * .16;
-    const heroShot = tall ? { yaw: -.42, pitch: .06, far: 10, x: -.03, y: .235, at: [0, .95, 0] } : { yaw: -.44 + turn, pitch: .05, far: mix(5.9, 5.2, clamp((wide - 1.2) / .8)), x: .2, y: .035, at: [.1, .98, 0] };
+    const heroShot = tall ? { yaw: -.42, pitch: .06, far: 10, x: -.03, y: .235, at: [0, .95, 0] } : { yaw: -.44 + turn, pitch: .05, far: mix(5.9, 5.2, clamp((wide - 1.2) / .8)), x: mix(.27, .2, clamp((wide - 1.25) / .35)), y: .035, at: [.1, .98, 0] };
     const writeShot = tall ? { yaw: -.6, pitch: .1, far: 10.6, x: 0, y: .25, at: [0, .95, 0] } : { yaw: mix(-.75, -.2, soft.write), pitch: .09, far: 6.2, x: .19, y: .03, at: [0, .95, 0] };
     const span = GAP * (KEYS.length - 1) + 2.1, middle = (KEYS.length - 1) / 2 - MAIN;
     const seeShot = tall

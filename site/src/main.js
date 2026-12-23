@@ -40,12 +40,18 @@ if (here === 'phone') {
   });
 }
 
-// The links always lead to the newest release. GitHub is asked only for its number.
+// The links lead to the newest release by the names in .env. GitHub knows its number, and its files if their names have changed.
 fetch(`https://api.github.com/repos/${REPO}/releases/latest`).then((r) => (r.ok ? r.json() : null)).then((release) => {
   if (!release?.tag_name) return;
   const version = release.tag_name.replace(/^v/, '');
   $('[data-version]').textContent = `Version ${version}, early.`;
   $('[data-release]').textContent = `Version ${version} for Mac, Windows and Linux. Free, GPL-3.0.`;
+  for (const [name, end] of [['mac', '-Mac.dmg'], ['windows', '-Windows.exe'], ['linux', '-Linux.deb']]) {
+    const file = release.assets?.find((a) => a.name.endsWith(end))?.browser_download_url;
+    if (!file?.startsWith('https://github.com/')) continue;
+    $(`[data-system="${name}"] .button`).href = file;
+    if (name === here) $$('[data-download]').forEach((a) => { a.href = file; });
+  }
 }).catch(() => {});
 
 $('#copy').addEventListener('click', async (e) => {

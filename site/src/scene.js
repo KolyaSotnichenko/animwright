@@ -95,8 +95,8 @@ export function studio(canvas) {
       id = requestAnimationFrame(step);
       const past = last ? (now - last) / 1000 : 1 / 60;
       last = now;
-      if (past < .2) slow = mix(slow, past > .024 ? 1 : 0, .03);
-      if (slow > .7 && ratio > 1) { ratio = Math.max(1, ratio - .35); slow = 0; fit(); }
+      if (past < .4) slow = mix(slow, past > .024 ? 1 : 0, .03);
+      if (slow > .7 && ratio > .75) { ratio = Math.max(.75, ratio - .35); slow = 0; fit(); }
       draw(Math.min(past, .05), now / 1000);
       renderer.render(scene, camera);
     };

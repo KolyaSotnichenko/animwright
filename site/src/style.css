@@ -237,6 +237,10 @@ footer p { grid-column: 1 / -1; font-size: 14px; max-width: 68em; color: #8e8e96
   footer .wrap { grid-template-columns: minmax(0, 1fr); }
   footer nav { justify-content: flex-start; }
 }
+@media (min-width: 861px) and (max-aspect-ratio: 3/2) {
+  .hero h1 { font-size: clamp(42px, 5vw, 80px); }
+  .hero > p { max-width: 25em; }
+}
 @media (max-width: 860px) and (max-height: 700px) {
   .hero > p:not(.fine) { font-size: 15.5px; line-height: 1.45; }
   .hero h1 { font-size: 34px; }
