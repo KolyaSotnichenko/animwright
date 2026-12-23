@@ -67,7 +67,7 @@ pub fn overview(
                 label.push_str(&format!(" {phase}"));
             }
             if column == 0 {
-                label.push_str(&format!(" [{}{}]", view.name(), if index > 1 { ", every frame" } else { "" }));
+                label.push_str(&format!(" [{}{}]", view.name(), if index > 1 { ", all" } else { "" }));
             }
             let fastest = report.fastest.is_some_and(|f| f.0 == *frame);
             text(&mut sheet, x, y + 5, 1, if fastest { PATH } else { INK }, &shorten(&label, CELL / LETTER));

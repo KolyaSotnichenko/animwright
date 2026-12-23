@@ -60,7 +60,7 @@ phase = "hit"
 chest = [10, 20, 4]
 ```
 
-A key without `pose` sets only the channels under `[key.set]`; the others keep moving between their own keys.
+A pose is the whole body: a channel that it leaves out is at rest there (arms down, feet on the ground). A key without `pose` sets only the channels under `[key.set]`; the others keep moving between their own keys.
 
 ## Channels
 
@@ -99,5 +99,6 @@ channels = ["hips_turn.yaw", "chest.yaw"]
 - **Foot slides:** its `foot_*` or the yaw in `foot_*_turn` differs between keys while it stands. To step, key the foot in the air (`up` about 0.06) between the two places.
 - **Out of reach:** lower the hips, move them towards the foot, or shorten the step.
 - **Limb snaps round:** two keys are too far apart in too few frames. Add a frame or a key on the way.
+- **Jump or step in the air:** `foot_*` is measured from the ground, not from the hips, so raise the feet together with the hips. On landing, put the feet down first and let the hips sink after them.
 - **Strike has no force:** the hips should lead, then the chest, then the arm, and the body must move into the blow.
 - **Fall looks weightless:** speed up towards the ground, land part by part, and leave the weapon and limbs lying on the ground.

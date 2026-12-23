@@ -1,0 +1,92 @@
+name = "jump"
+frames = 26
+fps = 24
+
+[lag]
+arm_l = 1.0
+arm_r = 0.7
+head = 0.7
+weapon = 1.2
+
+[pose.stand]
+hips = [0, 0, -0.04]
+spine = [3, 0, 0]
+arm_r = [-0.45, 0.15, -0.85]
+arm_l = [0.45, 0.15, -0.85]
+reach_r = 0.85
+reach_l = 0.85
+weapon = [-0.1, 0.9, 0.3]
+
+[pose.crouch]
+hips = [0, -0.06, -0.16]
+hips_turn = [14, 0, 0]
+spine = [12, 0, 0]
+chest = [8, 0, 0]
+head = [-22, 0, 0]
+arm_r = [-0.45, -0.7, -0.6]
+arm_l = [0.45, -0.7, -0.6]
+reach_r = 0.95
+reach_l = 0.95
+weapon = [-0.1, 0.9, 0.45]
+
+[pose.air]
+hips = [0, 0, 0.42]
+spine = [-4, 0, 0]
+head = [6, 0, 0]
+arm_r = [-0.75, 0.45, 0.45]
+arm_l = [0.75, 0.45, 0.45]
+reach_r = 0.9
+reach_l = 0.9
+weapon = [-0.1, 0.7, 0.7]
+foot_r = [0, -0.06, 0.56]
+foot_l = [0, 0.05, 0.58]
+foot_r_turn = [25, 0]
+foot_l_turn = [15, 0]
+
+[[key]]
+frame = 0
+pose = "stand"
+phase = "ready"
+
+[[key]]
+frame = 6
+pose = "crouch"
+phase = "crouch"
+
+[[key]]
+frame = 9
+pose = "stand"
+phase = "takeoff"
+[key.set]
+hips = [0, 0.01, 0.045]
+arm_r = [-0.6, 0.5, 0.1]
+arm_l = [0.6, 0.5, 0.1]
+foot_r_turn = [35, 0]
+foot_l_turn = [35, 0]
+
+[[key]]
+frame = 13
+pose = "air"
+phase = "top"
+
+[[key]]
+frame = 17
+pose = "stand"
+phase = "contact"
+[key.set]
+hips = [0, 0, -0.02]
+arm_r = [-0.75, 0.3, 0.0]
+arm_l = [0.75, 0.3, 0.0]
+
+[[key]]
+frame = 19
+pose = "crouch"
+phase = "land"
+[key.set]
+arm_r = [-0.7, 0.2, -0.6]
+arm_l = [0.7, 0.2, -0.6]
+
+[[key]]
+frame = 26
+pose = "stand"
+phase = "ready"

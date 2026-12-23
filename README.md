@@ -36,7 +36,7 @@ The agent gets five tools: `guide`, `rig`, `look`, `check` and `vary`. `look` an
 - `crates/core`: reads a GLB, solves a clip into bone placements, checks it against its requirements.
 - `crates/view`: draws the frame sheets on the processor, without a graphics card.
 - `crates/cli`: the `aviato` command. Run it without arguments for help.
-- `examples/knight`: the KayKit Knight (CC0) and the five clips from the first trial.
+- `examples/knight`: the KayKit Knight (CC0) and its clips: the five from the first trial and a jump.
 
 ## Clip format
 

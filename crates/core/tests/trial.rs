@@ -111,7 +111,7 @@ fn mistakes_in_a_clip_are_explained() {
 #[test]
 fn every_example_passes_its_checks() {
     let rig = knight();
-    for name in ["idle", "run", "attack", "hit", "death"] {
+    for name in ["idle", "run", "attack", "hit", "death", "jump"] {
         let clip = Clip::load(&example(&format!("{name}.toml"))).unwrap();
         let report = check(&clip, &rig, &solve(&clip, &rig));
         assert!(report.passed(), "{name}: {:?}", report.issues().collect::<Vec<_>>());
@@ -137,4 +137,15 @@ fn variants_pass_differ_and_repeat() {
         let read = Clip::parse(&a.clip.to_toml().unwrap()).unwrap();
         assert!(difference(&a.motion, &solve(&read, &rig)) < 1e-9);
     }
+}
+
+#[test]
+fn a_pose_that_leaves_out_the_feet_stands_on_the_ground() {
+    let clip = Clip::parse(
+        "name = 'hop'\nframes = 10\n[pose.stand]\nhips = [0, 0, -0.04]\n\
+         [pose.air]\nhips = [0, 0, 0.4]\nfoot_r = [0, 0, 0.4]\nfoot_l = [0, 0, 0.4]\n\
+         [[key]]\nframe = 0\npose = 'stand'\n[[key]]\nframe = 5\npose = 'air'\n[[key]]\nframe = 10\npose = 'stand'",
+    )
+    .unwrap();
+    assert_eq!(clip.channel_keys("foot_r"), [(0.0, vec![0.0; 3]), (5.0, vec![0.0, 0.0, 0.4]), (10.0, vec![0.0; 3])]);
 }

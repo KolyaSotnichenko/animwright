@@ -232,13 +232,18 @@ impl Clip {
         Ok(())
     }
 
-    /// Keys of one channel, with the named pose and its overrides merged.
+    /// Keys of one channel, with the named pose and its overrides merged. A named pose is a whole
+    /// pose: a channel that it leaves out is at its default there, not on the way between other keys.
     pub fn channel_keys(&self, name: &str) -> Vec<(f64, Vec<f64>)> {
         self.keys
             .iter()
             .filter_map(|key| {
-                let named = key.pose.as_ref().and_then(|p| self.pose[p].get(name));
-                key.set.get(name).or(named).map(|v| (key.frame, v.to_vec()))
+                if let Some(value) = key.set.get(name) {
+                    return Some((key.frame, value.to_vec()));
+                }
+                let pose = &self.pose[key.pose.as_ref()?];
+                let value = pose.get(name).map(Value::to_vec).or_else(|| channel(name).map(<[f64]>::to_vec))?;
+                Some((key.frame, value))
             })
             .collect()
     }
