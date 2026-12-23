@@ -53,6 +53,8 @@ pub struct Cloth {
     links: Vec<Link>,
     /// Vertices of the cloth to measure, with what they were from the skin at rest.
     skin: Vec<(usize, f64)>,
+    /// Triangles of the cloth, as places in the mesh.
+    faces: Vec<[usize; 3]>,
     body: Vec<Part>,
     /// Distance from the skin that each point keeps.
     margin: f64,
@@ -77,6 +79,15 @@ struct Part {
     center: DVec3,
     radius: f64,
     skin: Vec<(DVec3, DVec3)>,
+}
+
+/// A point of the body that has come out through a triangle of the cloth.
+struct Poke {
+    /// Which part of the body, and which of its points.
+    from: (usize, usize),
+    face: [usize; 3],
+    way: DVec3,
+    far: f64,
 }
 
 /// The skin beside a point of the net, or beside the middle between two, as a flat wall.
@@ -153,6 +164,7 @@ pub(crate) fn build(rig: &mut Rig, made: &Made, chains: Option<&Vec<Vec<Bone>>>)
         stiffness,
         air: made.air.unwrap_or(0.35).clamp(0.0, 1.0),
         skin: Vec::new(),
+        faces: Vec::new(),
         body,
         margin,
     };
@@ -170,6 +182,14 @@ pub(crate) fn build(rig: &mut Rig, made: &Made, chains: Option<&Vec<Vec<Bone>>>)
             (i, cloth.outside(&still, at).map_or(f64::INFINITY, |(d, _, _)| d))
         })
         .collect();
+    let faces = rig.mesh.triangles.iter().map(|t| t.vertices);
+    cloth.faces = faces.filter(|t| t.iter().all(|i| belongs(&rig.mesh.vertices[*i]))).collect();
+    // What sticks out of the cloth in the model itself is meant to.
+    let known: HashSet<(usize, usize)> = cloth.pokes(rig, &still).into_iter().map(|p| p.from).collect();
+    for (i, part) in cloth.body.iter_mut().enumerate() {
+        let mut at = 0..;
+        part.skin.retain(|_| at.next().is_some_and(|k| !known.contains(&(i, k))));
+    }
     Ok(cloth)
 }
 
@@ -685,7 +705,7 @@ impl Cloth {
         }
         frames.par_iter_mut().zip(&mut kept).for_each(|(frame, points)| {
             self.place(points, frame);
-            for _ in 0..3 {
+            for _ in 0..4 {
                 if !self.fit(rig, points, frame) {
                     break;
                 }
@@ -695,11 +715,60 @@ impl Cloth {
         self.calm(frames);
     }
 
+    /// Edges of armour and elbows pass between the vertices of the cloth. They are found from the
+    /// other side: from a point of the body straight inwards, there must be no cloth.
+    fn pokes(&self, rig: &Rig, bones: &HashMap<Bone, Placed>) -> Vec<Poke> {
+        let reach = 0.05 * rig.scale;
+        let mut at: HashMap<usize, DVec3> = HashMap::new();
+        self.faces.iter().flatten().for_each(|i| {
+            at.entry(*i).or_insert_with(|| Self::vertex(rig, bones, *i));
+        });
+        let faces: Vec<([DVec3; 3], DVec3, f64)> = self
+            .faces
+            .iter()
+            .map(|face| {
+                let corners = face.map(|i| at[&i]);
+                let center = (corners[0] + corners[1] + corners[2]) / 3.0;
+                (corners, center, corners.iter().map(|p| p.distance(center)).fold(0.0, f64::max) + reach)
+            })
+            .collect();
+        let mut out = Vec::new();
+        for (i, part) in self.body.iter().enumerate() {
+            let placed = &bones[&part.bone];
+            let middle = placed.position + placed.turn * (part.center - part.joint);
+            let near: Vec<usize> = (0..faces.len())
+                .filter(|f| middle.distance_squared(faces[*f].1) < (part.radius + faces[*f].2).powi(2))
+                .collect();
+            if near.is_empty() {
+                continue;
+            }
+            let along = (part.center - part.joint).normalize_or(DVec3::Z);
+            for (k, (point, normal)) in part.skin.iter().enumerate() {
+                // The lining of a sleeve or a skirt of armour looks inwards, and cloth cannot be there.
+                if normal.dot((*point - part.center).reject_from_normalized(along).normalize_or_zero()) < 0.2 {
+                    continue;
+                }
+                let from = placed.position + placed.turn * (*point - part.joint);
+                let way = placed.turn * *normal;
+                for f in &near {
+                    let (corners, center, round) = &faces[*f];
+                    if from.distance_squared(*center) > round * round {
+                        continue;
+                    }
+                    if let Some(far) = hit(from, -way, corners).filter(|far| *far < reach) {
+                        out.push(Poke { from: (i, k), face: self.faces[*f], way, far });
+                    }
+                }
+            }
+        }
+        out
+    }
+
     /// Where a vertex of the model is in a frame.
-    fn vertex(rig: &Rig, frame: &Frame, i: usize) -> DVec3 {
+    fn vertex(rig: &Rig, bones: &HashMap<Bone, Placed>, i: usize) -> DVec3 {
         let vertex = &rig.mesh.vertices[i];
         let part = |(bone, weight): &(Bone, f64)| {
-            let placed = &frame.bones[bone];
+            let placed = &bones[bone];
             (placed.position + placed.turn * (vertex.position - rig.joints[bone])) * *weight
         };
         vertex.weights.iter().map(part).sum()
@@ -717,21 +786,28 @@ impl Cloth {
             at += line.len();
         }
         let mut moves: HashMap<usize, DVec3> = HashMap::new();
-        for (i, usual) in &self.skin {
-            let Some((high, way, _)) = self.outside(&frame.bones, Self::vertex(rig, frame, *i)) else { continue };
-            let deep = usual.min(0.0) - high;
-            if deep <= self.margin * 0.25 {
-                continue;
-            }
-            for (bone, weight) in &rig.mesh.vertices[*i].weights {
+        let mut push = |vertex: usize, by: DVec3| {
+            for (bone, weight) in &rig.mesh.vertices[vertex].weights {
                 let Some(first) = place.get(bone).filter(|_| *weight > 0.15) else { continue };
                 for end in [*first, first + 1].into_iter().filter(|p| !fixed.contains(p)) {
                     let known = moves.entry(end).or_default();
-                    if deep > known.length() {
-                        *known = way * deep;
+                    if by.length() > known.length() {
+                        *known = by;
                     }
                 }
             }
+        };
+        for (i, usual) in &self.skin {
+            let Some((high, way, _)) = self.outside(&frame.bones, Self::vertex(rig, &frame.bones, *i)) else {
+                continue;
+            };
+            let deep = usual.min(0.0) - high;
+            if deep > self.margin * 0.25 {
+                push(*i, way * deep);
+            }
+        }
+        for poke in self.pokes(rig, &frame.bones) {
+            poke.face.iter().for_each(|i| push(*i, poke.way * (poke.far + self.margin * 0.2)));
         }
         moves.iter().for_each(|(i, by)| points[*i] += *by);
         // Not at the price of a stretched cloth.
@@ -861,7 +937,7 @@ impl Cloth {
             .map(|f| {
                 let mut most: f64 = 0.0;
                 for (i, usual) in &self.skin {
-                    let at = Self::vertex(rig, f, *i);
+                    let at = Self::vertex(rig, &f.bones, *i);
                     if at.z < self.margin * 2.0 {
                         // Pressed between the body and the ground, where nobody sees it.
                         continue;
@@ -872,6 +948,12 @@ impl Cloth {
                         if deep > deepest {
                             (deepest, worst_bone) = (deep, Some(bone));
                         }
+                    }
+                }
+                for poke in self.pokes(rig, &f.bones) {
+                    most = most.max(poke.far);
+                    if poke.far > deepest {
+                        (deepest, worst_bone) = (poke.far, Some(self.body[poke.from.0].bone));
                     }
                 }
                 most
@@ -922,6 +1004,22 @@ fn between(
             )
         })
         .collect()
+}
+
+/// How far along `way` a line from `from` meets the triangle.
+fn hit(from: DVec3, way: DVec3, corners: &[DVec3; 3]) -> Option<f64> {
+    let (a, b) = (corners[1] - corners[0], corners[2] - corners[0]);
+    let across = way.cross(b);
+    let area = a.dot(across);
+    if area.abs() < 1e-15 {
+        return None;
+    }
+    let to = from - corners[0];
+    let u = to.dot(across) / area;
+    let side = to.cross(a);
+    let v = way.dot(side) / area;
+    let far = b.dot(side) / area;
+    (u >= 0.0 && v >= 0.0 && u + v <= 1.0 && far > 0.0).then_some(far)
 }
 
 /// A character that runs in place meets the air that it would meet on the road.
