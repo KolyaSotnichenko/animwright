@@ -3,7 +3,7 @@ import * as character from './character.js';
 import { Stage } from './stage.js';
 import { tips } from './tip.js';
 import { drawLines, drawPoses } from './timeline.js';
-import { CHECKS, PARTS, ROWS, about, ago, count, measured, wanted } from './words.js';
+import { CHECKS, about, ago, count, measured, partName, wanted } from './words.js';
 
 const { invoke } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
@@ -204,7 +204,7 @@ function openNote(part, x, y) {
   const view = $('view');
   const note = $('note');
   const { part: name, phase } = S.pending;
-  $('note-where').textContent = [name ? PARTS[name] : 'Уся поза', phase ? `поза «${phase}»` : `кадр ${frame()}`].join(', ');
+  $('note-where').textContent = [name ? partName(name) : 'Уся поза', phase ? `поза «${phase}»` : `кадр ${frame()}`].join(', ');
   note.style.left = `${Math.min(x + 24, view.clientWidth - 262)}px`;
   note.style.top = `${Math.min(Math.max(10, y - 40), view.clientHeight - 160)}px`;
   note.hidden = false;
@@ -393,7 +393,7 @@ function controls() {
     h('div', { cls: 'pose' }, !S.playing && phase
       ? [h('span', { cls: 'grow' }, `${phase}, ${frame()}`), tool('mark', 'Позначити позу', 'Напиши, що змінити саме в ній', () => openNote(null, 24, $('view').clientHeight))]
       : 'Пози'),
-    (S.clip?.rows ?? []).map((r) => h('div', { cls: 'name' }, ROWS[r.name])));
+    (S.clip?.rows ?? []).map((r) => h('div', { cls: 'name' }, partName(r.name))));
   $('scrub').max = S.clip?.frames ?? 0;
 }
 
@@ -428,7 +428,7 @@ function overviewSide(c) {
   const checks = S.clip?.checks ?? [];
   const bad = checks.filter((k) => !k.passed);
   const marks = S.data.marks.filter((m) => m.clip === c.id);
-  const where = (m) => [m.part ? PARTS[m.part] ?? m.part : 'Уся поза', m.phase ? `поза «${m.phase}»` : `кадр ${m.frame}`].join(', ');
+  const where = (m) => [m.part ? partName(m.part) : 'Уся поза', m.phase ? `поза «${m.phase}»` : `кадр ${m.frame}`].join(', ');
   const current = shownVersion();
   const waits = marks.some((m) => !m.answer);
   const again = 'Доопрацюй за моїми позначками';

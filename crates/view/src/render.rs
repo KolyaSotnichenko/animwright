@@ -1,3 +1,5 @@
+mod sprite;
+
 use anyhow::{Context, Result};
 use aviato_core::solve::Frame;
 use aviato_core::{Motion, Rig};
@@ -28,19 +30,24 @@ impl View {
 
     /// Right, up and towards-the-viewer axes of the picture.
     fn axes(self) -> [DVec3; 3] {
-        let (turn, tilt) = match self {
-            View::Front => (0f64, 8f64),
-            View::Right => (90.0, 8.0),
-            View::Left => (-90.0, 8.0),
-            View::Top => (0.0, 89.0),
-            View::ThreeQuarter => (38.0, 20.0),
-        };
-        let (s, c) = turn.to_radians().sin_cos();
-        let (st, ct) = tilt.to_radians().sin_cos();
-        let back = DVec3::new(-s * ct, -c * ct, st);
-        let right = DVec3::new(c, -s, 0.0);
-        [right, back.cross(right), back]
+        match self {
+            View::Front => axes(0.0, 8.0),
+            View::Right => axes(90.0, 8.0),
+            View::Left => axes(-90.0, 8.0),
+            View::Top => axes(0.0, 89.0),
+            View::ThreeQuarter => axes(38.0, 20.0),
+        }
     }
+}
+
+/// The camera stands in front of the character, goes round it by `turn` degrees towards its right
+/// and looks down by `tilt`.
+fn axes(turn: f64, tilt: f64) -> [DVec3; 3] {
+    let (s, c) = turn.to_radians().sin_cos();
+    let (st, ct) = tilt.to_radians().sin_cos();
+    let back = DVec3::new(-s * ct, -c * ct, st);
+    let right = DVec3::new(c, -s, 0.0);
+    [right, back.cross(right), back]
 }
 
 /// The part of the world a picture shows. Shared by all frames of a sheet, so
@@ -50,6 +57,7 @@ pub struct Framing {
     axes: [DVec3; 3],
     center: [f64; 2],
     size: f64,
+    light: DVec3,
 }
 
 impl Framing {
@@ -110,7 +118,7 @@ impl<'a> Renderer<'a> {
             frame.weapon_tip.into_iter().for_each(&mut include);
         }
         let size = (high[0] - low[0]).max(high[1] - low[1]) * 1.08;
-        Framing { axes, center: [(low[0] + high[0]) / 2.0, (low[1] + high[1]) / 2.0], size }
+        Framing { axes, center: [(low[0] + high[0]) / 2.0, (low[1] + high[1]) / 2.0], size, light: light() }
     }
 
     /// Draws one frame. `ghost` is another version, shown as a blue shape behind.
@@ -172,7 +180,7 @@ impl<'a> Renderer<'a> {
     }
 
     fn shadow(&self, framing: &Framing, points: &[DVec3], canvas: &mut Canvas) {
-        let light = light();
+        let light = framing.light;
         let flat: Vec<[f64; 3]> =
             points.iter().map(|p| framing.project(*p - light * (p.z.max(0.0) / light.z))).collect();
         let mut dark = vec![false; canvas.color.len()];
@@ -185,7 +193,7 @@ impl<'a> Renderer<'a> {
     }
 
     fn solid(&self, framing: &Framing, points: &[DVec3], canvas: &mut Canvas) {
-        let light = light();
+        let light = framing.light;
         let flat: Vec<[f64; 3]> = points.iter().map(|p| framing.project(*p)).collect();
         let Canvas { size, color, depth } = canvas;
         for t in &self.rig.mesh.triangles {

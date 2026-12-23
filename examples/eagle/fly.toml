@@ -1,0 +1,76 @@
+name = "fly"
+frames = 24
+fps = 24
+loop = true
+in_place = true
+
+[trail]
+wing_l = 0.7
+wing_r = 0.7
+tail = 1.0
+
+[[key]]
+frame = 0
+phase = "wings up"
+[key.set]
+body = [0.0, 0.0, 4.82]
+legs_hang = 1.0
+body_turn = [-5.0, 0.0, 0.0]
+wing_l = [48.0, 0.0, -4.0]
+wing_l_curl = [-26.0, 0.0, 0.0]
+leg_l = [0.0, -0.15, 0.2]
+wing_r = [48.0, 0.0, -4.0]
+wing_r_curl = [-26.0, 0.0, 0.0]
+leg_r = [0.0, -0.15, 0.2]
+tail = [4.0, 0.0, 0.0]
+neck = [4.0, 0.0, 0.0]
+head = [-3.0, 0.0, 0.0]
+
+[[key]]
+frame = 6
+[key.set]
+body = [0.0, 0.0, 5.05]
+legs_hang = 1.0
+body_turn = [0.0, 0.0, 0.0]
+wing_l = [22.0, 10.0, 14.0]
+wing_l_curl = [26.0, 0.0, 0.0]
+leg_l = [0.0, -0.15, 0.2]
+wing_r = [22.0, 10.0, 14.0]
+wing_r_curl = [26.0, 0.0, 0.0]
+leg_r = [0.0, -0.15, 0.2]
+tail = [-6.0, 0.0, 0.0]
+neck = [0.0, 0.0, 0.0]
+head = [2.0, 0.0, 0.0]
+
+[[key]]
+frame = 12
+phase = "wings down"
+[key.set]
+body = [0.0, 0.0, 5.28]
+legs_hang = 1.0
+body_turn = [0.0, 0.0, 0.0]
+wing_l = [-30.0, 14.0, 8.0]
+wing_l_curl = [18.0, 0.0, 0.0]
+leg_l = [0.0, -0.15, 0.2]
+wing_r = [-30.0, 14.0, 8.0]
+wing_r_curl = [18.0, 0.0, 0.0]
+leg_r = [0.0, -0.15, 0.2]
+tail = [-8.0, 0.0, 0.0]
+neck = [-4.0, 0.0, 0.0]
+head = [6.0, 0.0, 0.0]
+
+[[key]]
+frame = 18
+[key.set]
+body = [0.0, 0.0, 5.15]
+legs_hang = 1.0
+body_turn = [-5.0, 0.0, 0.0]
+wing_l = [-14.0, -2.0, -10.0]
+wing_l_curl = [-34.0, 0.0, 0.0]
+leg_l = [0.0, -0.15, 0.2]
+wing_r = [-14.0, -2.0, -10.0]
+wing_r_curl = [-34.0, 0.0, 0.0]
+leg_r = [0.0, -0.15, 0.2]
+tail = [2.0, 0.0, 0.0]
+neck = [-1.0, 0.0, 0.0]
+head = [1.0, 0.0, 0.0]

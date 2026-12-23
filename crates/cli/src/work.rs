@@ -7,6 +7,8 @@ use anyhow::{Context, Result, bail};
 use aviato_core::object::Plan;
 use aviato_core::{Character, Clip, Report, Rig, check, search, solve};
 use aviato_project::VariantFile;
+use aviato_sprites::parts::is_puppet;
+use aviato_sprites::{Atlas, Job, Puppet, PuppetClip, PuppetReport, Settings, align, bake, cut};
 use aviato_view::{Renderer, View, closeup, overview, variants};
 use glam::DVec3;
 use image::RgbImage;
@@ -17,6 +19,119 @@ const SKILL: &str = include_str!("../../../skills/aviato/SKILL.md");
 /// The agent instructions without the header that skill files need.
 pub fn guide() -> &'static str {
     SKILL.splitn(3, "---").nth(2).unwrap_or(SKILL).trim_start()
+}
+
+/// A character of any kind: a 3D model, or a drawing made of parts.
+pub enum Figure {
+    Solid(Box<Rig>),
+    Flat(Box<Puppet>),
+}
+
+/// One checked clip, for people and for programs.
+pub struct Checked {
+    pub passed: bool,
+    pub text: String,
+    pub json: Value,
+}
+
+impl Figure {
+    pub fn load(character: &Path) -> Result<Self> {
+        if is_puppet(character) {
+            return Ok(Self::Flat(Box::new(Puppet::load(character)?)));
+        }
+        Ok(Self::Solid(Box::new(load_rig(character)?)))
+    }
+
+    pub fn describe(&self) -> String {
+        match self {
+            Self::Solid(rig) => describe_rig(rig),
+            Self::Flat(puppet) => puppet.describe(),
+        }
+    }
+
+    pub fn check(&self, path: &Path) -> Result<Checked> {
+        match self {
+            Self::Solid(rig) => {
+                let (clip, report) = check_clip(rig, path)?;
+                let text = describe_report(&clip, rig, &report);
+                Ok(Checked { passed: report.passed(), text, json: report_json(&clip, &report) })
+            }
+            Self::Flat(puppet) => {
+                let clip = puppet.clip(path)?;
+                let report = puppet.check(&clip, &puppet.solve(&clip));
+                let json = json!({ "clip": clip.name, "passed": report.passed(), "fastest": report.fastest, "checks": report.checks });
+                Ok(Checked { passed: report.passed(), text: describe_flat(&clip, &report), json })
+            }
+        }
+    }
+
+    pub fn look(&self, path: &Path, before: Option<&Path>, side: View, frames: &[usize]) -> Result<Look> {
+        match self {
+            Self::Solid(rig) => look(rig, path, before, side, frames),
+            Self::Flat(puppet) => {
+                let clip = puppet.clip(path)?;
+                let motion = puppet.solve(&clip);
+                let report = puppet.check(&clip, &motion);
+                let before = before.map(|b| puppet.clip(b)).transpose()?.map(|old| puppet.solve(&old));
+                let sheet = puppet.sheet(&clip, &motion, &report, before.as_deref(), frames);
+                Ok(Look { sheet, report: describe_flat(&clip, &report) })
+            }
+        }
+    }
+
+    pub fn sprites(&self, path: &Path, settings: &Settings) -> Result<Atlas> {
+        match self {
+            Self::Solid(rig) => {
+                let clip = Clip::load(path, rig)?;
+                bake(rig, &clip, &solve(&clip, rig), settings)
+            }
+            Self::Flat(puppet) => puppet.bake(&puppet.clip(path)?, settings),
+        }
+    }
+}
+
+fn describe_flat(clip: &PuppetClip, report: &PuppetReport) -> String {
+    let mut out = format!("{} {}", if report.passed() { "ok  " } else { "FAIL" }, clip.name);
+    if let (Some(frame), Some(part)) = (report.fastest, &clip.require.hit_with) {
+        let _ = write!(out, "\n     {part} is fastest at frame {frame}");
+    }
+    for c in report.checks.iter().filter(|c| !c.passed) {
+        let _ = write!(out, "\n     frames {}-{}: {} ({:.1}, limit {:.1})", c.from, c.to, c.what, c.value, c.limit);
+    }
+    out
+}
+
+/// Draws a clip as sprites and writes the atlas. The settings are in `sprites.toml` beside the character.
+pub fn sprites(character: &Path, clip: &Path, out: Option<&Path>) -> Result<Look> {
+    let folder = character.parent().unwrap_or(Path::new(""));
+    let atlas = Figure::load(character)?.sprites(clip, &Settings::load(folder)?)?;
+    let saved = atlas.save(&out.map_or_else(|| folder.join("sprites"), Path::to_owned))?;
+    let [width, height] = atlas.size()?;
+    let report = format!(
+        "{}\n{}\n{} direction(s), {} frames of {}x{} pixels, the atlas is {width}x{height}",
+        saved.image.display(),
+        saved.data.display(),
+        atlas.strips.len(),
+        atlas.durations.len(),
+        atlas.cell[0],
+        atlas.cell[1]
+    );
+    Ok(Look { sheet: atlas.sheet(), report })
+}
+
+/// Puts ready-made sprites in line and writes the atlas, beside the job unless told otherwise.
+pub fn align_sprites(job: &Path, out: Option<&Path>) -> Result<Look> {
+    let folder = job.parent().unwrap_or(Path::new(""));
+    let aligned = align(&Job::load(job)?, folder)?;
+    let saved = aligned.atlas.save(&out.map_or_else(|| folder.join("sprites"), Path::to_owned))?;
+    let report = format!("{}\n{}\n{}", saved.image.display(), saved.data.display(), aligned.describe());
+    Ok(Look { sheet: aligned.sheet(), report })
+}
+
+/// Makes a character of parts from a 3D one. Returns what it is made of.
+pub fn cut_parts(character: &Path, out: &Path, height: u32) -> Result<String> {
+    let made = cut(&load_rig(character)?, out, height)?;
+    Ok(format!("{}\n{}", made.display(), Puppet::load(&made)?.describe()))
 }
 
 pub fn load_rig(path: &Path) -> Result<Rig> {

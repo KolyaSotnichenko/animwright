@@ -127,12 +127,17 @@ fn guess(document: &gltf::Document, blob: &[u8], bare: &Character, read: &Skelet
         Kind::Biped | Kind::Object => (Some(read), other.as_ref()),
         Kind::Creature => (other.as_ref(), Some(read)),
     };
-    let legs =
-        creature.and_then(|c| c.anatomy.as_ref()).map(|a| a.limbs.iter().filter(|l| l.kind == PartKind::Leg).count());
-    match (biped, legs) {
-        (Some(biped), Some(legs)) if biped.missing.is_empty() && legs <= 2 => Kind::Biped,
-        (_, Some(_)) => Kind::Creature,
-        _ => Kind::Biped,
+    let Some(anatomy) = creature.and_then(|c| c.anatomy.as_ref()) else { return Kind::Biped };
+    let nodes: Vec<_> = document.nodes().collect();
+    let legs = anatomy.limbs.iter().filter(|l| l.kind == PartKind::Leg).count();
+    // Arms of a two-legged skeleton cannot fly, and it has nothing to move a tail with.
+    let more = anatomy.limbs.iter().any(|limb| {
+        let winged = |i: &usize| nodes[*i].name().is_some_and(|n| n.to_lowercase().contains("wing"));
+        limb.nodes.iter().any(winged) || (limb.name == "tail" && limb.nodes.len() > 2)
+    });
+    match biped {
+        Some(biped) if biped.missing.is_empty() && legs <= 2 && !more => Kind::Biped,
+        _ => Kind::Creature,
     }
 }
 

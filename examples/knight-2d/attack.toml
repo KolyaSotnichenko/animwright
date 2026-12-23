@@ -1,0 +1,94 @@
+name = "attack"
+frames = 22
+fps = 24
+
+[require]
+hit_frame = 11
+hit_with = "hand_r"
+
+[lag]
+head = 0.5
+
+[pose.stance]
+body = { turn = 3, move = [0, -5] }
+head = -2
+upper_arm_r = 12
+lower_arm_r = -30
+hand_r = 6
+upper_arm_l = -14
+lower_arm_l = -34
+leg_r = [-14, 0]
+leg_l = [14, 0]
+
+# The body turns away and the sword goes up behind the head.
+[pose.windup]
+body = { turn = -14, move = [-9, -7] }
+head = 10
+upper_arm_r = -120
+lower_arm_r = -45
+hand_r = -20
+upper_arm_l = -45
+lower_arm_l = -40
+leg_r = [-14, 0]
+leg_l = [14, 0]
+
+[pose.hit]
+body = { turn = 18, move = [11, -11] }
+head = -10
+upper_arm_r = -70
+lower_arm_r = -14
+hand_r = 50
+upper_arm_l = 40
+lower_arm_l = -30
+leg_r = [-14, 0]
+leg_l = [30, 0]
+
+[pose.follow]
+body = { turn = 23, move = [12, -14] }
+head = -12
+upper_arm_r = 0
+lower_arm_r = -6
+hand_r = -4
+upper_arm_l = 50
+lower_arm_l = -34
+leg_r = [-14, 0]
+leg_l = [30, 0]
+
+[[key]]
+frame = 0
+pose = "stance"
+phase = "ready"
+
+[[key]]
+frame = 7
+pose = "windup"
+phase = "wind-up"
+
+[[key]]
+frame = 8.5
+[key.set]
+leg_l = [22, 7]
+
+[[key]]
+frame = 11
+pose = "hit"
+phase = "hit"
+
+[[key]]
+frame = 13
+pose = "follow"
+phase = "follow-through"
+
+[[key]]
+frame = 16
+pose = "follow"
+
+[[key]]
+frame = 19
+[key.set]
+leg_l = [22, 5]
+
+[[key]]
+frame = 22
+pose = "stance"
+phase = "ready"

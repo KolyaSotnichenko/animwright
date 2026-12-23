@@ -1,0 +1,158 @@
+name = "gallop"
+frames = 14
+fps = 24
+loop = true
+in_place = true
+
+[trail]
+tail = 1.0
+
+[[key]]
+frame = 0
+phase = "hind down"
+[key.set]
+leg_back_r = [0.0, 1.8, 0.0]
+leg_back_r_turn = [0.0, 0.0]
+body = [0.0, 0.0, -0.582]
+body_turn = [-0.752, 0.0, 0.0]
+spine = [5.945, 0.0, 0.0]
+neck = [9.146, 0.0, 0.0]
+head = [-7.061, 0.0, 0.0]
+tail = [2.947, 0.0, 0.0]
+
+[[key]]
+frame = 1
+[key.set]
+leg_back_l = [0.0, 0.7, 0.0]
+leg_back_l_turn = [0.0, 0.0]
+leg_front_l = [0.0, 0.035, 0.45]
+leg_front_l_turn = [56.0, 0.0]
+
+[[key]]
+frame = 2
+[key.set]
+leg_back_r = [0.0, 0.7, 0.0]
+leg_back_r_turn = [0.0, 0.0]
+body = [0.0, 0.0, -0.43]
+body_turn = [-5.123, 0.0, 0.0]
+spine = [4.016, 0.0, 0.0]
+neck = [8.216, 0.0, 0.0]
+head = [-1.878, 0.0, 0.0]
+tail = [13.192, 3.909, 0.0]
+
+[[key]]
+frame = 3
+[key.set]
+leg_back_l = [0.0, -0.4, 0.0]
+leg_back_l_turn = [35.0, 0.0]
+leg_front_r = [0.0, 0.05, 0.75]
+leg_front_r_turn = [56.0, 0.0]
+
+[[key]]
+frame = 4
+phase = "flight"
+[key.set]
+leg_back_l = [0.0, -0.95, 0.262]
+leg_back_l_turn = [65.0, 0.0]
+leg_back_r = [0.0, -0.4, 0.0]
+leg_back_r_turn = [35.0, 0.0]
+body = [0.0, 0.0, -0.408]
+body_turn = [-5.636, 0.0, 0.0]
+spine = [-1.69, 0.0, 0.0]
+neck = [11.642, 0.0, 0.0]
+head = [-2.811, 0.0, 0.0]
+tail = [21.034, 4.875, 0.0]
+
+[[key]]
+frame = 5
+[key.set]
+leg_back_r = [0.0, -0.95, 0.262]
+leg_back_r_turn = [65.0, 0.0]
+leg_front_l = [0.0, 1.15, 0.16]
+leg_front_l_turn = [-6.0, 0.0]
+
+[[key]]
+frame = 6
+phase = "fore down"
+[key.set]
+leg_front_l = [0.0, 0.8, 0.0]
+leg_front_l_turn = [0.0, 0.0]
+body = [0.0, 0.0, -0.471]
+body_turn = [-1.905, 0.0, 0.0]
+spine = [-6.876, 0.0, 0.0]
+neck = [16.843, 0.0, 0.0]
+head = [-9.157, 0.0, 0.0]
+tail = [20.567, 2.169, 0.0]
+
+[[key]]
+frame = 7
+[key.set]
+leg_front_r = [0.0, 1.4, 0.15]
+leg_front_r_turn = [-6.0, 0.0]
+
+[[key]]
+frame = 8
+[key.set]
+leg_back_l = [0.0, 0.81, 0.75]
+leg_back_l_turn = [45.5, 0.0]
+leg_front_l = [0.0, -0.05, 0.0]
+leg_front_l_turn = [0.0, 0.0]
+leg_front_r = [0.0, 0.95, 0.0]
+leg_front_r_turn = [0.0, 0.0]
+body = [0.0, 0.0, -0.471]
+body_turn = [3.26, 0.0, 0.0]
+spine = [-7.638, 0.0, 0.0]
+neck = [19.904, 0.0, 0.0]
+head = [-16.139, 0.0, 0.0]
+tail = [12.143, -2.169, 0.0]
+
+[[key]]
+frame = 9
+[key.set]
+leg_back_r = [0.0, 0.81, 0.75]
+leg_back_r_turn = [45.5, 0.0]
+
+[[key]]
+frame = 10
+[key.set]
+leg_front_l = [0.0, -0.9, 0.0]
+leg_front_l_turn = [30.0, 0.0]
+leg_front_r = [0.0, -0.05, 0.0]
+leg_front_r_turn = [0.0, 0.0]
+body = [0.0, 0.0, -0.515]
+body_turn = [5.971, 0.0, 0.0]
+spine = [-3.401, 0.0, 0.0]
+neck = [18.518, 0.0, 0.0]
+head = [-18.497, 0.0, 0.0]
+tail = [2.105, -4.875, 0.0]
+
+[[key]]
+frame = 11
+[key.set]
+leg_front_l = [0.0, -1.325, 0.158]
+leg_front_l_turn = [80.0, 0.0]
+
+[[key]]
+frame = 12
+phase = "gathered"
+[key.set]
+leg_back_l = [0.0, 2.295, 0.15]
+leg_back_l_turn = [-6.0, 0.0]
+leg_front_r = [0.0, -1.05, 0.0]
+leg_front_r_turn = [30.0, 0.0]
+body = [0.0, 0.0, -0.623]
+body_turn = [4.185, 0.0, 0.0]
+spine = [2.644, 0.0, 0.0]
+neck = [13.731, 0.0, 0.0]
+head = [-14.458, 0.0, 0.0]
+tail = [-1.988, -3.909, 0.0]
+
+[[key]]
+frame = 13
+[key.set]
+leg_back_l = [0.0, 1.8, 0.0]
+leg_back_l_turn = [0.0, 0.0]
+leg_back_r = [0.0, 2.295, 0.15]
+leg_back_r_turn = [-6.0, 0.0]
+leg_front_r = [0.0, -1.55, 0.262]
+leg_front_r_turn = [80.0, 0.0]

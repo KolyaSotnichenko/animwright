@@ -10,6 +10,23 @@ export const PARTS = {
 
 export const ROWS = { arm_r: 'Права рука', weapon: 'Зброя', arm_l: 'Ліва рука', foot_r: 'Права стопа', foot_l: 'Ліва стопа' };
 
+// Creatures are built in many ways, so their parts are named by the engine: leg_front_l, wing_r_2, tail.
+const GROUPS = {
+  body: ['Тулуб', 0], spine: ['Спина', 1], neck: ['Шия', 1], head: ['Голова', 1], tail: ['Хвіст', 0], jaw: ['Щелепа', 1],
+  leg: ['Лапа', 1], wing: ['Крило', 2], fin: ['Плавець', 0], arm: ['Рука', 1], ear: ['Вухо', 2], horn: ['Ріг', 0],
+  antenna: ['Вусик', 0], fang: ['Ікло', 2], abdomen: ['Черевце', 2], torso: ['Живіт', 0],
+};
+const ENDS = { front: ['передній', 'передня', 'переднє'], back: ['задній', 'задня', 'заднє'], l: ['лівий', 'ліва', 'ліве'], r: ['правий', 'права', 'праве'] };
+
+/** The name of a body part or of its row, for people. */
+export function partName(name) {
+  if (PARTS[name] ?? ROWS[name]) return PARTS[name] ?? ROWS[name];
+  const [first, ...rest] = name.split('_');
+  if (!GROUPS[first]) return name;
+  const [word, gender] = GROUPS[first];
+  return [word, ...rest.map((part) => ENDS[part]?.[gender] ?? part)].join(' ');
+}
+
 export const CHECKS = {
   hit: ['Влучання', 'Кадр, на якому зброя чи частина тіла, що б’є, рухається найшвидше. Допускається різниця в один кадр.', 'hit'],
   force: ['Сила удару', 'Швидкість найшвидшого іншого руху тієї ж частини, у відсотках від удару. Якщо вона майже така сама, удар слабкий.', 'power'],
