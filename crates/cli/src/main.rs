@@ -5,7 +5,7 @@ use anyhow::{Context, Result, bail};
 use aviato_agents::{Computer, Kind};
 use aviato_cli::carry::carry_set;
 use aviato_cli::work::{Figure, load_rig};
-use aviato_cli::{mcp, work};
+use aviato_cli::{body, mcp, work};
 use aviato_core::{Clip, Rig, solve};
 use aviato_project::{CHARACTER, Project};
 use aviato_unreal::Options;
@@ -27,6 +27,9 @@ aviato: check game animations written as text
   aviato unreal-sprites <folder> [--to /Game/Folder]
                                                    add an Unreal import script to a folder of sprite sheets
   aviato imported <out-folder>                     what Unreal made of them, after the script has run
+  aviato joints <model.glb | model.rig.toml> <out.png> [--kind creature] [--guess] [--near hand_l]
+                                                   mark the joints of a model without a skeleton
+  aviato bind <model.rig.toml> <out.png>           give it the skeleton and show test poses
   aviato sprites <character.toml> <clip.toml> [<out-folder>]
                                                    draw the clip as sprites, as sprites.toml beside the character says
   aviato align <job.toml> [<out-folder>]           put ready-made sprites in line
@@ -69,13 +72,15 @@ fn run() -> Result<bool> {
         args.retain(|a| a != name);
         args.len() < count
     };
-    let (drafts, still_root) = (flag("--drafts"), flag("--no-root-motion"));
+    let (drafts, still_root, guess) = (flag("--drafts"), flag("--no-root-motion"), flag("--guess"));
     let for_unreal = Options {
         to: option(&mut args, "--to")?,
         skeleton: option(&mut args, "--skeleton")?,
         root_motion: !still_root,
         drafts,
     };
+    let kind = body::kind(option(&mut args, "--kind")?.as_deref())?;
+    let near = option(&mut args, "--near")?;
     let before = option(&mut args, "--before")?.map(PathBuf::from);
     let side = work::side(option(&mut args, "--side")?.as_deref())?;
     let zoom = work::zoom(option(&mut args, "--zoom")?.as_deref())?;
@@ -123,6 +128,8 @@ fn run() -> Result<bool> {
             println!("{found}");
             return Ok(passed);
         }
+        (Some("joints"), [model, out]) => show_body(body::joints(model, kind, guess, near.as_deref())?, out)?,
+        (Some("bind"), [model, out]) => show_body(body::bind(model)?, out)?,
         (Some("sprites"), [character, clip, out @ ..]) if out.len() < 2 => {
             show(&work::sprites(character, clip, out.first().map(PathBuf::as_path))?, &sheet)?;
         }
@@ -204,6 +211,12 @@ fn look(
     let look = figure.look(clip, before, side, zoom, frames)?;
     look.sheet.save(out).with_context(|| format!("cannot write {}", out.display()))?;
     println!("{}\n{}", look.report, out.display());
+    Ok(())
+}
+
+fn show_body(picture: body::Picture, out: &Path) -> Result<()> {
+    picture.image.save(out).with_context(|| format!("cannot write {}", out.display()))?;
+    println!("{}\n{}", picture.text, out.display());
     Ok(())
 }
 

@@ -20,6 +20,15 @@ Try variants. The clip's `[[vary]]` sections say what may change and how much. B
 cargo run --release -- vary examples/knight/character.toml examples/knight/attack.toml variants
 ```
 
+## A model without a skeleton
+
+```
+cargo run --release -- joints hero.glb joints.png
+cargo run --release -- bind hero.rig.toml poses.png
+```
+
+`joints` guesses the joints of a two-legged model, writes them to `hero.rig.toml` and draws them over the model with rulers. The agent or a person corrects the text. `bind` writes `hero-rigged.glb`, with bones named as in Unreal's mannequin, and a `character.toml`, and draws the model in test poses. With `--kind creature` the agent marks the joints of any other body itself. It runs on the processor and needs no neural network.
+
 ## Sprites and 2D characters
 
 Turn a clip into sprites from 8 directions. It writes `attack.png` and `attack.json`, which has the places, durations and pivots of the frames in TexturePacker's format, with the hit and the steps beside them:
@@ -56,7 +65,7 @@ The button writes only what belongs to Aviato and leaves the rest of the agent's
 
 Without the window, install the command with `cargo install --path crates/cli` and run `aviato connect`, or `aviato connect codex` for only one. `aviato disconnect codex` undoes it. For any other agent, the server is started with `aviato mcp`; give it the full path of the program.
 
-The agent gets thirteen tools: `guide`, `rig`, `look`, `check`, `vary`, `sprites`, `align`, `cut`, `feedback`, `close_mark`, `unreal`, `unreal_sprites` and `imported`. `look`, `vary`, `sprites` and `align` return pictures in the answer. `skills/aviato` holds the same guide as a skill, for agents that work through the command line; `aviato guide` prints it.
+The agent gets fifteen tools: `guide`, `rig`, `joints`, `bind`, `look`, `check`, `vary`, `sprites`, `align`, `cut`, `feedback`, `close_mark`, `unreal`, `unreal_sprites` and `imported`. `joints`, `bind`, `look`, `vary`, `sprites` and `align` return pictures in the answer. `skills/aviato` holds the same guide as a skill, for agents that work through the command line; `aviato guide` prints it.
 
 ## The window
 
@@ -90,6 +99,7 @@ For Paper2D, `aviato unreal-sprites folder` adds a similar script to a folder of
 
 - `crates/core`: reads a GLB, solves a clip into bone placements, checks it against its requirements.
 - `crates/view`: draws the frame sheets on the processor, without a graphics card.
+- `crates/autorig`: finds the joints of a model without a skeleton and binds its skin.
 - `crates/sprites`: sprites of 3D clips, characters made of parts, and ready-made sprites put in line.
 - `crates/project`: versions, marks and everything else that the window and the agent share.
 - `crates/unreal`: the files and the import script for Unreal Engine.

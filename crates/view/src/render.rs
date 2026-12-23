@@ -348,8 +348,9 @@ impl Canvas {
     }
 }
 
-/// Calls `plot(pixel, depth, weights)` for every pixel inside the triangle.
-fn fill(t: [[f64; 3]; 3], size: usize, mut plot: impl FnMut(usize, f64, [f64; 3])) {
+/// Calls `plot(pixel, depth, weights)` for every pixel of a square picture inside the triangle.
+/// Corners are 0 to 1 from the top left, with their depth.
+pub fn fill(t: [[f64; 3]; 3], size: usize, mut plot: impl FnMut(usize, f64, [f64; 3])) {
     let s = size as f64;
     let [a, b, c] = t.map(|p| [p[0] * s, p[1] * s, p[2]]);
     let area = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
