@@ -3,7 +3,7 @@ use std::process::ExitCode;
 
 use anyhow::{Context, Result, bail};
 use aviato_cli::work::load_rig;
-use aviato_cli::{mcp, work};
+use aviato_cli::{body, mcp, work};
 use aviato_core::{Clip, Rig, solve};
 use aviato_view::View;
 use serde_json::json;
@@ -17,6 +17,9 @@ aviato: check game animations written as text
                                                    draw what the motion looks like
   aviato vary <character.toml> <clip.toml> <out-folder> [--count 300] [--keep 6] [--seed 1]
                                                    try variants of the [[vary]] section
+  aviato joints <model.glb | model.rig.toml> <out.png> [--kind creature] [--guess] [--near hand_l]
+                                                   mark the joints of a model without a skeleton
+  aviato bind <model.rig.toml> <out.png>           give it the skeleton and show test poses
   aviato guide                                     how to write a clip, for agents
   aviato mcp                                       serve the same to an agent over MCP
   aviato solve <character.toml> <clip.toml>        print bone positions as JSON
@@ -40,6 +43,10 @@ fn run() -> Result<bool> {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     let json = args.iter().any(|a| a == "--json");
     args.retain(|a| a != "--json");
+    let guess = args.iter().any(|a| a == "--guess");
+    args.retain(|a| a != "--guess");
+    let kind = body::kind(option(&mut args, "--kind")?.as_deref())?;
+    let near = option(&mut args, "--near")?;
     let before = option(&mut args, "--before")?.map(PathBuf::from);
     let side = work::side(option(&mut args, "--side")?.as_deref())?;
     let frames = match option(&mut args, "--frames")? {
@@ -70,6 +77,8 @@ fn run() -> Result<bool> {
         (Some("vary"), [character, clip, out]) => {
             return vary(&load_rig(character)?, clip, out, count as usize, keep as usize, seed);
         }
+        (Some("joints"), [model, out]) => show(body::joints(model, kind, guess, near.as_deref())?, out)?,
+        (Some("bind"), [model, out]) => show(body::bind(model)?, out)?,
         (Some("solve"), [character, clip]) => print_motion(&load_rig(character)?, clip)?,
         _ => bail!("cannot understand the command\n\n{HELP}"),
     }
@@ -114,6 +123,12 @@ fn look(rig: &Rig, clip: &Path, out: &Path, before: Option<&Path>, side: View, f
     let look = work::look(rig, clip, before, side, frames)?;
     look.sheet.save(out).with_context(|| format!("cannot write {}", out.display()))?;
     println!("{}\n{}", look.report, out.display());
+    Ok(())
+}
+
+fn show(picture: body::Picture, out: &Path) -> Result<()> {
+    picture.image.save(out).with_context(|| format!("cannot write {}", out.display()))?;
+    println!("{}\n{}", picture.text, out.display());
     Ok(())
 }
 
