@@ -154,6 +154,11 @@ fn a_mistake_is_explained_and_the_server_keeps_running() {
     assert!(wrong["content"][0]["text"].as_str().unwrap().contains("cannot read missing.toml"));
     let guide = agent.call("guide", json!({}));
     assert!(guide["content"][0]["text"].as_str().unwrap().starts_with("# Making an animation"));
+    let moves = agent.call("guide", json!({"topic": "moves"}));
+    assert!(moves["content"][0]["text"].as_str().unwrap().starts_with("# Recipes for moves"));
+    let unknown = agent.call("guide", json!({"topic": "dance"}));
+    assert_eq!(unknown["isError"], true);
+    assert!(unknown["content"][0]["text"].as_str().unwrap().contains("moves, creatures, objects"));
 }
 
 #[test]

@@ -37,7 +37,7 @@ If you used an AI tool, that is fine. You answer for the change: run it, look at
 - `examples/wolf`, `eagle`, `spider`, `piranha`, `dragon`, `snake`: creatures (CC0) and their clips.
 - `examples/turret`, `fridge`, `digger`: objects (CC0) and their clips.
 - `examples/knight-2d`: the same knight cut into parts, with two clips.
-- `skills/aviato`: the guide that agents read.
+- `skills/aviato`: the guide that agents read, with one file per topic in `references`.
 
 `cargo test` compares the engine with the joints of the clips in `crates/core/tests/trial`.
 
