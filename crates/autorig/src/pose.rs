@@ -9,8 +9,9 @@ use crate::file::{Kind, RigFile};
 use crate::joints::Bone;
 use crate::model::Model;
 
-/// An edge longer than this many times its length looks torn.
-const TORN: f32 = 2.5;
+/// An edge longer than this many times its length looks torn. Well bound people reach about 4 at the
+/// neck and in the armpits, where nobody sees it, and skin without soft borders between bones 5 to 18.
+const TORN: f32 = 5.0;
 
 pub struct TestPose {
     pub name: &'static str,
@@ -152,9 +153,39 @@ fn torn(model: &Model, bones: &[Bone], weights: &[Vec<Weights>], points: &[Vec<V
     let mut torn: Vec<Torn> = found
         .into_iter()
         // A few edges in an armpit always stretch.
-        .filter(|(_, (edges, worst))| *edges >= 6 || *worst > TORN * 2.0)
+        .filter(|(_, (edges, worst))| *edges >= 3 || *worst > TORN * 2.0)
         .map(|(b, (edges, worst))| Torn { bone: bones[b as usize].name.clone(), edges, worst })
         .collect();
     torn.sort_by(|a, b| b.edges.cmp(&a.edges).then_with(|| a.bone.cmp(&b.bone)));
     torn
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{AutoRig, RigFile};
+
+    #[test]
+    fn only_a_bad_binding_is_called_torn() {
+        let folder = tempfile::tempdir().unwrap();
+        let model = folder.path().join("Knight.glb");
+        std::fs::copy(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/knight/Knight.glb"), &model).unwrap();
+        let mut file = RigFile::new(&model).unwrap();
+        file.replace_skeleton = true;
+        let path = RigFile::beside(&model);
+        file.save(&path).unwrap();
+        let mut rig = AutoRig::open(&path, Kind::Biped).unwrap();
+        rig.guess().unwrap();
+        let bound = rig.bind(&|_| ()).unwrap();
+        let torn = |poses: &[TestPose]| poses.iter().map(|p| p.torn.len()).sum::<usize>();
+        // Each point follows only its strongest bone, so the skin opens at every joint.
+        let strongest = |w: &Weights| w.iter().max_by(|a, b| a.1.total_cmp(&b.1)).unwrap().0;
+        let hard: Vec<Vec<Weights>> = bound
+            .weights
+            .iter()
+            .map(|part| part.iter().map(|w| [(strongest(w), 1.0), (0, 0.0), (0, 0.0), (0, 0.0)]).collect())
+            .collect();
+        let hard = poses(&rig.file, &rig.model, &bound.bones, &hard);
+        assert_eq!((torn(&bound.poses), torn(&hard) > 5), (0, true));
+    }
 }

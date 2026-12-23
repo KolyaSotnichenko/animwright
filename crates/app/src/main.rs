@@ -3,6 +3,7 @@
 
 mod adopt;
 mod agents;
+mod export;
 mod flat;
 mod recent;
 mod rigging;
@@ -66,7 +67,9 @@ impl App {
 }
 
 fn open(app: &AppHandle, root: &Path) -> Result<()> {
-    let session = Session::open(root)?;
+    // A heavy model takes a while, and the window says so. Without a name there is nothing to wait for.
+    app.emit("opening", root.file_name().map(|n| n.to_string_lossy()))?;
+    let session = Session::open(root).inspect_err(|_| drop(app.emit("opening", None::<String>)))?;
     let root = session.project.root().to_owned();
     // The list is a convenience, so it never keeps a character from opening.
     let _ = recent_list(app).and_then(|list| recent::add(&list, &root, session.portrait().unwrap_or_default()));
@@ -180,8 +183,8 @@ async fn new_place(app: AppHandle, name: String, inside: Option<PathBuf>) -> Ans
 }
 
 #[tauri::command]
-async fn examine(model: PathBuf, character: Character) -> Answer<Value> {
-    answer(adopt::examine(&model, &character))
+async fn examine(model: PathBuf, character: Character, part: Option<String>) -> Answer<Value> {
+    answer(adopt::examine(&model, &character, part.as_deref()))
 }
 
 /// Makes a folder with the model in it, and opens it. With `carry` the clips of the open character
@@ -391,6 +394,42 @@ async fn remove_taste(app: State<'_, App>, taste: Taste) -> Answer<()> {
     app.with(|s| s.project.set_taste(|all| all.retain(|t| *t != taste)))
 }
 
+/// Where the clips go: the folder that the person picks, or the right place in the project of a game.
+#[tauri::command]
+async fn export_place(app: AppHandle, engine: String, sprites: bool) -> Answer<Option<PathBuf>> {
+    let picked = app.dialog().file().blocking_pick_folder();
+    let Some(picked) = picked.map(|p| p.into_path().map_err(|e| e.to_string())).transpose()? else { return Ok(None) };
+    app.state::<App>().with(|s| {
+        let name = s.project.root().file_name().context("the character has no folder")?.to_string_lossy();
+        let name = if sprites { format!("{name}-sprites") } else { name.into_owned() };
+        Ok(Some(export::place(&engine, &picked, &name)))
+    })
+}
+
+#[tauri::command]
+async fn export_clips(
+    app: State<'_, App>,
+    engine: String,
+    sprites: bool,
+    folder: Option<PathBuf>,
+    travel: bool,
+    drafts: bool,
+) -> Answer<Value> {
+    let (character, root) = app.with(|s| Ok((s.project.character(), s.project.root().to_owned())))?;
+    let own = || root.join("export").join(if sprites { format!("{engine}-sprites") } else { engine.clone() });
+    let folder = folder.unwrap_or_else(own);
+    if sprites {
+        return answer(export::export_sprites(&engine, &character, &folder, drafts));
+    }
+    answer(export::export(&engine, &character, &folder, travel, drafts))
+}
+
+/// Whether the engine imported the export well, and what it said. Nothing until it has done so.
+#[tauri::command]
+async fn export_result(folder: PathBuf) -> Answer<Option<(bool, String)>> {
+    answer(animwright_cli::work::imported(&folder))
+}
+
 /// How an agent starts the MCP server that is part of this very program.
 #[tauri::command]
 fn program() -> Answer<String> {
@@ -453,6 +492,9 @@ fn main() {
             sprites,
             set_sprites,
             save_sprites,
+            export_place,
+            export_clips,
+            export_result,
             use_variant,
             reject_variant,
             add_taste,

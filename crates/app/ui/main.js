@@ -1,6 +1,7 @@
 import { $, fill, h, icon, sign, tool } from './dom.js';
 import * as agents from './agents.js';
 import * as character from './character.js';
+import * as exporting from './export.js';
 import { Flat } from './flat.js';
 import * as sprites from './sprites.js';
 import { Stage } from './stage.js';
@@ -8,7 +9,7 @@ import { tips } from './tip.js';
 import { change, count, lang, other, page, t } from './language.js';
 import { watch } from './updates.js';
 import { drawLines, drawPoses, tall } from './timeline.js';
-import { CHECKS, PARTS, about, ago, measured, part as partName, wanted } from './words.js';
+import { CHECKS, PARTS, about, ago, measured, part, wanted } from './words.js';
 
 const { invoke } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
@@ -27,6 +28,7 @@ const S = {
   mode: 'main', made: null, spriteError: '',
   home: false, recent: [], // the launch screen, also while a character is open
 };
+const partName = (name) => part(name, S.data?.flat);
 const kept = new Map(); // motion and pictures that were read already
 let stage; // the view that suits the open character: `solid` or `flat`
 let solid;
@@ -84,9 +86,10 @@ async function refresh() {
   if (other || data.reloaded || !stage.model) {
     kept.clear();
     await loadModel();
+    opening(null);
     if (turn !== latest) return;
   }
-  if (other || !item()) {
+  if ((other && before) || !item()) {
     Object.assign(S, { id: (data.clips[0] ?? data.own[0])?.id ?? null, version: null, clip: null, before: null, grid: false, time: 0, made: null });
   }
   const news = data.activity;
@@ -315,12 +318,14 @@ function render() {
   $('first').hidden = open || S.tab === 'model';
   $('work').hidden = !open || S.tab !== 'clip';
   $('tests').hidden = !open || S.tab !== 'tests';
+  $('export').hidden = !open || S.tab !== 'export';
   $('model').hidden = S.tab !== 'model';
   document.querySelector('header').hidden = document.querySelector('footer').hidden = !open && S.tab !== 'model';
   header();
   if (S.tab === 'model') return character.draw();
   if (!open) return first();
   if (S.tab === 'tests') tests();
+  else if (S.tab === 'export') exporting.screen(S.data);
   else {
     toolbar();
     clips();
@@ -345,6 +350,7 @@ function header() {
     tab('clip', 'clips', t('Clips'), t('Every motion of the character'), open('clip')),
     tab('tests', 'tests', t('Tests'), sound ? t('The whole set of clips passed') : t('Some clips need fixing'), open('tests'), all.length > 0 && h('span', { cls: `num ${sound ? '' : 'warn'}` }, `${good}/${all.length}`)),
     !S.data.flat && tab('model', 'char', t('Character'), t('Model, bones, weapon and height'), own),
+    S.data.clips.length > 0 && tab('export', 'export', t('Export'), t('Take the clips to a game engine'), open('export')),
   ] : []);
   $('title').textContent = S.data?.name ?? '';
   // An agent speaks only while it works, so a quiet one is still connected. It is also the same in every folder.
@@ -473,7 +479,10 @@ function poses() {
 function side() {
   const c = item();
   if (!c) {
-    const phrase = t('Work with the character {file}. Make its first animation: a calm idle.', { file: `${S.data.root}/character.toml` });
+    const file = `${S.data.root}/character.toml`;
+    const phrase = S.data.kind === 'object'
+      ? t('Work with the object {file}. Make its first animation: every moving part shows what it can do.', { file })
+      : t('Work with the character {file}. Make its first animation: a calm idle.', { file });
     return fill($('side'), h('h2', {}, t('The first clip')), h('p', {}, t('Tell your agent: “{phrase}”', { phrase })), h('button', { type: 'button', cls: 'b', onclick: () => copy(phrase) }, t('Copy')));
   }
   if (S.mode === 'sprites') {
@@ -616,9 +625,23 @@ async function goHome() {
 
 /** Runs a command that opens a character. It answers false when the person changed their mind. */
 async function openWith(command, input) {
-  if (await ask(command, input) === false) return;
-  Object.assign(S, { home: false, tab: 'clip', mode: 'main' });
-  await refresh();
+  try {
+    if (await ask(command, input) === false) return;
+    Object.assign(S, { home: false, tab: 'clip', mode: 'main' });
+    await refresh();
+  } finally {
+    opening(null);
+  }
+}
+
+let wait;
+/** Says that a character is being read. A light one opens before the words would appear. */
+function opening(name) {
+  clearTimeout(wait);
+  $('opening').hidden = true;
+  if (!name) return;
+  $('opening').textContent = t('Opening “{name}”…', { name });
+  wait = setTimeout(() => { $('opening').hidden = false; }, 400);
 }
 
 function first() {
@@ -638,7 +661,7 @@ function first() {
         h('button', { type: 'button', 'data-tip': t('A ready example with six clips'), onclick: () => openWith('take_knight') }, t('Take the knight')),
         h('button', { type: 'button', 'aria-label': t('Open a folder'), 'data-tip': t('A character you have worked with before'), onclick: () => openWith('choose_folder') }, icon('folder'))),
       h('h2', {}, t('Your agent')), place)),
-    h('button', { type: 'button', cls: 'i language', 'aria-label': other, onclick: () => change(false) }, other));
+    h('button', { type: 'button', cls: 'i language', 'aria-label': other, onclick: () => change(null) }, other));
 }
 
 /** A model or a folder of a character, dropped anywhere on the window. */
@@ -748,21 +771,28 @@ async function begin() {
   page();
   $('language').textContent = lang === 'uk' ? 'EN' : 'UA';
   $('language').dataset.tip = other;
-  $('language').addEventListener('click', () => change(!!S.data && !S.home));
+  $('language').addEventListener('click', () => {
+    const { id, version, side } = S;
+    change(S.data && !S.home && { id, version, side, tab: S.tab === 'model' ? 'clip' : S.tab });
+  });
   agents.connected().then((names) => { S.agents = names; header(); }).catch(console.error);
   watch($('update'), (text) => toast(text, true));
   document.addEventListener('keydown', keys);
   new ResizeObserver(() => { poses(); dirty = true; }).observe($('view'));
   setInterval(() => { if (S.data && !S.home) { header(); bar(); } }, 15_000);
+  setInterval(() => { if (S.tab === 'export' && !S.home) exporting.look(); }, 3_000);
   const over = (on) => () => document.body.classList.toggle('dropping', on && S.tab !== 'model');
   await listen('tauri://drag-enter', over(true));
   await listen('tauri://drag-leave', over(false));
   await listen('tauri://drag-drop', ({ payload }) => { over(false)(); if (payload.paths[0]) dropped(payload.paths[0]); });
+  await listen('opening', ({ payload }) => opening(payload));
   await listen('changed', () => refresh().catch(() => {}));
   requestAnimationFrame(tick);
-  // After a change of language the same character stays open.
-  const again = sessionStorage.getItem('again') && await invoke('overview').then(() => true, () => false);
+  // After a change of language the same character stays open, on the same clip.
+  const place = JSON.parse(sessionStorage.getItem('again'));
   sessionStorage.removeItem('again');
+  const again = place && await invoke('overview').then(() => true, () => false);
+  if (again) Object.assign(S, place);
   if (again || await ask('start').catch(() => false)) {
     S.playing = !calm.matches;
     await refresh();

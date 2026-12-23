@@ -1,6 +1,7 @@
 // Adding a model and choosing what is what in it: bones, weapon, hidden pieces.
 import { $, fill, h, icon, sign, tool } from './dom.js';
 import { lang, t } from './language.js';
+import { movement, partAt } from './object.js';
 import { Rig } from './rig.js';
 import { LIMBS, PARTS, part } from './words.js';
 
@@ -12,6 +13,9 @@ const PROBLEMS = [
   ['has no mesh', t('This file holds only motion, without a model. Choose the file with the character.')],
   ['cannot read the model', t('The file is damaged, or it is not a GLB.')],
   ['already has a character', t('This folder already has a character. Choose another one.')],
+  ['pivot of what it aims at', t('Both parts have the same pivot. Choose another part to point at, or move the pivot.')],
+  ['carried by the part itself', t('A part cannot point at what it carries. Choose another one.')],
+  ['carry each other in a circle', t('These parts carry each other in a circle. Choose what carries them again.')],
   ['single .glb file', t('The model has to be a single GLB file.')],
 ];
 const explain = (error) => PROBLEMS.find(([part]) => String(error).includes(part))?.[1] ?? String(error);
@@ -46,7 +50,7 @@ async function convert(path) {
   M.busy = t('Converting the FBX…');
   draw();
   const [{ fbxToGlb }, bytes] = await Promise.all([import('./vendor/convert.js'), invoke('read_model', { path })]);
-  return invoke('keep_model', new Uint8Array(await fbxToGlb(bytes)));
+  return invoke('keep_model', new Uint8Array(await fbxToGlb(bytes, M.name)));
 }
 
 /** Shows the character of the open project. */
@@ -58,12 +62,15 @@ export async function edit(whenDone, swap) {
   await examine(false);
 }
 
+/** The part of an object that is shown moving. */
+const chosen = (model) => (model.at && partAt(model.character, model.at)?.name) || null;
+
 let latest = 0;
 async function examine(guess) {
   const turn = ++latest;
   const model = M;
   try {
-    const found = await invoke('examine', { model: model.path, character: model.character });
+    const found = await invoke('examine', { model: model.path, character: model.character, part: chosen(model) });
     if (turn !== latest || model !== M) return;
     if (guess && found.kind === 'creature') {
       model.character.kind = 'creature';
@@ -81,10 +88,27 @@ async function examine(guess) {
     Object.assign(model, { found, error: '', busy: '' });
   } catch (error) {
     if (turn !== latest || model !== M) return;
-    if (model.fresh && !model.rigged && String(error).includes('has no skeleton')) return rig(model);
+    if (model.fresh && !model.rigged && String(error).includes('has no skeleton')) {
+      // Nothing in the shape says whether it is a body, so the person does. An object needs no skeleton to be shown.
+      model.ask = true;
+      become(model.character, 'object');
+      return examine(false);
+    }
     Object.assign(model, { error: explain(error), busy: '' });
   }
   draw();
+}
+
+/** Shown for a model without a skeleton: a body gets one, and a thing does not need it. */
+function question(leave) {
+  const answer = (kind, go) => h('button', { type: 'button', cls: 'version', disabled: !!M.busy, onclick: () => { M.ask = false; go(); } },
+    icon(KINDS[kind][0]), h('span', { cls: 'grow' }, h('b', {}, KINDS[kind][1]), h('br'), h('span', { cls: 'm' }, kind === 'biped' ? t('It gets a skeleton here') : KINDS[kind][2])));
+  return [
+    h('h2', {}, t('What is it?')),
+    answer('biped', () => { become(M.character, 'biped'); rig(M); }),
+    answer('object', draw),
+    h('div', { cls: 'buttons end' }, h('button', { type: 'button', cls: 'b', onclick: leave }, t('Cancel'))),
+  ];
 }
 
 /** Joints are placed and tried first. Then the model goes on like one that came with bones. */
@@ -134,16 +158,31 @@ function boneRow(role, joints) {
   return h('div', { cls: 'r' }, h('label', { for: `bone-${role.name}`, cls: `grow ${lost ? 'warn' : ''}` }, label), select);
 }
 
-/** Two legs or any other build. The engine guesses it, and the person can say otherwise. */
-function kinds(found) {
+/** Bones and parts belong to the kind they were chosen for. */
+function become(character, kind) {
+  Object.assign(character, { kind, bones: {}, part: [], root: null, forward: null });
+  if (kind !== 'biped') character.weapon = null;
+}
+
+const KINDS = {
+  biped: ['char', t('Person or other biped'), t('Two legs, two arms and a head')],
+  creature: ['creature', t('Creature'), t('Four legs, eight, wings, or no legs at all')],
+  object: ['cube', t('Object'), t('A door, weapon, vehicle or machine: stiff parts that turn and slide')],
+};
+
+/** What the model is. The engine guesses it, and the person can say otherwise. */
+function kinds() {
   const now = M.character.kind ?? 'biped';
-  const one = (kind, sign, label, does) => h('button', { type: 'button', cls: `i ${now === kind ? 'lit' : ''}`, 'aria-label': label, 'data-tip': does, 'aria-pressed': now === kind, onclick: () => now !== kind && change((c) => {
-    // Bones and parts belong to the kind they were chosen for.
-    Object.assign(c, { kind, bones: {}, part: [], root: null, forward: null });
-  }) }, icon(sign));
-  return h('div', { cls: 'r' }, h('span', { cls: 'grow' }, now === 'creature' ? t('Creature') : t('Person or other biped')),
-    now === 'creature' && tool('rerun', t('Turn the model'), t('The creature should face you in the left picture'), () => change((c) => { c.forward = WAYS[(WAYS.indexOf(c.forward ?? '+z') + 1) % WAYS.length]; })),
-    one('biped', 'char', t('Person or other biped'), t('Two legs, two arms and a head')), one('creature', 'creature', t('Creature'), t('Four legs, eight, wings, or no legs at all')));
+  return h('div', { cls: 'r' }, h('span', { cls: 'grow' }, KINDS[now][1]),
+    now !== 'biped' && tool('rerun', t('Turn the model'), t('It should face you in the left picture'), () => change((c) => {
+      const from = WAYS.indexOf(c.forward ?? '+z');
+      c.forward = WAYS[(from + 1) % WAYS.length];
+    })),
+    Object.entries(KINDS).map(([kind, [picture, label, does]]) => h('button', { type: 'button', cls: `i ${now === kind ? 'lit' : ''}`, 'aria-label': label, 'data-tip': does, 'aria-pressed': now === kind, onclick: () => {
+      if (now === kind) return;
+      M.at = null;
+      change((c) => become(c, kind));
+    } }, icon(picture))));
 }
 
 function build(found) {
@@ -185,6 +224,7 @@ export function draw() {
   const picture = found?.picture
     ? h('img', { src: found.picture, alt: t('The model from the front and the side') })
     : h('p', { cls: 'm' }, M.busy || (lost.length && !strange ? t('The model appears as soon as every bone is found.') : ''));
+  if (M.ask && !M.error) return fill(place, h('main', { cls: M.busy ? 'busy' : '' }, picture), h('aside', { 'aria-label': t('Model') }, question(leave)));
   fill(place,
     h('main', { cls: M.busy ? 'busy' : '' }, picture),
     h('aside', { 'aria-label': t('Model') },
@@ -211,15 +251,22 @@ export function draw() {
       M.carry && found && M.moves?.count > 0 && M.moves.kind !== (character.kind ?? 'biped') && h('p', { cls: 'warn' }, t('The clips of “{name}” cannot come along: this character has another build.', { name: M.moves.name })),
       M.swap && h('div', { cls: 'r' }, h('span', { cls: 'grow' }, t('Another character with these clips')), tool('swap', t('Swap the character'), t('Choose a model, and all clips move to it'), M.swap)),
       M.error && h('p', { cls: 'warn', role: 'alert' }, M.error),
-      found && kinds(found),
+      found && kinds(),
       found && character.kind === 'creature' && build(found),
-      found && character.kind !== 'creature' && [
+      found && character.kind === 'object' && movement({
+        found, character, at: M.at,
+        choose: (node) => { M.at = node; M.busy = t('Checking…'); draw(); examine(false); },
+        change: (edit) => change(edit),
+      }),
+      found && (character.kind ?? 'biped') === 'biped' && [
         h('h2', { cls: lost.length ? 'warn' : 'good', role: 'status' }, strange ? t('This does not look like a biped') : lost.length ? t('Bones not found: {n}', { n: lost.length }) : t('All bones found')),
         !strange && lost.map((r) => boneRow(r, found.joints)),
         h('details', { id: 'all-bones', open: wasOpen }, h('summary', {}, strange ? t('Name the bones yourself') : t('Bones')), (strange ? found.roles : known).map((r) => boneRow(r, found.joints))),
       ],
       found && [
-        h('h2', {}, t('What to show')), pieces(found),
+        found.parts.length > 12
+          ? h('details', { id: 'all-pieces', open: $('all-pieces')?.open }, h('summary', {}, t('What to show')), pieces(found))
+          : [h('h2', {}, t('What to show')), pieces(found)],
         h('h2', {}, t('Height')),
         h('div', { cls: 'r' }, h('span', { cls: `grow ${tall > 10 || tall < 0.1 ? 'warn' : ''}` }, t('{n} m', { n: metres })),
           h('label', { for: 'model-scale', cls: 'm' }, t('scale')),

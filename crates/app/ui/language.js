@@ -29,9 +29,9 @@ export function page() {
   document.querySelectorAll('[data-text]').forEach((e) => { e.textContent = t(e.dataset.text); });
 }
 
-/** Everything is said again, so the page starts over. `open` says whether a character stays on the screen. */
-export function change(open) {
+/** Everything is said again, so the page starts over. `place` is what stays on the screen, if a character is open. */
+export function change(place) {
   localStorage.setItem(KEY, lang === 'uk' ? 'en' : 'uk');
-  if (open) sessionStorage.setItem('again', 'yes');
+  if (place) sessionStorage.setItem('again', JSON.stringify(place));
   location.reload();
 }

@@ -13,8 +13,10 @@ animwright-autorig = { path = "../autorig" }
 animwright-cli = { path = "../cli" }
 animwright-agents = { path = "../agents" }
 animwright-core = { path = "../core" }
+animwright-engines = { path = "../engines" }
 animwright-project = { path = "../project" }
 animwright-sprites = { path = "../sprites" }
+animwright-unreal = { path = "../unreal" }
 animwright-view = { path = "../view" }
 base64 = "0.22"
 glam.workspace = true

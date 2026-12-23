@@ -44,11 +44,11 @@ export class Flat {
     this.changed();
   }
 
-  /** What the whole motion covers, in pixels of the drawing. */
-  extent(clip) {
+  /** What the whole motion of some clips covers, in pixels of the drawing. */
+  extent(clips) {
     let [left, top] = [Infinity, Infinity];
     let [right, bottom] = [-Infinity, this.model.ground[1]];
-    for (const frame of clip.motion) {
+    for (const frame of clips.flatMap((clip) => clip.motion)) {
       for (const [index, [a, b, c, d, e, f], name] of frame) {
         const part = this.model.parts[index];
         const { width, height } = part.images[name];
@@ -64,8 +64,8 @@ export class Flat {
     return [left, top, right, bottom];
   }
 
-  fit(clip, w, h) {
-    const [left, top, right, bottom] = this.extent(clip);
+  fit(clips, w, h) {
+    const [left, top, right, bottom] = this.extent(clips);
     const zoom = Math.min(w / (right - left), h / (bottom - top)) / MARGIN;
     return { zoom, x: w / 2 - ((left + right) / 2) * zoom, y: h / 2 - ((top + bottom) / 2) * zoom };
   }
@@ -131,7 +131,7 @@ export class Flat {
   draw(shown) {
     if (!this.begin()) return;
     if (!this.framed) {
-      this.view = this.fit(shown.clip, this.width, this.tall);
+      this.view = this.fit([shown.clip], this.width, this.tall);
       this.framed = true;
     }
     const { pen, view } = this;
@@ -162,13 +162,13 @@ export class Flat {
     if (!this.begin() || !clips.some(Boolean)) return;
     const w = this.width / columns;
     const h = this.tall / Math.ceil(clips.length / columns);
-    this.fitted ??= new WeakMap();
+    // One size and place for all, so that only the motion differs.
+    const key = `${w} ${h}`;
+    if (this.fitted?.clips !== clips || this.fitted.key !== key) this.fitted = { clips, key, view: this.fit(clips.filter(Boolean), w, h) };
+    const inner = this.fitted.view;
     clips.forEach((clip, i) => {
       if (!clip) return;
       const [x, y] = [(i % columns) * w, Math.floor(i / columns) * h];
-      const key = `${w} ${h}`;
-      if (this.fitted.get(clip)?.key !== key) this.fitted.set(clip, { key, view: this.fit(clip, w, h) });
-      const inner = this.fitted.get(clip).view;
       const view = { zoom: inner.zoom, x: inner.x + x, y: inner.y + y };
       const time = turn * (clip.motion.length - 1);
       this.pen.save();

@@ -45,6 +45,16 @@ Every clip above is a text file in [`examples`](examples). People get fingers, a
 
 After each edit the agent gets a sheet like this one. The orange line is the path of the sword, the marks under the feet show which foot stands on the ground, and the graph shows where the strike is fastest. `[require]` in a clip holds what must stay true, such as the frame of the hit, and is checked again after every edit.
 
+## What you see
+
+<img src="assets/window.webp" alt="The window: the knight in the frame of the hit, the path of the sword, the measurements, a mark on the sword that says to hold this frame a little longer, three versions, and the poses on a timeline." width="100%">
+
+The same clip, in a window made for people. Here a mark on the sword asks to hold the hit a little longer, and the agent reads it together with the frame and the part of the body. Every version stays on the right, so you can go back.
+
+When one version is not enough, ask for variants and choose among them side by side.
+
+<img src="assets/variants.webp" alt="Six variants of the same attack side by side, each with its own path of the sword." width="100%">
+
 ## Install
 
 Get the installer for your system from [Releases](https://github.com/KolyaSotnichenko/animwright/releases). The builds are not signed yet, so macOS and Windows ask you to confirm the first start; the release notes say how.

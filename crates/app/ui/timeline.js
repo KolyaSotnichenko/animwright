@@ -3,9 +3,12 @@ import { $, fill, h } from './dom.js';
 import { t } from './language.js';
 
 const LEFT = 24;
-const RIGHT = 36;
+/** Room for the card of the last frame. */
+const RIGHT = 64;
 const ROW = 27;
 const TOP = 100;
+/** Side of a pose's picture. The name stands under it, so that it has the whole width of the card. */
+const PICTURE = 38;
 /** Rows of parts that have no row of their own. */
 const LIMB = { hand_r: 'arm_r', lower_arm_r: 'arm_r', hand_l: 'arm_l', lower_arm_l: 'arm_l', toes_r: 'foot_r', lower_leg_r: 'foot_r', toes_l: 'foot_l', lower_leg_l: 'foot_l' };
 
@@ -23,23 +26,20 @@ export function drawPoses({ clip, pictures, marked, now, go }) {
   fill($('poses'), clip.keys.map((key, i) => {
     const start = place(key.frame, last, width);
     const next = clip.keys[i + 1];
-    // The card of the last frame has no room to its right, so it ends there.
-    const left = (k) => (k.frame > last * 0.95 ? place(k.frame, last, width) - 120 : place(k.frame, last, width));
-    const end = left(key) < start;
-    const room = (next ? Math.max(left(next), start + 17) : width) - start - 3;
-    const wide = end ? 120 : Math.max(14, Math.min(150, room));
-    const name = key.phase ?? key.pose ?? t('in-between');
+    const room = (next ? Math.max(place(next.frame, last, width), start + 17) : width) - start - 3;
+    const wide = Math.max(14, Math.min(150, room));
+    const own = key.phase ?? key.pose;
+    const name = own ?? t('in-between');
     const state = marked.has(key.frame) ? ' marked' : now === key.frame ? ' now' : '';
     return h('button', {
       type: 'button', cls: state.trim(), 'aria-label': name, 'data-tip': t('Frame {n}', { n: key.frame }), onclick: () => go(key.frame),
       style: {
-        left: `${end ? start - wide : start}px`, width: `${wide}px`,
+        left: `${start}px`, width: `${wide}px`,
       },
     }, h('span', {
       cls: 'picture',
-      // Only the middle 40 of 56 pixels, where the character stands.
-      style: { backgroundImage: pictures ? `url(${pictures})` : '', backgroundSize: `${clip.keys.length * 56}px 56px`, backgroundPosition: `${-i * 56 - 8}px 0` },
-    }), h('b', {}, name));
+      style: { backgroundImage: pictures ? `url(${pictures})` : '', backgroundSize: `${clip.keys.length * PICTURE}px ${PICTURE}px`, backgroundPosition: `${-i * PICTURE}px 0` },
+    }), wide >= (own ? 40 : 76) && h('b', {}, name));
   }));
 }
 
