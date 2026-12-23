@@ -29,6 +29,9 @@ export const CHECKS = {
   turn: [t('Jerks'), t('The largest turn of a bone within one frame.'), 'jerk'],
   reach: [t('Step within reach'), t('How far the target of a foot is beyond what the leg can reach.'), 'reach'],
   limit: [t('Limits of motion'), t('How far a part of the object goes beyond its limits: in degrees for turning, in metres for sliding.'), 'limit'],
+  fingers: [t('Fingers'), t('How far a finger bends, in percent of what a hand allows.'), 'fingers'],
+  face: [t('Face'), t('How far the eyes turn and the face is pulled, in percent of what looks natural.'), 'face'],
+  cloth: [t('Cloth'), t('How deep the body comes through the cloth and how far it stretches, in percent of what is allowed.'), 'cloth'],
   through: [t('Through a part'), t('How deep one part of the object goes into another.'), 'through'],
 };
 
@@ -37,10 +40,14 @@ const length = (value) => t('{n} cm', { n: number(value * 100, 1) });
 
 const distance = (check, value) => check.pixels ? t('{n} px', { n: number(value, 1) }) : length(value);
 
+/** Checks that join several measures, so that only the share of the limit means something. */
+const SHARES = ['fingers', 'face', 'cloth'];
+
 /** `short` leaves out the word before a number that has an icon. */
 export function measured(check, short = false) {
   if (check.kind === 'hit') return short ? `${check.value}` : t('frame {from}', { from: check.value });
   if (check.kind === 'force') return `${number(check.value * 100, 0)}%`;
+  if (SHARES.includes(check.kind)) return `${number((check.value / check.limit) * 100, 0)}%`;
   if (check.kind === 'limit') return number(check.value, 2);
   return check.kind === 'turn' ? `${number(check.value, 0)}°` : distance(check, check.value);
 }
@@ -48,6 +55,7 @@ export function measured(check, short = false) {
 export function wanted(check) {
   if (check.kind === 'hit') return t('frame {from}', { from: check.limit });
   if (check.kind === 'force') return t('up to {most}', { most: `${number(check.limit * 100, 0)}%` });
+  if (SHARES.includes(check.kind)) return t('up to {most}', { most: '100%' });
   if (check.kind === 'limit') return t('up to {most}', { most: number(check.limit, 2) });
   return t('up to {most}', { most: check.kind === 'turn' ? `${number(check.limit, 0)}°` : distance(check, check.limit) });
 }

@@ -41,6 +41,8 @@ class Body {
       bone.quaternion.fromArray(a, k + 3).slerp(this.turn.fromArray(b, k + 3), t);
       bone.scale.setScalar(a[k + 7] + (b[k + 7] - a[k + 7]) * t);
     });
+    const [now, then] = [clip.shapes[Math.floor(at)], clip.shapes[Math.min(Math.floor(at) + 1, last)]];
+    this.mesh.morphTargetInfluences?.forEach((_, i, all) => { all[i] = now ? now[i] + (then[i] - now[i]) * t : 0; });
   }
 }
 
@@ -71,11 +73,21 @@ export class Stage {
 
   /** `model` is the header of the block. Its numbers start at `from` in `buffer`. */
   async load(model, buffer, from) {
-    const numbers = new Float32Array(buffer, from);
+    const numbers = new Float32Array(buffer, from, model.corners * FLOAT);
     const pack = new T.InterleavedBuffer(numbers, FLOAT);
     model.geometry = new T.BufferGeometry();
     for (const [name, length, start] of [['position', 3, 0], ['uv', 2, 3], ['color', 3, 5], ['skinIndex', 4, 8], ['skinWeight', 4, 12]]) {
       model.geometry.setAttribute(name, new T.InterleavedBufferAttribute(pack, length, start));
+    }
+    if (model.shapes.length) {
+      const moves = new Float32Array(buffer, from + numbers.byteLength);
+      let at = 0;
+      model.geometry.morphTargetsRelative = true;
+      model.geometry.morphAttributes.position = model.shapes.map((count) => {
+        const by = new Float32Array(model.corners * 3);
+        for (const end = at + count * 4; at < end; at += 4) by.set(moves.subarray(at + 1, at + 4), moves[at] * 3);
+        return new T.BufferAttribute(by, 3);
+      });
     }
     const textures = await Promise.all(model.textures.map(picture));
     let start = 0;
@@ -123,7 +135,7 @@ export class Stage {
     const geometry = new T.BufferGeometry();
     geometry.setAttribute('position', new T.BufferAttribute(new Float32Array(lines), 3));
     const grid = new T.LineSegments(geometry, new T.LineBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.09 }));
-    const shade = new T.Mesh(new T.PlaneGeometry(count * step * 2, count * step * 2), new T.ShadowMaterial({ opacity: 0.32 }));
+    const shade = new T.Mesh(new T.PlaneGeometry(this.height * 4, this.height * 4), new T.ShadowMaterial({ opacity: 0.32 }));
     shade.receiveShadow = true;
     shade.position.z = -0.001;
     this.ground = new T.Group();
