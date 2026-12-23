@@ -181,6 +181,7 @@ Eight legs: move 1 and 3 on one side with 2 and 4 on the other, half a cycle apa
 
 - Flight: `legs_hang = 1`, `body` up. The down stroke is stretched and slower at its end, on the up stroke the wing folds (`_curl`). Give wings a `[trail]` of about 0.7, and let the body rise on the down stroke.
 - Fish and snakes: swing `tail` left and right with a `[trail]`, so that the wave runs backwards. The head turns against it by a little. If the model has bones both before and after `body`, the front part needs the opposite sign and a negative trail.
+- Deep crouches and lunges: lift the heel of the back foot (`<leg>_turn = [30, 0]`), or its shin goes through the ground.
 - Bites: `hit_with = "head"`. The body and the neck draw back and down, then the body leads and the head follows.
 
 **When the build is found wrong** (see `rig` and `look`), say it in `character.toml`:
