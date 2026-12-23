@@ -1,0 +1,120 @@
+name = "talk"
+frames = 72
+fps = 24
+
+[lag]
+chest = 1.0
+head = 2.0
+fingers_l = 1.0
+
+[pose.stance]
+hips = [0.0, 0.0, -0.02]
+hips_turn = [0.0, -8.0, 0.0]
+spine = [2.0, 0.0, 0.0]
+chest = [0.0, 4.0, 0.0]
+head = [0.0, 4.0, 0.0]
+foot_r = [-0.03, -0.06, 0.0]
+foot_l = [0.03, 0.06, 0.0]
+foot_r_turn = [0.0, -14.0]
+foot_l_turn = [0.0, 14.0]
+arm_r = [-0.5, 0.15, -1.0]
+reach_r = 0.93
+elbow_r = [-0.6, -1.0, 0.0]
+weapon = [-0.1, 0.8, -0.6]
+arm_l = [0.45, 0.1, -1.0]
+reach_l = 0.93
+elbow_l = [0.6, -1.0, 0.0]
+fingers_l = [0.25, 0.3, 0.35, 0.4, 0.1]
+
+[[key]]
+frame = 0
+pose = "stance"
+
+# "Stop!": an open palm, wide eyes, raised brows.
+[[key]]
+frame = 9
+pose = "stance"
+[key.set]
+chest = [-3.0, -10.0, 0.0]
+head = [-3.0, 0.0, 0.0]
+arm_l = [0.25, 0.9, 0.1]
+reach_l = 0.85
+elbow_l = [0.8, -0.3, -0.8]
+hand_l = [-65.0, 0.0, 0.0]
+fingers_l = [0.0, 0.0, 0.0, 0.0, 0.7]
+brows = [0.3, 0.8]
+squint = 0.0
+
+[[key]]
+frame = 24
+pose = "stance"
+[key.set]
+chest = [-3.0, -10.0, 0.0]
+head = [-3.0, 0.0, 0.0]
+arm_l = [0.25, 0.9, 0.1]
+reach_l = 0.82
+elbow_l = [0.8, -0.3, -0.8]
+hand_l = [-65.0, 0.0, 0.0]
+fingers_l = [0.05, 0.05, 0.05, 0.05, 0.6]
+brows = [-0.6, 0.0]
+squint = 0.3
+
+# A blink on the way.
+[[key]]
+frame = 28
+[key.set]
+blink = [0.0, 0.0]
+[[key]]
+frame = 30
+[key.set]
+blink = [1.0, 1.0]
+[[key]]
+frame = 33
+[key.set]
+blink = [0.0, 0.0]
+
+# "I know you.": points and smiles.
+[[key]]
+frame = 40
+pose = "stance"
+[key.set]
+chest = [3.0, -14.0, 0.0]
+head = [4.0, 2.0, 5.0]
+arm_l = [0.05, 1.0, -0.05]
+reach_l = 0.9
+elbow_l = [0.8, -0.3, -0.8]
+hand_l = [0.0, 0.0, 0.0]
+fingers_l = [0.0, 0.95, 1.0, 1.0, 0.0]
+thumb_l = [0.6, 0.8]
+brows = [0.2, 0.5]
+smile = [0.55, 0.75]
+
+[[key]]
+frame = 54
+pose = "stance"
+[key.set]
+chest = [3.0, -12.0, 0.0]
+head = [4.0, 2.0, 5.0]
+arm_l = [0.08, 1.0, -0.1]
+reach_l = 0.86
+elbow_l = [0.8, -0.3, -0.8]
+fingers_l = [0.05, 0.95, 1.0, 1.0, 0.0]
+thumb_l = [0.6, 0.8]
+smile = [0.6, 0.8]
+
+[[key]]
+frame = 72
+pose = "stance"
+[key.set]
+smile = [0.2, 0.3]
+
+[[say]]
+from = 8
+to = 18
+text = "Stop!"
+loud = 1.0
+
+[[say]]
+from = 36
+to = 54
+text = "I know you."

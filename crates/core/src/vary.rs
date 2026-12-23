@@ -1,7 +1,7 @@
 use rayon::prelude::*;
 
 use crate::check::{Kind, Report, check};
-use crate::clip::{Change, Clip, Value};
+use crate::clip::{Change, Clip, Value, Vary};
 use crate::rig::Rig;
 use crate::solve::{Motion, solve};
 use crate::{Error, Result};
@@ -32,12 +32,9 @@ pub fn search(clip: &Clip, rig: &Rig, count: usize, keep: usize, seed: u64) -> R
     if clip.vary.is_empty() {
         return Err(Error::Invalid("the clip has no [[vary]] section, so there is nothing to try".into()));
     }
-    let samples = spread(count, clip.vary.len(), seed);
-    let mut variants: Vec<Variant> = samples
+    let mut variants: Vec<Variant> = samples(&clip.vary, count, seed)
         .into_par_iter()
-        .filter_map(|unit| {
-            let values: Vec<f64> =
-                clip.vary.iter().zip(unit).map(|(v, u)| v.range[0] + (v.range[1] - v.range[0]) * u).collect();
+        .filter_map(|values| {
             // Moving keys past each other makes an invalid clip, which is no variant.
             let clip = apply(clip, rig, &values).ok()?;
             let motion = solve(&clip, rig);
@@ -47,45 +44,57 @@ pub fn search(clip: &Clip, rig: &Rig, count: usize, keep: usize, seed: u64) -> R
         .collect();
     let tried = variants.len();
 
-    let mut discarded: Vec<(String, usize)> = Vec::new();
-    for issue in variants.iter().flat_map(|v| v.report.issues()) {
-        // The frames in these two differ per variant.
-        let what = match issue.kind {
-            Kind::Hit => "the strike is at the wrong frame",
-            Kind::Force => "the strike is weak",
-            _ => &issue.what,
-        };
-        match discarded.iter_mut().find(|(w, _)| w == what) {
-            Some(entry) => entry.1 += 1,
-            None => discarded.push((what.to_owned(), 1)),
-        }
-    }
-    discarded.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
+    // The frames in these two differ per variant.
+    let discarded = tally(variants.iter().flat_map(|v| v.report.issues()).map(|issue| match issue.kind {
+        Kind::Hit => "the strike is at the wrong frame",
+        Kind::Force => "the strike is weak",
+        _ => &issue.what,
+    }));
 
     variants.retain(|v| v.report.passed());
     let passed = variants.len();
     variants.sort_by(|a, b| a.report.strain().total_cmp(&b.report.strain()));
-    Ok(Search { best: distinct(variants, keep, rig), tried, discarded, passed })
+    let best = distinct(variants, keep, rig.height * 0.005, |a, b| difference(&a.motion, &b.motion));
+    Ok(Search { best, tried, discarded, passed })
 }
 
-/// Takes the first variant, then again and again the one least like those taken.
-fn distinct(mut variants: Vec<Variant>, keep: usize, rig: &Rig) -> Vec<Variant> {
+/// Counts equal texts, the most common first.
+pub fn tally<'a>(texts: impl Iterator<Item = &'a str>) -> Vec<(String, usize)> {
+    let mut counted: Vec<(String, usize)> = Vec::new();
+    for text in texts {
+        match counted.iter_mut().find(|(t, _)| t == text) {
+            Some(entry) => entry.1 += 1,
+            None => counted.push((text.to_owned(), 1)),
+        }
+    }
+    counted.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
+    counted
+}
+
+/// Takes the first variant, then again and again the one least like those taken, until the next
+/// one differs by less than `least`.
+pub fn distinct<T: Send + Sync>(
+    mut variants: Vec<T>,
+    keep: usize,
+    least: f64,
+    difference: impl Fn(&T, &T) -> f64 + Sync,
+) -> Vec<T> {
     if variants.is_empty() || keep == 0 {
         return Vec::new();
     }
     let mut nearest = vec![f64::INFINITY; variants.len()];
     let mut taken = vec![0];
     while taken.len() < keep.min(variants.len()) {
-        let latest = &variants[taken[taken.len() - 1]].motion;
-        nearest.par_iter_mut().zip(&variants).for_each(|(n, v)| *n = n.min(difference(latest, &v.motion)));
+        let latest = &variants[taken[taken.len() - 1]];
+        nearest.par_iter_mut().zip(&variants).for_each(|(n, v)| *n = n.min(difference(latest, v)));
         let Some(next) = (0..variants.len()).max_by(|a, b| nearest[*a].total_cmp(&nearest[*b])) else { break };
-        if nearest[next] < rig.height * 0.005 {
+        if nearest[next] < least {
             break;
         }
         taken.push(next);
     }
     let order = taken;
-    let mut out: Vec<Option<Variant>> = variants.drain(..).map(Some).collect();
+    let mut out: Vec<Option<T>> = variants.drain(..).map(Some).collect();
     order.into_iter().filter_map(|i| out[i].take()).collect()
 }
 
@@ -124,8 +133,7 @@ pub fn apply(clip: &Clip, rig: &Rig, values: &[f64]) -> Result<Clip> {
                         vary.name, key.frame
                     )));
                 };
-                let changed = if vary.change == Change::Scale { numbers[part] * value } else { numbers[part] + value };
-                numbers[part] = (changed * 1e4).round() / 1e4;
+                numbers[part] = vary.changed(numbers[part], *value);
                 out.keys[index].set.insert(name.to_owned(), Value::Many(numbers));
             }
         }
@@ -134,6 +142,12 @@ pub fn apply(clip: &Clip, rig: &Rig, values: &[f64]) -> Result<Clip> {
     out.vary.clear();
     out.validate()?;
     Ok(out)
+}
+
+/// Values to try, one for each entry of `vary`, `count` times.
+pub fn samples(vary: &[Vary], count: usize, seed: u64) -> Vec<Vec<f64>> {
+    let scale = |(v, u): (&Vary, f64)| v.range[0] + (v.range[1] - v.range[0]) * u;
+    spread(count, vary.len(), seed).into_iter().map(|unit| vary.iter().zip(unit).map(scale).collect()).collect()
 }
 
 /// Latin hypercube: every range is covered evenly, whatever the count.

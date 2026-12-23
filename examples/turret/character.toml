@@ -1,0 +1,21 @@
+# Kenney Space Kit, CC0: https://kenney.nl/assets/space-kit
+kind = "object"
+model = "Turret.glb"
+forward = "-z"
+
+[[part]]
+name = "head"
+bones = ["turret"]
+turn = { axis = [0, 0, 1], limits = [-170, 170] }
+
+[[part]]
+name = "barrel_l"
+bones = ["Group#1"]
+slide = { axis = [0, 1, 0], limits = [-0.08, 0] }
+through = ["head"]
+
+[[part]]
+name = "barrel_r"
+bones = ["Group#2"]
+slide = { axis = [0, 1, 0], limits = [-0.08, 0] }
+through = ["head"]

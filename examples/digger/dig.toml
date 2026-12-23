@@ -1,0 +1,126 @@
+# Drives up, digs, lifts, swings aside and empties the bucket. The clip never mentions the treads, the
+# wheels or the cylinders: character.toml says what they follow.
+name = "dig"
+frames = 150
+fps = 30
+
+[require]
+max_below_ground = 0.3   # the bucket goes into the soil
+max_overlap = 0.06       # the arm is hinged, so its ends overlap a little
+
+[[key]]
+frame = 0
+phase = "drive"
+[key.set]
+body = [0, 0, 0]
+body_turn = [0, 0, 0]
+house_turn = 0
+boom_turn = -20
+stick_turn = -10
+bucket_turn = 20
+
+[[key]]
+frame = 8
+[key.set]
+body_turn = [-1.5, 0, 0]
+
+[[key]]
+frame = 16
+[key.set]
+body_turn = [0, 0, 0]
+
+[[key]]
+frame = 36
+[key.set]
+body_turn = [0, 0, 0]
+
+[[key]]
+frame = 42
+phase = "stop"
+[key.set]
+body = [0, 1.2, 0]
+body_turn = [2, 0, 0]
+boom_turn = -20
+stick_turn = -10
+bucket_turn = 20
+
+[[key]]
+frame = 49
+[key.set]
+body_turn = [0, 0, 0]
+
+[[key]]
+frame = 66
+phase = "reach"
+[key.set]
+body_turn = [0, 0, 0]
+boom_turn = 8
+stick_turn = -32
+bucket_turn = -20
+
+[[key]]
+frame = 74
+phase = "bite"
+[key.set]
+body_turn = [0.8, 0, 0]
+boom_turn = 9
+stick_turn = -26
+bucket_turn = -10
+
+[[key]]
+frame = 92
+phase = "scoop"
+[key.set]
+body_turn = [1, 0, 0]
+boom_turn = 8
+stick_turn = 10
+bucket_turn = 45
+
+[[key]]
+frame = 108
+phase = "lift"
+[key.set]
+body_turn = [0, 0, 0]
+house_turn = 0
+boom_turn = -26
+stick_turn = 2
+bucket_turn = 62
+
+[[key]]
+frame = 130
+phase = "swing"
+[key.set]
+house_turn = 75
+boom_turn = -26
+stick_turn = -12
+bucket_turn = 62
+
+[[key]]
+frame = 140
+phase = "dump"
+[key.set]
+house_turn = 75
+boom_turn = -24
+stick_turn = -18
+bucket_turn = -45
+
+[[key]]
+frame = 143
+[key.set]
+bucket_turn = -38
+
+[[key]]
+frame = 146
+[key.set]
+bucket_turn = -45
+
+[[key]]
+frame = 150
+phase = "end"
+[key.set]
+body = [0, 1.2, 0]
+body_turn = [0, 0, 0]
+house_turn = 75
+boom_turn = -24
+stick_turn = -18
+bucket_turn = -45
