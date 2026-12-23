@@ -1,8 +1,10 @@
 use std::fs;
 use std::path::Path;
 
-use aviato_project::{Author, Project};
-use aviato_unreal::{Exported, Options, SCRIPT_NAME, SPRITE_SCRIPT_NAME, add_sprite_import, export, imported, result};
+use animwright_project::{Author, Project};
+use animwright_unreal::{
+    Exported, Options, SCRIPT_NAME, SPRITE_SCRIPT_NAME, add_sprite_import, export, imported, result,
+};
 use serde_json::{Value, json};
 
 const EXAMPLE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/knight");
@@ -57,8 +59,8 @@ fn the_manifest_says_what_a_glb_cannot() {
     let folder = copy();
     let out = folder.path().join("unreal");
     let exported = export(&folder.path().join("character.toml"), &[], &out, &drafts()).unwrap();
-    let manifest: Value = serde_json::from_slice(&fs::read(out.join("aviato.json")).unwrap()).unwrap();
-    assert_eq!(manifest["to"], "/Game/Aviato/Knight");
+    let manifest: Value = serde_json::from_slice(&fs::read(out.join("animwright.json")).unwrap()).unwrap();
+    assert_eq!(manifest["to"], "/Game/Animwright/Knight");
     let clip = |name: &str| manifest["clips"].as_array().unwrap().iter().find(|c| c["name"] == name).unwrap().clone();
 
     assert_eq!((clip("run")["loop"].clone(), clip("run")["root_motion"].clone()), (json!(true), json!(false)));
@@ -84,9 +86,9 @@ fn a_result_belongs_to_one_export() {
     export(&character, &idle, &out, &drafts()).unwrap();
     assert!(imported(&out).unwrap().is_none());
 
-    let manifest: Value = serde_json::from_slice(&fs::read(out.join("aviato.json")).unwrap()).unwrap();
+    let manifest: Value = serde_json::from_slice(&fs::read(out.join("animwright.json")).unwrap()).unwrap();
     let mut result = json!({"id": manifest["id"], "engine": "5.8.0", "problems": [], "clips": [{
-        "name": "idle", "asset": "/Game/Aviato/Knight/A_idle", "montage": null, "off_by": 0.01,
+        "name": "idle", "asset": "/Game/Animwright/Knight/A_idle", "montage": null, "off_by": 0.01,
         "off_where": "head, frame 3", "events": [], "problems": [],
     }]});
     fs::write(out.join("imported.json"), result.to_string()).unwrap();
@@ -111,7 +113,8 @@ fn sprite_sheets_get_their_own_script() {
     let folder = tempfile::tempdir().unwrap();
     fs::write(folder.path().join("other.json"), "{}").unwrap();
     assert!(add_sprite_import(folder.path(), None).is_err());
-    let sheet = json!({"meta": {"image": "attack.png", "aviato": {"clip": "attack"}}, "animations": [], "frames": {}});
+    let sheet =
+        json!({"meta": {"image": "attack.png", "animwright": {"clip": "attack"}}, "animations": [], "frames": {}});
     fs::write(folder.path().join("attack.json"), sheet.to_string()).unwrap();
     let (script, sheets) = add_sprite_import(folder.path(), Some("/Game/Sprites")).unwrap();
     assert!(script.ends_with(SPRITE_SCRIPT_NAME) && script.exists());

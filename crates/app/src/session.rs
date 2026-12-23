@@ -5,14 +5,14 @@ use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use animwright_cli::work::Figure;
+use animwright_core::check::{Kind, strike_path};
+use animwright_core::own::Player;
+use animwright_core::{Bone, Character, Clip, Motion, Report, Rig, check, solve};
+use animwright_project::{Author, Project, Version};
+use animwright_sprites::{Atlas, Settings, bake};
+use animwright_view::{Renderer, View};
 use anyhow::{Context, Result};
-use aviato_cli::work::Figure;
-use aviato_core::check::{Kind, strike_path};
-use aviato_core::own::Player;
-use aviato_core::{Bone, Character, Clip, Motion, Report, Rig, check, solve};
-use aviato_project::{Author, Project, Version};
-use aviato_sprites::{Atlas, Settings, bake};
-use aviato_view::{Renderer, View};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use glam::DQuat;
@@ -94,7 +94,7 @@ impl Session {
             "taste": project.taste()?,
             "activity": project.activity()?,
             "hold": project.on_hold(),
-            "now": aviato_project::now(),
+            "now": animwright_project::now(),
         }))
     }
 

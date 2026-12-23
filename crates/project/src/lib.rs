@@ -1,7 +1,7 @@
 //! What the window and the agents share about a folder of clips.
 //!
 //! The agent's MCP server and the window are separate programs that may start and stop at any
-//! time, so they meet in files under `.aviato`, beside the character.
+//! time, so they meet in files under `.animwright`, beside the character.
 
 use std::fs::{self, File};
 use std::path::{Component, Path, PathBuf};
@@ -11,7 +11,7 @@ use anyhow::{Context, Result, bail};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-pub const DATA: &str = ".aviato";
+pub const DATA: &str = ".animwright";
 pub const CHARACTER: &str = "character.toml";
 
 #[derive(Debug, Clone)]

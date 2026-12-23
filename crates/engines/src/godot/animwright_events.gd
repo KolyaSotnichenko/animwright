@@ -1,9 +1,9 @@
 extends Node
-## Tells the game about the moments that Aviato's clips promise.
+## Tells the game about the moments that Animwright's clips promise.
 ##
 ## Connect it in the editor, or in code:
 ## [codeblock]
-## $Knight/AviatoEvents.event.connect(func(name, clip): print(name, " in ", clip))
+## $Knight/AnimwrightEvents.event.connect(func(name, clip): print(name, " in ", clip))
 ## [/codeblock]
 
 ## [param name] is "Hit" when a strike lands, and "Step_L" or "Step_R" when that foot comes down.

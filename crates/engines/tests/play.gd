@@ -15,7 +15,7 @@ func hear(what: StringName, clip: StringName) -> void:
 func run() -> void:
 	var knight: Node = load("res://characters/knight/Knight.glb").instantiate()
 	root.add_child(knight)
-	knight.get_node("AviatoEvents").event.connect(hear)
+	knight.get_node("AnimwrightEvents").event.connect(hear)
 	var player: AnimationPlayer = knight.get_node("AnimationPlayer")
 	var skeleton: Skeleton3D = knight.find_children("*", "Skeleton3D", true, false)[0]
 	for clip in ["attack", "run", "death"]:

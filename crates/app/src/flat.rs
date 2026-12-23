@@ -1,7 +1,7 @@
 //! A character made of flat parts, in the form that the window shows.
 
-use aviato_sprites::parts::{Measured, PuppetFrame};
-use aviato_sprites::{Puppet, PuppetClip, PuppetReport};
+use animwright_sprites::parts::{Measured, PuppetFrame};
+use animwright_sprites::{Puppet, PuppetClip, PuppetReport};
 use glam::DVec2;
 use image::RgbaImage;
 use serde_json::{Map, Value, json};

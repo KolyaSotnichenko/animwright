@@ -1,14 +1,14 @@
 //! Hands clips over to game engines other than Unreal, which has its own crate on top of `shared`.
 //!
 //! All clips go into one GLB. What a GLB has no place for (loops, strikes, steps) is in its
-//! `extras`, and again in `aviato.json` with the places where the joints must be. Godot and Unity
+//! `extras`, and again in `animwright.json` with the places where the joints must be. Godot and Unity
 //! also get what brings all that into the engine by itself; any other engine reads the two files.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use animwright_core::export::Take;
 use anyhow::{Context, Result, bail};
-use aviato_core::export::Take;
 use glam::DVec3;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -26,7 +26,7 @@ pub use sprites::{Sheets, export_sprites};
 pub enum Engine {
     Godot,
     Unity,
-    /// No engine in particular: the GLB and `aviato.json` alone.
+    /// No engine in particular: the GLB and `animwright.json` alone.
     Glb,
 }
 
@@ -36,12 +36,12 @@ impl Engine {
             "godot" => Self::Godot,
             "unity" => Self::Unity,
             "glb" => Self::Glb,
-            _ => bail!("\"{name}\" is not an engine Aviato writes for: choose godot, unity or glb"),
+            _ => bail!("\"{name}\" is not an engine Animwright writes for: choose godot, unity or glb"),
         })
     }
 }
 
-/// `aviato.json`. Places are in metres and in glTF's axes: X to the character's left, Y up, Z forward.
+/// `animwright.json`. Places are in metres and in glTF's axes: X to the character's left, Y up, Z forward.
 #[derive(Debug, Clone, Serialize)]
 struct Manifest {
     /// Tells apart the results of different exports.
@@ -77,7 +77,7 @@ pub fn export(engine: Engine, character: &Path, clips: &[PathBuf], out: &Path, o
     let home = home(engine, &folder)?;
     let mut cast = shared::gather(character, clips, options, |_| String::new(), place)?;
     cast.exporter.set_meshes_apart();
-    let id = aviato_project::now();
+    let id = animwright_project::now();
     let model = format!("{}.glb", cast.name);
     let root = cast.exporter.root_name().map(str::to_owned);
 
@@ -95,12 +95,12 @@ pub fn export(engine: Engine, character: &Path, clips: &[PathBuf], out: &Path, o
                 motion,
                 fps: item.fps,
                 root_motion: item.root_motion,
-                extras: json!({ "aviato": about }),
+                extras: json!({ "animwright": about }),
             }
         })
         .collect();
     // The id makes every export a new file, so that the engine imports it even if only a promise changed.
-    let bytes = cast.exporter.clips(&takes, json!({ "aviato": { "id": id, "root": root } }));
+    let bytes = cast.exporter.clips(&takes, json!({ "animwright": { "id": id, "root": root } }));
 
     let manifest = Manifest {
         id,

@@ -2,12 +2,12 @@
 
 use std::path::{Path, PathBuf};
 
+use animwright_cli::carry::carry_set;
+use animwright_core::adopt::inspect;
+use animwright_core::{Character, Motion, Rig};
+use animwright_project::{CHARACTER, Project};
+use animwright_view::{Renderer, View};
 use anyhow::{Context, Result, bail};
-use aviato_cli::carry::carry_set;
-use aviato_core::adopt::inspect;
-use aviato_core::{Character, Motion, Rig};
-use aviato_project::{CHARACTER, Project};
-use aviato_view::{Renderer, View};
 use serde_json::{Value, json};
 
 use crate::session;
@@ -19,7 +19,7 @@ pub fn examine(model: &Path, character: &Character) -> Result<Value> {
     let found = inspect(&bytes, character)?;
     let complete = found.missing().next().is_none();
     let picture = if complete { Some(picture(&Rig::from_glb(&bytes, character)?)?) } else { None };
-    let side = |held: Option<aviato_core::Side>| held.map(|s| s.suffix());
+    let side = |held: Option<animwright_core::Side>| held.map(|s| s.suffix());
     Ok(json!({
         "joints": found.joints,
         "roles": found.roles.iter().map(|r| json!({"name": r.name, "node": r.node, "optional": r.optional})).collect::<Vec<_>>(),
@@ -131,7 +131,7 @@ mod tests {
         let seen = examine(&model, &Character::default()).unwrap();
         assert_eq!(seen["kind"], "creature");
         let seen =
-            examine(&model, &Character { kind: aviato_core::rig::Kind::Creature, ..Character::default() }).unwrap();
+            examine(&model, &Character { kind: animwright_core::rig::Kind::Creature, ..Character::default() }).unwrap();
         assert_eq!(seen["complete"], true);
         assert_eq!(seen["limbs"].as_array().unwrap().iter().filter(|l| l["kind"] == "leg").count(), 4);
     }

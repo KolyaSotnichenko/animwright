@@ -597,7 +597,7 @@ fn each_view(document: &mut Value, visit: &mut dyn FnMut(&mut Value)) {
 
 pub(crate) fn glb(document: &Value, blob: &[u8]) -> Vec<u8> {
     let mut document = document.clone();
-    document["asset"]["generator"] = json!("Aviato");
+    document["asset"]["generator"] = json!("Animwright");
     document["buffers"] = json!([{"byteLength": blob.len()}]);
     if let Value::Object(top) = &mut document {
         // The format does not allow empty lists.

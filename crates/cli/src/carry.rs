@@ -2,10 +2,10 @@
 
 use std::path::Path;
 
+use animwright_core::carry::carry;
+use animwright_core::{Clip, Report, Rig, check, solve};
+use animwright_project::{Author, Project};
 use anyhow::{Context, Result, ensure};
-use aviato_core::carry::carry;
-use aviato_core::{Clip, Report, Rig, check, solve};
-use aviato_project::{Author, Project};
 
 use crate::work::load_rig;
 

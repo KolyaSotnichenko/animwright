@@ -3,10 +3,10 @@
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-use aviato_core::check::Kind;
-use aviato_core::export::Exporter;
-use aviato_core::rig::{RigBone, Side};
-use aviato_core::{Bone, Character, Clip, Motion, Rig, check, solve};
+use animwright_core::check::Kind;
+use animwright_core::export::Exporter;
+use animwright_core::rig::{RigBone, Side};
+use animwright_core::{Bone, Character, Clip, Motion, Rig, check, solve};
 use glam::DVec3;
 
 fn example(file: &str) -> PathBuf {
@@ -186,7 +186,7 @@ fn bones_that_a_model_has_can_be_cloth() {
 }
 
 /// The knight with its cape, read as another kind of body.
-fn knight_as(kind: aviato_core::rig::Kind) -> Rig {
+fn knight_as(kind: animwright_core::rig::Kind) -> Rig {
     let character = Character::read(&example("knight/character.toml")).unwrap();
     let model = std::fs::read(example("knight/Knight.glb")).unwrap();
     let weapon = None;
@@ -208,7 +208,7 @@ fn cloth_issues(clip: &Clip, rig: &Rig, motion: &Motion) -> Vec<String> {
 
 #[test]
 fn a_creature_has_cloth_and_a_face() {
-    let rig = knight_as(aviato_core::rig::Kind::Creature);
+    let rig = knight_as(animwright_core::rig::Kind::Creature);
     let (clip_, motion) =
         clip(&rig, &[(0, "body_turn = [0, 0, 0]"), (12, "body_turn = [0, 70, 0]"), (24, "body_turn = [0, 0, 0]")]);
     assert_eq!(cloth_issues(&clip_, &rig, &motion), Vec::<String>::new());
@@ -223,7 +223,7 @@ fn a_creature_has_cloth_and_a_face() {
 
     let (character, _) = human();
     let model = std::fs::read(&character.model).unwrap();
-    let creature = Character { kind: aviato_core::rig::Kind::Creature, weapon: None, ..character.clone() };
+    let creature = Character { kind: animwright_core::rig::Kind::Creature, weapon: None, ..character.clone() };
     let rig = Rig::from_glb(&model, &creature).unwrap();
     let (_, motion) = held(&rig, "blink = [1, 1]");
     assert_eq!(shape(&rig, &motion, 0, "eyeBlinkLeft"), 1.0);
@@ -231,7 +231,7 @@ fn a_creature_has_cloth_and_a_face() {
 
 #[test]
 fn cloth_grows_with_what_carries_it() {
-    let rig = knight_as(aviato_core::rig::Kind::Object);
+    let rig = knight_as(animwright_core::rig::Kind::Object);
     let (clip, motion) = clip(&rig, &[(0, "body_size = 0.5"), (20, "body_size = 1.0"), (40, "body_size = 1.0")]);
     assert_eq!(cloth_issues(&clip, &rig, &motion), Vec::<String>::new());
     let long = |f: usize| {

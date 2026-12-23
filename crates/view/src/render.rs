@@ -1,8 +1,8 @@
 mod sprite;
 
+use animwright_core::solve::Frame;
+use animwright_core::{Bone, Motion, Rig, Side};
 use anyhow::{Context, Result};
-use aviato_core::solve::Frame;
-use aviato_core::{Bone, Motion, Rig, Side};
 use glam::DVec3;
 use image::{Rgb, RgbImage};
 

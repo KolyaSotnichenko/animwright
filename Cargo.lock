@@ -42,6 +42,165 @@ dependencies = [
 ]
 
 [[package]]
+name = "animwright-agents"
+version = "0.1.0"
+dependencies = [
+ "include_dir",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.23",
+ "toml_edit 0.23.10+spec-1.0.0",
+]
+
+[[package]]
+name = "animwright-app"
+version = "0.1.0"
+dependencies = [
+ "animwright-agents",
+ "animwright-autorig",
+ "animwright-cli",
+ "animwright-core",
+ "animwright-project",
+ "animwright-sprites",
+ "animwright-view",
+ "anyhow",
+ "base64 0.22.1",
+ "glam",
+ "image",
+ "notify",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-dialog",
+ "tauri-plugin-updater",
+ "tempfile",
+]
+
+[[package]]
+name = "animwright-autorig"
+version = "0.1.0"
+dependencies = [
+ "animwright-core",
+ "animwright-view",
+ "anyhow",
+ "glam",
+ "gltf",
+ "image",
+ "rayon",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toml 0.9.12+spec-1.1.0",
+]
+
+[[package]]
+name = "animwright-cli"
+version = "0.1.0"
+dependencies = [
+ "animwright-agents",
+ "animwright-autorig",
+ "animwright-core",
+ "animwright-engines",
+ "animwright-project",
+ "animwright-sprites",
+ "animwright-unreal",
+ "animwright-view",
+ "anyhow",
+ "base64 0.22.1",
+ "glam",
+ "image",
+ "rmcp",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "toml 0.9.12+spec-1.1.0",
+]
+
+[[package]]
+name = "animwright-core"
+version = "0.1.0"
+dependencies = [
+ "glam",
+ "gltf",
+ "rayon",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.23",
+ "toml 0.9.12+spec-1.1.0",
+ "toml_edit 0.25.22+spec-1.1.0",
+]
+
+[[package]]
+name = "animwright-engines"
+version = "0.1.0"
+dependencies = [
+ "animwright-core",
+ "animwright-project",
+ "anyhow",
+ "glam",
+ "image",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "animwright-project"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "dunce",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "animwright-sprites"
+version = "0.1.0"
+dependencies = [
+ "animwright-core",
+ "animwright-view",
+ "anyhow",
+ "glam",
+ "image",
+ "rayon",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toml 0.9.12+spec-1.1.0",
+]
+
+[[package]]
+name = "animwright-unreal"
+version = "0.1.0"
+dependencies = [
+ "animwright-core",
+ "animwright-engines",
+ "animwright-project",
+ "anyhow",
+ "glam",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "animwright-view"
+version = "0.1.0"
+dependencies = [
+ "animwright-core",
+ "anyhow",
+ "font8x8",
+ "glam",
+ "image",
+ "rayon",
+]
+
+[[package]]
 name = "anyhow"
 version = "1.0.105"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -93,165 +252,6 @@ name = "autocfg"
 version = "1.5.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "107d767ae7f210ff0fc54d5c3a5b82d419af40bac5d038cc0a8a85c1c9720d0c"
-
-[[package]]
-name = "aviato-agents"
-version = "0.1.0"
-dependencies = [
- "include_dir",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 2.0.23",
- "toml_edit 0.23.10+spec-1.0.0",
-]
-
-[[package]]
-name = "aviato-app"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "aviato-agents",
- "aviato-autorig",
- "aviato-cli",
- "aviato-core",
- "aviato-project",
- "aviato-sprites",
- "aviato-view",
- "base64 0.22.1",
- "glam",
- "image",
- "notify",
- "serde",
- "serde_json",
- "tauri",
- "tauri-build",
- "tauri-plugin-dialog",
- "tauri-plugin-updater",
- "tempfile",
-]
-
-[[package]]
-name = "aviato-autorig"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "aviato-core",
- "aviato-view",
- "glam",
- "gltf",
- "image",
- "rayon",
- "serde",
- "serde_json",
- "tempfile",
- "toml 0.9.12+spec-1.1.0",
-]
-
-[[package]]
-name = "aviato-cli"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "aviato-agents",
- "aviato-autorig",
- "aviato-core",
- "aviato-engines",
- "aviato-project",
- "aviato-sprites",
- "aviato-unreal",
- "aviato-view",
- "base64 0.22.1",
- "glam",
- "image",
- "rmcp",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
- "toml 0.9.12+spec-1.1.0",
-]
-
-[[package]]
-name = "aviato-core"
-version = "0.1.0"
-dependencies = [
- "glam",
- "gltf",
- "rayon",
- "serde",
- "serde_json",
- "thiserror 2.0.23",
- "toml 0.9.12+spec-1.1.0",
- "toml_edit 0.25.22+spec-1.1.0",
-]
-
-[[package]]
-name = "aviato-engines"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "aviato-core",
- "aviato-project",
- "glam",
- "image",
- "serde",
- "serde_json",
- "tempfile",
-]
-
-[[package]]
-name = "aviato-project"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "dunce",
- "serde",
- "serde_json",
- "tempfile",
-]
-
-[[package]]
-name = "aviato-sprites"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "aviato-core",
- "aviato-view",
- "glam",
- "image",
- "rayon",
- "serde",
- "serde_json",
- "tempfile",
- "toml 0.9.12+spec-1.1.0",
-]
-
-[[package]]
-name = "aviato-unreal"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "aviato-core",
- "aviato-engines",
- "aviato-project",
- "glam",
- "serde",
- "serde_json",
- "tempfile",
-]
-
-[[package]]
-name = "aviato-view"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "aviato-core",
- "font8x8",
- "glam",
- "image",
- "rayon",
-]
 
 [[package]]
 name = "base64"

@@ -1,12 +1,12 @@
 [package]
-name = "aviato-view"
+name = "animwright-view"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [dependencies]
 anyhow.workspace = true
-aviato-core = { path = "../core" }
+animwright-core = { path = "../core" }
 font8x8 = "0.3"
 glam.workspace = true
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }

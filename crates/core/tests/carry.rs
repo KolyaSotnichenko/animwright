@@ -2,8 +2,8 @@
 
 use std::path::{Path, PathBuf};
 
-use aviato_core::carry::carry;
-use aviato_core::{Bone, Character, Clip, Rig, check, solve};
+use animwright_core::carry::carry;
+use animwright_core::{Bone, Character, Clip, Rig, check, solve};
 
 fn example(file: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/knight").join(file)

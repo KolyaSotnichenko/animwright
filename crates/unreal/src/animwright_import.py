@@ -11,10 +11,10 @@ import traceback
 import unreal
 
 FOLDER = os.path.dirname(os.path.abspath(__file__))
-# Each event name has its own track, "Aviato_Hit": Unreal loses one of two notifies that share a
+# Each event name has its own track, "Animwright_Hit": Unreal loses one of two notifies that share a
 # track and a time.
-TRACK = "Aviato_"
-SYNC_TRACK = "AviatoSync"
+TRACK = "Animwright_"
+SYNC_TRACK = "AnimwrightSync"
 # Runs after our own pipeline, as in the engine's glTF import, for the materials.
 GLTF_MATERIALS = "/Interchange/Pipelines/DefaultGLTFPipeline"
 # Centimetres. Interpolation and rounding stay far below this.
@@ -190,7 +190,7 @@ def add_montage(sequence, clip, to):
 
 
 def measure(sequence, clip, every_bone, report):
-    """Compares Unreal's own reading of the clip with where Aviato put the joints."""
+    """Compares Unreal's own reading of the clip with where Animwright put the joints."""
     wanted = clip["frames"] / clip["fps"]
     length = sequence.get_play_length()
     if abs(length - wanted) > 0.001:
@@ -216,7 +216,7 @@ def measure(sequence, clip, every_bone, report):
     if place is not None:
         report["off_by"], report["off_where"] = worst, place
         if worst > TOLERANCE:
-            report["problems"].append("the pose differs from Aviato's")
+            report["problems"].append("the pose differs from Animwright's")
 
 
 def check_events(sequence, clip, report):
@@ -249,7 +249,7 @@ def import_clip(clip, to, skeleton, every_bone, report):
 
 
 def main():
-    with open(os.path.join(FOLDER, "aviato.json"), encoding="utf-8") as file:
+    with open(os.path.join(FOLDER, "animwright.json"), encoding="utf-8") as file:
         manifest = json.load(file)
     result = {
         "id": manifest["id"],
@@ -285,9 +285,9 @@ def main():
     failed = list(result["problems"])
     failed += ["%s: %s" % (c["name"], p) for c in result["clips"] for p in c["problems"]]
     for problem in failed:
-        unreal.log_error("Aviato: " + problem)
+        unreal.log_error("Animwright: " + problem)
     if not failed:
-        unreal.log("Aviato: imported %d clips into %s" % (len(result["clips"]), to))
+        unreal.log("Animwright: imported %d clips into %s" % (len(result["clips"]), to))
 
 
 main()

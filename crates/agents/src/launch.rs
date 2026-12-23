@@ -49,7 +49,7 @@ fn script(program: &Path, folder: &Path) -> String {
     let quote = |path: &Path| format!("'{}'", path.to_string_lossy().replace('\'', r"'\''"));
     // The inner shell finds the path in a variable: every shell, fish too, reads it the same way.
     format!(
-        "#!/bin/sh\ncd {} || exit 1\nclear\nexport AVIATO_AGENT={}\nexec \"${{SHELL:-/bin/sh}}\" -ilc 'exec \"$AVIATO_AGENT\"'\n",
+        "#!/bin/sh\ncd {} || exit 1\nclear\nexport ANIMWRIGHT_AGENT={}\nexec \"${{SHELL:-/bin/sh}}\" -ilc 'exec \"$ANIMWRIGHT_AGENT\"'\n",
         quote(folder),
         quote(program)
     )
@@ -60,7 +60,7 @@ pub fn terminal(program: &Path, folder: &Path) -> Result<()> {
     use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
     // A name that others cannot guess or prepare, because the file is run.
     let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
-    let place = std::env::temp_dir().join(format!("aviato-{}-{stamp}", std::process::id()));
+    let place = std::env::temp_dir().join(format!("animwright-{}-{stamp}", std::process::id()));
     std::fs::DirBuilder::new().mode(0o700).create(&place)?;
     let path = place.join("agent.command");
     std::fs::write(&path, script(program, folder))?;

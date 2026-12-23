@@ -1,6 +1,6 @@
 [workspace]
 members = ["crates/autorig", "crates/core", "crates/agents", "crates/project", "crates/cli", "crates/view", "crates/sprites", "crates/engines", "crates/unreal", "crates/app"]
-# The window needs more system libraries, so it is built only when asked for: `-p aviato-app`.
+# The window needs more system libraries, so it is built only when asked for: `-p animwright-app`.
 default-members = ["crates/autorig", "crates/core", "crates/agents", "crates/project", "crates/view", "crates/sprites", "crates/engines", "crates/unreal", "crates/cli"]
 resolver = "3"
 

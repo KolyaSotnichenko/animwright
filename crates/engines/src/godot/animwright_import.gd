@@ -1,9 +1,9 @@
 @tool
 extends EditorScenePostImport
 ## Godot runs this after it has imported the GLB beside it. It sets which clips repeat, adds their
-## events, and writes to imported.json how close the result is to what Aviato made.
+## events, and writes to imported.json how close the result is to what Animwright made.
 
-const EVENTS := "AviatoEvents"
+const EVENTS := "AnimwrightEvents"
 ## Centimetres. Rounding stays far below this.
 const TOLERANCE := 0.5
 
@@ -13,8 +13,8 @@ var folder: String
 func _post_import(scene: Node) -> Object:
 	folder = get_source_file().get_base_dir()
 	var file := _read_glb(get_source_file())
-	var manifest: Variant = JSON.parse_string(FileAccess.get_file_as_string(folder.path_join("aviato.json")))
-	var about: Dictionary = file.get("asset", {}).get("extras", {}).get("aviato", {})
+	var manifest: Variant = JSON.parse_string(FileAccess.get_file_as_string(folder.path_join("animwright.json")))
+	var about: Dictionary = file.get("asset", {}).get("extras", {}).get("animwright", {})
 	var problems: Array[String] = []
 	var clips: Array[Dictionary] = []
 
@@ -25,14 +25,14 @@ func _post_import(scene: Node) -> Object:
 		var player: AnimationPlayer = players[0]
 		var events := Node.new()
 		events.name = EVENTS
-		events.set_script(load(folder.path_join("aviato_events.gd")))
+		events.set_script(load(folder.path_join("animwright_events.gd")))
 		scene.add_child(events)
 		events.owner = scene
 		var top := player.get_node(player.root_node)
 		var path := top.get_path_to(events)
 		var skeletons := scene.find_children("*", "Skeleton3D", true, false)
 		for animation: Dictionary in file.get("animations", []):
-			var clip: Dictionary = animation.get("extras", {}).get("aviato", {})
+			var clip: Dictionary = animation.get("extras", {}).get("animwright", {})
 			var report := {"name": animation["name"], "events": [], "problems": []}
 			clips.append(report)
 			var found := _find(player, animation["name"])
@@ -178,7 +178,7 @@ func _measure(scene: Node, skeleton: Skeleton3D, made: Animation, clip: Dictiona
 		report["off_by"] = worst
 		report["off_where"] = place
 		if worst > TOLERANCE:
-			report["problems"].append("the pose differs from Aviato's")
+			report["problems"].append("the pose differs from Animwright's")
 
 
 ## The joints say nothing about a mesh that lies turned or in another size.
@@ -209,9 +209,9 @@ func _check_model(scene: Node, skeleton: Skeleton3D, manifest: Dictionary, probl
 func _write(about: Dictionary, clips: Array[Dictionary], problems: Array[String]) -> void:
 	for clip in clips:
 		for problem: String in clip["problems"]:
-			push_error("Aviato: %s: %s" % [clip["name"], problem])
+			push_error("Animwright: %s: %s" % [clip["name"], problem])
 	for problem in problems:
-		push_error("Aviato: " + problem)
+		push_error("Animwright: " + problem)
 	var result := {
 		"id": int(about.get("id", 0)),
 		"engine": "Godot " + Engine.get_version_info()["string"],

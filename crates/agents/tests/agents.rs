@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use aviato_agents::{Computer, Kind, Problem, State};
+use animwright_agents::{Computer, Kind, Problem, State};
 use tempfile::TempDir;
 
 struct Home {
@@ -12,7 +12,7 @@ struct Home {
 impl Home {
     fn new() -> Self {
         let folder = tempfile::tempdir().unwrap();
-        let program = folder.path().join("My Apps/aviato-app");
+        let program = folder.path().join("My Apps/animwright-app");
         fs::create_dir(program.parent().unwrap()).unwrap();
         fs::write(&program, "").unwrap();
         Self { folder, program }
@@ -64,10 +64,13 @@ fn an_agent_is_found_by_its_settings() {
 fn claude_gets_the_server_and_the_skill_as_one_plugin() {
     let home = Home::new();
     home.computer().connect(Kind::Claude, &home.program).unwrap();
-    assert!(home.get(".claude/skills/aviato/.claude-plugin/plugin.json").contains("\"name\": \"aviato\""));
-    assert_eq!(home.get(".claude/skills/aviato/SKILL.md"), fs::read_to_string("../../skills/aviato/SKILL.md").unwrap());
-    let servers: serde_json::Value = serde_json::from_str(&home.get(".claude/skills/aviato/.mcp.json")).unwrap();
-    assert_eq!(servers["mcpServers"]["aviato"]["command"], home.program.to_str().unwrap());
+    assert!(home.get(".claude/skills/animwright/.claude-plugin/plugin.json").contains("\"name\": \"animwright\""));
+    assert_eq!(
+        home.get(".claude/skills/animwright/SKILL.md"),
+        fs::read_to_string("../../skills/animwright/SKILL.md").unwrap()
+    );
+    let servers: serde_json::Value = serde_json::from_str(&home.get(".claude/skills/animwright/.mcp.json")).unwrap();
+    assert_eq!(servers["mcpServers"]["animwright"]["command"], home.program.to_str().unwrap());
 }
 
 #[test]
@@ -100,16 +103,16 @@ fn settings_that_cannot_be_read_are_not_touched() {
 #[test]
 fn a_skill_of_somebody_else_is_not_deleted() {
     let home = Home::new();
-    home.put(".claude/skills/aviato/SKILL.md", "---\nname: flying\n---\n");
+    home.put(".claude/skills/animwright/SKILL.md", "---\nname: flying\n---\n");
     assert!(matches!(home.computer().connect(Kind::Claude, &home.program), Err(Problem::Foreign(_))));
     assert!(matches!(home.computer().disconnect(Kind::Claude), Err(Problem::Foreign(_))));
-    assert_eq!(home.get(".claude/skills/aviato/SKILL.md"), "---\nname: flying\n---\n");
+    assert_eq!(home.get(".claude/skills/animwright/SKILL.md"), "---\nname: flying\n---\n");
 }
 
 #[test]
 fn a_moved_app_is_found_again_and_another_one_is_kept() {
     let home = Home::new();
-    let moved = home.folder.path().join("aviato-app");
+    let moved = home.folder.path().join("animwright-app");
     home.computer().connect(Kind::Codex, &home.program).unwrap();
     fs::write(&moved, "").unwrap();
     home.computer().refresh(&moved);
@@ -125,9 +128,10 @@ fn a_moved_app_is_found_again_and_another_one_is_kept() {
 #[test]
 fn an_app_in_a_temporary_place_is_not_connected() {
     let home = Home::new();
-    for place in
-        ["/Volumes/Aviato/Aviato.app/Contents/MacOS/aviato-app", "/private/var/folders/x/AppTranslocation/1/aviato-app"]
-    {
+    for place in [
+        "/Volumes/Animwright/Animwright.app/Contents/MacOS/animwright-app",
+        "/private/var/folders/x/AppTranslocation/1/animwright-app",
+    ] {
         let result = home.computer().connect(Kind::Claude, Path::new(place));
         assert!(matches!(result, Err(Problem::Temporary(_))));
     }

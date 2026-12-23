@@ -1,4 +1,4 @@
-//! Tells the coding agents on this computer about Aviato, so that nobody has to type commands or edit settings.
+//! Tells the coding agents on this computer about Animwright, so that nobody has to type commands or edit settings.
 //!
 //! An agent gets two things: how to start the MCP server, and the skill. Claude Code takes both as one plugin.
 
@@ -14,20 +14,20 @@ use toml_edit::{DocumentMut, Item, Table, value};
 
 use files::{read, write};
 
-static SKILL: Dir = include_dir!("$CARGO_MANIFEST_DIR/../../skills/aviato");
-const NAME: &str = "aviato";
+static SKILL: Dir = include_dir!("$CARGO_MANIFEST_DIR/../../skills/animwright");
+const NAME: &str = "animwright";
 
 #[derive(Debug, thiserror::Error)]
 pub enum Problem {
     #[error("no agent is called \"{0}\"; known are claude, codex, cursor, gemini and vscode")]
     Unknown(String),
-    #[error("{} is a temporary place: move Aviato to the Applications folder and open it from there", .0.display())]
+    #[error("{} is a temporary place: move Animwright to the Applications folder and open it from there", .0.display())]
     Temporary(PathBuf),
     #[error("{} is not understood, so it was left as it is: {why}", path.display())]
     Unreadable { path: PathBuf, why: String },
     #[error("{} is a link to another folder, so it was left as it is", .0.display())]
     Link(PathBuf),
-    #[error("{} already holds something else called aviato, so it was left as it is", .0.display())]
+    #[error("{} already holds something else called animwright, so it was left as it is", .0.display())]
     Foreign(PathBuf),
     #[error("cannot use {}: {error}", path.display())]
     File { path: PathBuf, error: std::io::Error },
@@ -54,7 +54,7 @@ pub enum Kind {
 pub enum State {
     Off,
     On,
-    /// It starts an Aviato that is no longer there.
+    /// It starts an Animwright that is no longer there.
     Broken,
 }
 
@@ -169,7 +169,7 @@ impl Computer {
         }
     }
 
-    /// The program that the agent starts for Aviato now.
+    /// The program that the agent starts for Animwright now.
     fn registered(&self, kind: Kind) -> Result<Option<PathBuf>> {
         let path = self.servers(kind);
         let Some(text) = read(&path)? else { return Ok(None) };
@@ -187,7 +187,7 @@ impl Computer {
     pub fn connect(&self, kind: Kind, program: &Path) -> Result<()> {
         let text = program.to_string_lossy();
         // A disk image is gone after a restart, and macOS runs a fresh download from a random folder.
-        if text.contains("/AppTranslocation/") || text.starts_with("/Volumes/Aviato") {
+        if text.contains("/AppTranslocation/") || text.starts_with("/Volumes/Animwright") {
             return Err(Problem::Temporary(program.to_owned()));
         }
         if kind == Kind::Claude {
@@ -207,7 +207,7 @@ impl Computer {
                 servers.insert(NAME, Item::Table(Table::new()));
             }
             let server = servers.get_mut(NAME).and_then(Item::as_table_like_mut);
-            let server = server.ok_or_else(|| odd(&path, "mcp_servers.aviato is not a table"))?;
+            let server = server.ok_or_else(|| odd(&path, "mcp_servers.animwright is not a table"))?;
             server.insert("command", value(text.as_ref()));
             server.insert("args", value(toml_edit::Array::from_iter(["mcp"])));
             all.to_string()
@@ -216,7 +216,7 @@ impl Computer {
             let servers = all.entry(kind.list()).or_insert_with(|| json!({}));
             let servers = servers.as_object_mut().ok_or_else(|| odd(&path, "the list of servers is not an object"))?;
             let server = servers.entry(NAME).or_insert_with(|| json!({}));
-            let server = server.as_object_mut().ok_or_else(|| odd(&path, "aviato is not an object"))?;
+            let server = server.as_object_mut().ok_or_else(|| odd(&path, "animwright is not an object"))?;
             if matches!(kind, Kind::Cursor | Kind::VsCode) {
                 server.insert("type".into(), "stdio".into());
             }
@@ -257,8 +257,8 @@ impl Computer {
         if kind == Kind::Codex { remove_ours(&self.codex_skill()) } else { Ok(()) }
     }
 
-    /// Brings connected agents up to date after Aviato was updated or moved. An agent that starts another
-    /// Aviato that still exists keeps it.
+    /// Brings connected agents up to date after Animwright was updated or moved. An agent that starts another
+    /// Animwright that still exists keeps it.
     pub fn refresh(&self, program: &Path) {
         for kind in Kind::ALL {
             let Ok(Some(registered)) = self.registered(kind) else { continue };
@@ -288,9 +288,9 @@ impl Computer {
         self.write_skill(&folder)?;
         let plugin = json!({
             "name": NAME,
-            "description": "Make game animations with Aviato: the tools to see and check them, and the guide.",
+            "description": "Make game animations with Animwright: the tools to see and check them, and the guide.",
             "version": env!("CARGO_PKG_VERSION"),
-            "homepage": "https://github.com/KolyaSotnichenko/aviato",
+            "homepage": "https://github.com/KolyaSotnichenko/animwright",
             "license": "GPL-3.0-only",
         });
         write(&folder.join(".claude-plugin").join("plugin.json"), format!("{plugin:#}\n").as_bytes())?;
@@ -378,7 +378,7 @@ fn all_files<'a>(folder: &'a Dir<'a>) -> Vec<&'a include_dir::File<'a>> {
     folder.files().chain(folder.dirs().flat_map(all_files)).collect()
 }
 
-/// Deletes a folder with the Aviato skill in it. One that holds anything else is a reason to stop.
+/// Deletes a folder with the Animwright skill in it. One that holds anything else is a reason to stop.
 fn remove_ours(folder: &Path) -> Result<()> {
     let error = |error| Problem::File { path: folder.to_owned(), error };
     match std::fs::symlink_metadata(folder) {
@@ -389,7 +389,7 @@ fn remove_ours(folder: &Path) -> Result<()> {
         Ok(_) => {}
     }
     let skill = read(&folder.join("SKILL.md"))?.unwrap_or_default();
-    if !skill.lines().take(10).any(|l| l.trim_end() == "name: aviato") {
+    if !skill.lines().take(10).any(|l| l.trim_end() == "name: animwright") {
         return Err(Problem::Foreign(folder.to_owned()));
     }
     std::fs::remove_dir_all(folder).map_err(error)

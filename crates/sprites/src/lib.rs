@@ -1,4 +1,4 @@
-//! The 2D side of Aviato: sprites of a 3D clip from several directions, characters made of
+//! The 2D side of Animwright: sprites of a 3D clip from several directions, characters made of
 //! separate pictures, and ready-made sprites put in line. All of them end up in the same atlas.
 
 pub mod align;

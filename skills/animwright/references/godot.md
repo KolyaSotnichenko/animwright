@@ -7,13 +7,13 @@ Godot imports it when its window is next in front. If it is not open, run `godot
 The scene of the GLB holds:
 
 - an `AnimationPlayer` with every clip under its own name, repeating where the clip loops;
-- `AviatoEvents`, with the signal `event(name, clip)`: `Hit` from `hit_frame`, `Step_L` and `Step_R` from the feet coming down. Fix those in the clip, not in Godot.
+- `AnimwrightEvents`, with the signal `event(name, clip)`: `Hit` from `hit_frame`, `Step_L` and `Step_R` from the feet coming down. Fix those in the clip, not in Godot.
 
 ```gdscript
 @onready var player: AnimationPlayer = $Knight/AnimationPlayer
 
 func _ready():
-	$Knight/AviatoEvents.event.connect(func(what, clip): if what == "Hit": deal_damage())
+	$Knight/AnimwrightEvents.event.connect(func(what, clip): if what == "Hit": deal_damage())
 	player.play("idle")
 
 func attack():
@@ -23,7 +23,7 @@ func attack():
 
 A clip that travels, such as a death that falls back, moves the root bone. To let it move the body instead, set `root_motion_track` of the `AnimationPlayer` or `AnimationTree` to that bone (the answer of `export` names it) and add `get_root_motion_position()` in the character's own direction each frame.
 
-Exporting again to the same folder updates the scene and keeps the person's import settings. Changes belong in a scene that instances the GLB, not in the files that Aviato wrote.
+Exporting again to the same folder updates the scene and keeps the person's import settings. Changes belong in a scene that instances the GLB, not in the files that Animwright wrote.
 
 ## Sprites
 

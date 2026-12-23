@@ -203,7 +203,7 @@ pub(crate) fn prepare(model: &[u8], character: &Character) -> Result<Option<Vec<
         Some(root) => root,
         // Several pieces side by side need something that carries them all.
         None => {
-            let name = if names.contains(&BODY) { "aviato_body" } else { BODY };
+            let name = if names.contains(&BODY) { "animwright_body" } else { BODY };
             let all = list(&mut json, "nodes");
             all.push(json!({"name": name, "children": tops}));
             let root = all.len() - 1;

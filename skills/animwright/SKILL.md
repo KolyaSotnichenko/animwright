@@ -1,15 +1,15 @@
 ---
-name: aviato
-description: Make, change or check game animations with Aviato, in 3D or 2D, of a person, an animal, any other creature or an object. Use it whenever someone wants something in a game to move (idle, walk, run, flight, jump, attack, hit, death, a door, turret, vehicle, reload or pickup), says that a motion looks weak, stiff, floaty or slides, works in a folder with a character.toml, has a model without a skeleton, wants clips in Unreal, Godot, Unity or another engine or as sprites, or has a sprite sheet that trembles, even if they do not name Aviato. Not for animating web pages, interfaces or video.
+name: animwright
+description: Make, change or check game animations with Animwright, in 3D or 2D, of a person, an animal, any other creature or an object. Use it whenever someone wants something in a game to move (idle, walk, run, flight, jump, attack, hit, death, a door, turret, vehicle, reload or pickup), says that a motion looks weak, stiff, floaty or slides, works in a folder with a character.toml, has a model without a skeleton, wants clips in Unreal, Godot, Unity or another engine or as sprites, or has a sprite sheet that trembles, even if they do not name Animwright. Not for animating web pages, interfaces or video.
 ---
 
-# Making an animation with Aviato
+# Making an animation with Animwright
 
 A clip is a TOML file of named poses and timed keys. You write poses; the engine solves the joints. You are the animator: look at every result before you go on.
 
-`look`, `check`, `vary`, `rig`, `joints`, `bind`, `sprites`, `align`, `cut`, `unreal`, `unreal_sprites`, `export`, `export_sprites` and `imported` exist as MCP tools and as commands (`aviato help`). `feedback`, `close_mark` and `guide` are MCP tools. The MCP tools show pictures directly. After a command, open the PNG it wrote.
+`look`, `check`, `vary`, `rig`, `joints`, `bind`, `sprites`, `align`, `cut`, `unreal`, `unreal_sprites`, `export`, `export_sprites` and `imported` exist as MCP tools and as commands (`animwright help`). `feedback`, `close_mark` and `guide` are MCP tools. The MCP tools show pictures directly. After a command, open the PNG it wrote.
 
-Read a topic only when the work needs it. Each is a file beside this one; without the files, call `guide` with the topic, or run `aviato guide <topic>`.
+Read a topic only when the work needs it. Each is a file beside this one; without the files, call `guide` with the topic, or run `animwright guide <topic>`.
 
 | Topic | Read it when |
 | --- | --- |
@@ -28,7 +28,7 @@ Read a topic only when the work needs it. Each is a file beside this one; withou
 
 ## Work in this order
 
-If you have the MCP tools, start with `feedback`: the person's open marks, what they accepted and what they like. They may be watching in the Aviato window, so pass `note` to `look`: what you saw and what you changed, in their language. If a tool says that the person asked you to stop, stop.
+If you have the MCP tools, start with `feedback`: the person's open marks, what they accepted and what they like. They may be watching in the Animwright window, so pass `note` to `look`: what you saw and what you changed, in their language. If a tool says that the person asked you to stop, stop.
 
 1. **Plan.** Run `rig`: it lists the bones, channels and size of this model. If its first bone is `body`, it is a creature or an object, with other channels than those below. Name the phases and the frame of each, for example ready 0, wind-up 7, hit 12, follow-through 14, ready 26. Start from the nearest clip of this character, or else from the recipe in `moves`.
 2. **Main poses only.** Write one key per phase, then `look`. Each pose must read as a silhouette. Do not add in-between keys until it does.
@@ -119,7 +119,7 @@ up      = ahead·sin P + u·cos P
 
 For more than two or three keys let a short script do it. For example, at P = 40 an arm that hangs straight down is `[0, 0.64, -0.77]`, and a level sword is `[0, 0.77, 0.64]`. Without this the weapon of a bent character goes into the ground, and that of a turned one into the head.
 
-A long weapon cannot point far down: its `u` in the world must stay above −(height of the hand − half the width of the blade) / length. `rig` gives the length, and the command `aviato solve <character.toml> <clip.toml>` prints where the hand and the tip are in every frame. There the second number is backwards, not forward.
+A long weapon cannot point far down: its `u` in the world must stay above −(height of the hand − half the width of the blade) / length. `rig` gives the length, and the command `animwright solve <character.toml> <clip.toml>` prints where the hand and the tip are in every frame. There the second number is backwards, not forward.
 
 **Feet.** Keep `foot_*` and its yaw equal between keys to keep the foot planted. To step, key the foot in the air between the two places. With `in_place` the opposite holds: a standing foot moves back at an even speed, see `moves`.
 
@@ -138,7 +138,7 @@ channels = ["hips_turn.yaw", "chest.yaw"]
 
 ## Another character
 
-`aviato carry <character.toml> <other/character.toml>` takes the whole set to another character of the same kind. Steps are fitted to the new legs and every clip is checked. Fix only the clips that fail there, and look at the rest once: another body can pass every check and still look wrong.
+`animwright carry <character.toml> <other/character.toml>` takes the whole set to another character of the same kind. Steps are fitted to the new legs and every clip is checked. Fix only the clips that fail there, and look at the rest once: another body can pass every check and still look wrong.
 
 ## Common mistakes
 

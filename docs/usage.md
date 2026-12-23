@@ -1,8 +1,8 @@
-# Using Aviato
+# Using Animwright
 
-The commands below are written for a copy of this repository. With `aviato` installed (`cargo install --path crates/cli`), replace `cargo run --release --` with `aviato`. An agent connected over MCP has the same abilities as tools.
+The commands below are written for a copy of this repository. With `animwright` installed (`cargo install --path crates/cli`), replace `cargo run --release --` with `animwright`. An agent connected over MCP has the same abilities as tools.
 
-`aviato guide` prints the full guide, the one that agents read.
+`animwright guide` prints the full guide, the one that agents read.
 
 ## Check, look, vary
 
@@ -39,7 +39,7 @@ Animals, insects, birds, fish and monsters use `kind = "creature"` in `character
 cargo run --release -- look examples/wolf/character.toml examples/wolf/gallop.toml gallop.png
 ```
 
-The engine finds the legs, spine, neck, tail and wings from the skeleton and the skin, whatever the joints are called. `aviato rig` prints what it found. If that is wrong, `[[part]]` sections say it by hand. The guide explains the channels.
+The engine finds the legs, spine, neck, tail and wings from the skeleton and the skin, whatever the joints are called. `animwright rig` prints what it found. If that is wrong, `[[part]]` sections say it by hand. The guide explains the channels.
 
 ## Objects
 
@@ -65,51 +65,51 @@ Sprites that were drawn or generated one by one tremble when played. `align` put
 cargo run --release -- align walk.align.toml
 ```
 
-`aviato guide` explains the settings of all three.
+`animwright guide` explains the settings of all three.
 
 ## Unreal Engine 5.8
 
 ```
-aviato unreal character.toml for-unreal --to /Game/Characters/Knight
+animwright unreal character.toml for-unreal --to /Game/Characters/Knight
 ```
 
-It takes the accepted version of every clip and writes a folder with the character, the clips and `aviato_import.py`. In the editor, run that script with Tools > Execute Python Script (the Python Editor Script Plugin must be on). It makes:
+It takes the accepted version of every clip and writes a folder with the character, the clips and `animwright_import.py`. In the editor, run that script with Tools > Execute Python Script (the Python Editor Script Plugin must be on). It makes:
 
 - the skeletal mesh, or only animations if `--skeleton` names a skeleton that this script made before;
 - a sequence for each clip, with the notifies `Hit`, `Step_L` and `Step_R`, and sync markers for the steps of a loop. Each notify is a small Blueprint, `AnimNotify_Hit` and so on: put what must happen, such as a sound, in its `Received Notify`;
 - a montage for each clip that does not loop. `Play Montage` hears its `Hit`. The character's Animation Blueprint needs a `DefaultSlot` node to show it. After a clip that ends in another pose, such as a death, the montage stays in that pose.
 
-One model unit is one metre, so a model that is 1.8 units tall is 180 cm in Unreal. `scale` in `character.toml` changes the size. Running the script again updates the same assets and leaves your own notify tracks alone. The script also compares the joints in Unreal with Aviato's; `aviato imported for-unreal` shows the result.
+One model unit is one metre, so a model that is 1.8 units tall is 180 cm in Unreal. `scale` in `character.toml` changes the size. Running the script again updates the same assets and leaves your own notify tracks alone. The script also compares the joints in Unreal with Animwright's; `animwright imported for-unreal` shows the result.
 
-For Paper2D, `aviato unreal-sprites folder` adds a similar script to a folder of sprite sheets. It makes the texture, the sprites and a flipbook for each direction. Flipbooks have no notifies, so the times of the strike and the steps, in seconds, are in the flipbook's metadata, as `Aviato.Hit` and `Aviato.Step_L`. Sprites seen from above reach a little below the point on the ground, so a floor in front of them would cut them off.
+For Paper2D, `animwright unreal-sprites folder` adds a similar script to a folder of sprite sheets. It makes the texture, the sprites and a flipbook for each direction. Flipbooks have no notifies, so the times of the strike and the steps, in seconds, are in the flipbook's metadata, as `Animwright.Hit` and `Animwright.Step_L`. Sprites seen from above reach a little below the point on the ground, so a floor in front of them would cut them off.
 
 ## Godot, Unity and other engines
 
 ```
-aviato export godot character.toml my-game/characters/knight
-aviato export unity character.toml MyGame/Assets/Characters/Knight
-aviato export glb character.toml for-any-engine
+animwright export godot character.toml my-game/characters/knight
+animwright export unity character.toml MyGame/Assets/Characters/Knight
+animwright export glb character.toml for-any-engine
 ```
 
 Each takes the accepted version of every clip and writes one GLB with all of them. For Godot and Unity the folder must be inside the game's project, and the engine imports it by itself when its window is next in front.
 
-- **Godot 4**: the scene of the GLB has an `AnimationPlayer` with the clips, repeating those that loop, and a node `AviatoEvents` whose signal `event(name, clip)` tells of `Hit`, `Step_L` and `Step_R`. For root motion, set `root_motion_track` to the bone that the command names. Tested in Godot 4.7 with every example.
-- **Unity 6**: a script builds a clip with events for each animation, an Animator Controller and a prefab whose `AviatoEvents` component has the event `onEvent`. It needs Unity's package `com.unity.cloud.gltfast` and offers to add it. The script compiles against Unity 6.6 but has not been run in the editor yet.
-- **Any other engine**: `aviato.json` beside the GLB lists loops, events in frames and seconds, and where the joints must be. The same, without the joints, is in the `extras` of each animation in the GLB.
+- **Godot 4**: the scene of the GLB has an `AnimationPlayer` with the clips, repeating those that loop, and a node `AnimwrightEvents` whose signal `event(name, clip)` tells of `Hit`, `Step_L` and `Step_R`. For root motion, set `root_motion_track` to the bone that the command names. Tested in Godot 4.7 with every example.
+- **Unity 6**: a script builds a clip with events for each animation, an Animator Controller and a prefab whose `AnimwrightEvents` component has the event `onEvent`. It needs Unity's package `com.unity.cloud.gltfast` and offers to add it. The script compiles against Unity 6.6 but has not been run in the editor yet.
+- **Any other engine**: `animwright.json` beside the GLB lists loops, events in frames and seconds, and where the joints must be. The same, without the joints, is in the `extras` of each animation in the GLB.
 
-The import in Godot and Unity compares the joints with Aviato's; `aviato imported <folder>` shows the result.
+The import in Godot and Unity compares the joints with Animwright's; `animwright imported <folder>` shows the result.
 
-Sprites work the same way: put the sheets into a folder of the project and run `aviato export-sprites godot <folder>`, or `unity`. Godot gets a ready `AnimatedSprite2D` scene with all clips and directions, and Unity a prefab. Other engines read the sheets as they are, in TexturePacker's format.
+Sprites work the same way: put the sheets into a folder of the project and run `animwright export-sprites godot <folder>`, or `unity`. Godot gets a ready `AnimatedSprite2D` scene with all clips and directions, and Unity a prefab. Other engines read the sheets as they are, in TexturePacker's format.
 
 ## The window
 
 ```
-cargo run --release -p aviato-app
+cargo run --release -p animwright-app
 ```
 
 It opens a folder with a `character.toml`, starts one with the example knight, or adds a model of your own. A model can be a GLB, a VRM or an FBX. The window finds the bones of a person or the build of a creature, asks about what it could not recognise, and gives a skeleton to a two-legged model that has none. While the agent works in the same folder, the window shows every version it makes, plays it in 3D and measures it. The person can compare versions, choose among variants, and leave marks on an exact frame and body part, which the agent reads with `feedback`. The same clip can be seen as sprites from up to eight directions and saved as an atlas, and a character made of flat parts opens like any other. The interface is in English, with a switch to Ukrainian.
 
-The window and the agent's server meet in the `.aviato` folder beside the character. The program of the window also serves MCP, as `aviato-app mcp`, so nothing else has to be installed.
+The window and the agent's server meet in the `.animwright` folder beside the character. The program of the window also serves MCP, as `animwright-app mcp`, so nothing else has to be installed.
 
 On Linux it needs WebKitGTK: `apt install libwebkit2gtk-4.1-dev`.
 
@@ -119,18 +119,18 @@ When a new version is released, a button appears in the header. One click downlo
 
 ## Connecting an agent
 
-The button writes only what belongs to Aviato and leaves the rest of the agent's settings as they are:
+The button writes only what belongs to Animwright and leaves the rest of the agent's settings as they are:
 
-- Claude Code gets a plugin in `~/.claude/skills/aviato`, with the MCP server and the skill together.
-- Codex gets the server in `~/.codex/config.toml` and the skill in `~/.agents/skills/aviato`.
+- Claude Code gets a plugin in `~/.claude/skills/animwright`, with the MCP server and the skill together.
+- Codex gets the server in `~/.codex/config.toml` and the skill in `~/.agents/skills/animwright`.
 - Cursor, Gemini CLI and VS Code get the server in their own settings.
 
-Without the window, install the command with `cargo install --path crates/cli` and run `aviato connect`, or `aviato connect codex` for only one. `aviato disconnect codex` undoes it. For any other agent, the server is started with `aviato mcp`; give it the full path of the program.
+Without the window, install the command with `cargo install --path crates/cli` and run `animwright connect`, or `animwright connect codex` for only one. `animwright disconnect codex` undoes it. For any other agent, the server is started with `animwright mcp`; give it the full path of the program.
 
-The agent gets seventeen tools: `guide`, `rig`, `joints`, `bind`, `look`, `check`, `vary`, `sprites`, `align`, `cut`, `feedback`, `close_mark`, `unreal`, `unreal_sprites`, `export`, `export_sprites` and `imported`. `joints`, `bind`, `look`, `vary`, `sprites` and `align` return pictures in the answer. `skills/aviato` holds the same guide as a skill, with details in `references`; `aviato guide` and `aviato guide <topic>` print them.
+The agent gets seventeen tools: `guide`, `rig`, `joints`, `bind`, `look`, `check`, `vary`, `sprites`, `align`, `cut`, `feedback`, `close_mark`, `unreal`, `unreal_sprites`, `export`, `export_sprites` and `imported`. `joints`, `bind`, `look`, `vary`, `sprites` and `align` return pictures in the answer. `skills/animwright` holds the same guide as a skill, with details in `references`; `animwright guide` and `animwright guide <topic>` print them.
 
 ## Clip format
 
 The body, the fingers and the face are posed. Capes, skirts and hair are not: `[[cloth]]` in `character.toml` names them, the engine simulates them against the body, and the export bakes the result into bones. The face is exported as animated blend shapes.
 
-A clip is a TOML file: named poses, and keys that place them in time. A key can change some channels of its pose under `[key.set]`. Directions are `[left, forward, up]`, turns are `[pitch forward, yaw left, roll left]` in degrees. `aviato guide` explains every channel. `[require]` holds what must stay true after every edit, such as `hit_frame`.
+A clip is a TOML file: named poses, and keys that place them in time. A key can change some channels of its pose under `[key.set]`. Directions are `[left, forward, up]`, turns are `[pitch forward, yaw left, roll left]` in degrees. `animwright guide` explains every channel. `[require]` holds what must stay true after every edit, such as `hit_frame`.

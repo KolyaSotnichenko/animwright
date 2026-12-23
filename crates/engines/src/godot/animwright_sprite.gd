@@ -1,5 +1,5 @@
 extends AnimatedSprite2D
-## Shows Aviato's sprites and tells the game about the moments that the clips promise.
+## Shows Animwright's sprites and tells the game about the moments that the clips promise.
 
 ## [param name] is "Hit" when a strike lands, and "Step_L" or "Step_R" when that foot comes down.
 ## [param clip] is the animation, such as "attack_down_left".

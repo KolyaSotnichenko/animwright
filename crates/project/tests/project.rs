@@ -1,6 +1,6 @@
 use std::fs;
 
-use aviato_project::{Author, Mark, Project};
+use animwright_project::{Author, Mark, Project};
 
 fn project() -> (tempfile::TempDir, Project) {
     let folder = tempfile::tempdir().unwrap();

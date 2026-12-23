@@ -4,7 +4,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
-use aviato_project::{Mark, Project};
+use animwright_project::{Mark, Project};
 use serde_json::{Value, json};
 
 const EXAMPLE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/knight");
@@ -22,7 +22,7 @@ impl Agent {
     }
 
     fn connect_in(folder: &Path) -> (Self, Value) {
-        let mut program = Command::new(env!("CARGO_BIN_EXE_aviato"))
+        let mut program = Command::new(env!("CARGO_BIN_EXE_animwright"))
             .arg("mcp")
             .current_dir(folder)
             .stdin(Stdio::piped())
@@ -81,7 +81,7 @@ fn copy() -> tempfile::TempDir {
 fn an_agent_can_look_check_and_vary() {
     let folder = copy();
     let (mut agent, hello) = Agent::connect_in(folder.path());
-    assert_eq!(hello["serverInfo"]["name"], "aviato");
+    assert_eq!(hello["serverInfo"]["name"], "animwright");
     let tools = agent.ask("tools/list", json!({}));
     let mut names: Vec<_> = tools["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
     names.sort_unstable();

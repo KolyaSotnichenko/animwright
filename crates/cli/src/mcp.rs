@@ -3,10 +3,10 @@
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
 
+use animwright_engines::Engine as Game;
+use animwright_project::{Author, Project, Variants};
+use animwright_unreal::Options;
 use anyhow::{Context, Result, bail};
-use aviato_engines::Engine as Game;
-use aviato_project::{Author, Project, Variants};
-use aviato_unreal::Options;
 use base64::Engine;
 use image::codecs::jpeg::JpegEncoder;
 use rmcp::handler::server::{router::tool::ToolRouter, wrapper::Parameters};
@@ -17,11 +17,11 @@ use serde::Deserialize;
 
 use crate::{body, work};
 
-const INSTRUCTIONS: &str = "Aviato turns poses written in a TOML file into a game animation. \
+const INSTRUCTIONS: &str = "Animwright turns poses written in a TOML file into a game animation. \
 Edit the clip file yourself, then call `look` after every change: it returns pictures of the motion and its problems. \
-Before writing or changing a clip, call `guide`, unless you have already read the skill named aviato: it is the same text. Call `feedback` to read what the person wants. \
+Before writing or changing a clip, call `guide`, unless you have already read the skill named animwright: it is the same text. Call `feedback` to read what the person wants. \
 A model without a skeleton needs `joints` and `bind` first. \
-The person may be watching in the Aviato window, so say in `note` what you saw and changed. Paths may be relative to the folder the server was started in.";
+The person may be watching in the Animwright window, so say in `note` what you saw and changed. Paths may be relative to the folder the server was started in.";
 
 #[derive(Deserialize, schemars::JsonSchema)]
 struct GuideInput {
@@ -210,7 +210,7 @@ struct Server {
 #[tool_router]
 impl Server {
     #[tool(
-        description = "How to make a good clip: order of work, file format, all channels, common mistakes. Read it first, unless you have read the aviato skill. With `topic`, one part in detail, such as recipes for moves.",
+        description = "How to make a good clip: order of work, file format, all channels, common mistakes. Read it first, unless you have read the animwright skill. With `topic`, one part in detail, such as recipes for moves.",
         annotations(read_only_hint = true)
     )]
     async fn guide(&self, Parameters(input): Parameters<GuideInput>) -> CallToolResult {
@@ -246,7 +246,7 @@ impl Server {
     }
 
     #[tool(
-        description = "See a clip: pictures of the whole motion from two sides, the strike frame by frame, the path and speed of what strikes, and every problem with its frames. Call it after each change. It also keeps this version, and the person sees it in the Aviato window.",
+        description = "See a clip: pictures of the whole motion from two sides, the strike frame by frame, the path and speed of what strikes, and every problem with its frames. Call it after each change. It also keeps this version, and the person sees it in the Animwright window.",
         annotations(read_only_hint = false, destructive_hint = false)
     )]
     async fn look(
@@ -298,7 +298,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Try hundreds of variants of what [[vary]] allows, throw out the broken ones, and show the most different of the rest, one per row. Choose by eye. The person sees them in the Aviato window and may choose too.",
+        description = "Try hundreds of variants of what [[vary]] allows, throw out the broken ones, and show the most different of the rest, one per row. Choose by eye. The person sees them in the Animwright window and may choose too.",
         annotations(read_only_hint = false, destructive_hint = false)
     )]
     async fn vary(
@@ -353,7 +353,7 @@ impl Server {
                 drafts: input.drafts.unwrap_or(false),
             };
             let clips = input.clips.unwrap_or_default();
-            let exported = aviato_unreal::export(&input.character, &clips, &input.out, &options)?;
+            let exported = animwright_unreal::export(&input.character, &clips, &input.out, &options)?;
             Ok(vec![ContentBlock::text(exported.summary())])
         })
         .await
@@ -373,13 +373,13 @@ impl Server {
     )]
     async fn export(&self, Parameters(input): Parameters<ExportInput>) -> CallToolResult {
         run(move || {
-            let options = aviato_engines::Options {
+            let options = animwright_engines::Options {
                 root_motion: input.root_motion.unwrap_or(true),
                 drafts: input.drafts.unwrap_or(false),
             };
             let clips = input.clips.unwrap_or_default();
             let engine = Game::named(&input.engine)?;
-            let exported = aviato_engines::export(engine, &input.character, &clips, &input.out, &options)?;
+            let exported = animwright_engines::export(engine, &input.character, &clips, &input.out, &options)?;
             Ok(vec![ContentBlock::text(exported.summary())])
         })
         .await
@@ -391,7 +391,7 @@ impl Server {
     )]
     async fn export_sprites(&self, Parameters(input): Parameters<ExportSpritesInput>) -> CallToolResult {
         run(move || {
-            let ready = aviato_engines::export_sprites(Game::named(&input.engine)?, &input.folder)?;
+            let ready = animwright_engines::export_sprites(Game::named(&input.engine)?, &input.folder)?;
             Ok(vec![ContentBlock::text(ready.summary())])
         })
         .await
@@ -488,7 +488,7 @@ impl Server {
 impl ServerHandler for Server {
     fn get_info(&self) -> ServerConfig {
         let mut info = ServerConfig::new(ServerCapabilities::builder().enable_tools().build());
-        info.server_info.name = "aviato".into();
+        info.server_info.name = "animwright".into();
         info.server_info.version = env!("CARGO_PKG_VERSION").into();
         info.instructions = Some(INSTRUCTIONS.into());
         info
@@ -502,7 +502,7 @@ fn agent(context: &RequestContext<RoleServer>) -> String {
 fn project(character: &Path) -> Result<Project> {
     match Project::of_character(character) {
         Some(project) => Ok(project),
-        None => bail!("{} is not a file named {}", character.display(), aviato_project::CHARACTER),
+        None => bail!("{} is not a file named {}", character.display(), animwright_project::CHARACTER),
     }
 }
 
@@ -562,7 +562,7 @@ async fn run(work: impl FnOnce() -> Result<Vec<ContentBlock>> + Send + 'static) 
     match tokio::task::spawn_blocking(work).await {
         Ok(Ok(content)) => CallToolResult::success(content),
         Ok(Err(error)) => CallToolResult::error(vec![ContentBlock::text(format!("{error:#}"))]),
-        Err(error) => CallToolResult::error(vec![ContentBlock::text(format!("Aviato failed: {error}"))]),
+        Err(error) => CallToolResult::error(vec![ContentBlock::text(format!("Animwright failed: {error}"))]),
     }
 }
 

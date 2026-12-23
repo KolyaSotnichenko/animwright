@@ -8,18 +8,18 @@ using UnityEngine;
 using Object = UnityEngine.Object;
 
 /// <summary>
-/// Builds clips, an Animator Controller and a prefab from what Aviato exported. It runs by itself
-/// after an export, and from Tools > Aviato > Import Again. Assets keep their identity, so what
+/// Builds clips, an Animator Controller and a prefab from what Animwright exported. It runs by itself
+/// after an export, and from Tools > Animwright > Import Again. Assets keep their identity, so what
 /// uses them keeps working, and states that were added to a controller by hand stay.
 /// </summary>
-public class AviatoImport : AssetPostprocessor
+public class AnimwrightImport : AssetPostprocessor
 {
     const string Package = "com.unity.cloud.gltfast";
-    const string Manifest = "aviato.json";
+    const string Manifest = "animwright.json";
     const string Result = "imported.json";
-    const string SpriteManifest = "aviato_sprites.json";
+    const string SpriteManifest = "animwright_sprites.json";
     const string SpriteResult = "imported_sprites.json";
-    const string Receiver = "OnAviatoEvent";
+    const string Receiver = "OnAnimwrightEvent";
     // Centimetres. Rounding stays far below this.
     const float Tolerance = 0.5f;
 
@@ -110,7 +110,7 @@ public class AviatoImport : AssetPostprocessor
         };
     }
 
-    [MenuItem("Tools/Aviato/Import Again")]
+    [MenuItem("Tools/Animwright/Import Again")]
     public static void All()
     {
         Run(true);
@@ -162,16 +162,16 @@ public class AviatoImport : AssetPostprocessor
     {
         if (UnityEditor.PackageManager.PackageInfo.FindForAssetPath("Packages/" + Package) != null)
         {
-            Debug.LogError("Aviato: Unity could not import " + model);
+            Debug.LogError("Animwright: Unity could not import " + model);
             return;
         }
-        const string question = "Aviato's characters are GLB files. Unity reads them with its own package " + Package + ".";
+        const string question = "Animwright's characters are GLB files. Unity reads them with its own package " + Package + ".";
         if (Application.isBatchMode)
-            Debug.LogError("Aviato: " + question + " Add it to the project first.");
-        else if (!SessionState.GetBool("AviatoAsked", false))
+            Debug.LogError("Animwright: " + question + " Add it to the project first.");
+        else if (!SessionState.GetBool("AnimwrightAsked", false))
         {
-            SessionState.SetBool("AviatoAsked", true);
-            if (EditorUtility.DisplayDialog("Aviato", question, "Add the package", "Not now"))
+            SessionState.SetBool("AnimwrightAsked", true);
+            if (EditorUtility.DisplayDialog("Animwright", question, "Add the package", "Not now"))
                 UnityEditor.PackageManager.Client.Add(Package);
         }
     }
@@ -222,9 +222,9 @@ public class AviatoImport : AssetPostprocessor
     {
         foreach (var clip in report.clips)
             foreach (var problem in clip.problems)
-                Debug.LogError("Aviato: " + clip.name + ": " + problem);
+                Debug.LogError("Animwright: " + clip.name + ": " + problem);
         foreach (var problem in report.problems)
-            Debug.LogError("Aviato: " + problem);
+            Debug.LogError("Animwright: " + problem);
         File.WriteAllText(path, JsonUtility.ToJson(report, true));
         AssetDatabase.SaveAssets();
         AssetDatabase.ImportAsset(path);
@@ -356,7 +356,7 @@ public class AviatoImport : AssetPostprocessor
                 animator = made.AddComponent<Animator>();
             animator.runtimeAnimatorController = controller;
             animator.applyRootMotion = travels;
-            made.AddComponent<AviatoEvents>();
+            made.AddComponent<AnimwrightEvents>();
             PrefabUtility.SaveAsPrefabAsset(made, path);
         }
         finally
@@ -365,7 +365,7 @@ public class AviatoImport : AssetPostprocessor
         }
     }
 
-    /// <summary>Compares where Unity puts the joints with where Aviato had them.</summary>
+    /// <summary>Compares where Unity puts the joints with where Animwright had them.</summary>
     static void Measure(GameObject model, AnimationClip source, Clip about, Dictionary<string, object> places, ClipReport note)
     {
         var wanted = about.frames / about.fps;
@@ -408,7 +408,7 @@ public class AviatoImport : AssetPostprocessor
             Object.DestroyImmediate(shown);
         }
         if (note.off_by > Tolerance)
-            note.problems.Add("the pose differs from Aviato's");
+            note.problems.Add("the pose differs from Animwright's");
     }
 
     static void ImportSprites(string folder, SpriteSettings about)
@@ -440,7 +440,7 @@ public class AviatoImport : AssetPostprocessor
             var path = folder + "/" + about.name + ".prefab";
             if (AssetDatabase.LoadAssetAtPath<GameObject>(path) == null)
             {
-                var made = new GameObject(about.name, typeof(SpriteRenderer), typeof(Animator), typeof(AviatoEvents));
+                var made = new GameObject(about.name, typeof(SpriteRenderer), typeof(Animator), typeof(AnimwrightEvents));
                 made.GetComponent<SpriteRenderer>().sprite = first;
                 made.GetComponent<Animator>().runtimeAnimatorController = controller;
                 PrefabUtility.SaveAsPrefabAsset(made, path);
@@ -465,7 +465,7 @@ public class AviatoImport : AssetPostprocessor
     static Dictionary<string, Sprite> MakeSprites(string folder, string sheet, Dictionary<string, object> data, Dictionary<string, object> cells)
     {
         var meta = (Dictionary<string, object>)data["meta"];
-        var about = (Dictionary<string, object>)meta["aviato"];
+        var about = (Dictionary<string, object>)meta["animwright"];
         var image = folder + "/" + (string)meta["image"];
         var importer = (TextureImporter)AssetImporter.GetAtPath(image);
         importer.textureType = TextureImporterType.Sprite;

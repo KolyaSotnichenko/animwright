@@ -13,8 +13,8 @@ use serde_json::{Value, json};
 use crate::shared::{asset_name, stem, write};
 use crate::{Engine, home, unity};
 
-const SPRITE: &str = "aviato_sprite.gd";
-pub(crate) const SETTINGS: &str = "aviato_sprites.json";
+const SPRITE: &str = "animwright_sprite.gd";
+pub(crate) const SETTINGS: &str = "animwright_sprites.json";
 pub(crate) const RESULT: &str = "imported_sprites.json";
 
 /// What is ready in the folder.
@@ -39,7 +39,7 @@ pub fn export_sprites(engine: Engine, folder: &Path) -> Result<Sheets> {
         godot(&folder, &name, &sheets)?;
         format!("{name}.tscn")
     } else {
-        let settings = json!({ "id": aviato_project::now(), "name": name, "sheets": sheets });
+        let settings = json!({ "id": animwright_project::now(), "name": name, "sheets": sheets });
         unity::prepare(&home)?;
         write(&folder, SETTINGS, &serde_json::to_vec_pretty(&settings)?)?;
         format!("{name}.prefab")
@@ -57,7 +57,7 @@ pub fn sheets(folder: &Path) -> Result<Vec<String>> {
         }
     }
     if sheets.is_empty() {
-        bail!("{} has no sprite sheets, make them with `aviato sprites`", folder.display());
+        bail!("{} has no sprite sheets, make them with `animwright sprites`", folder.display());
     }
     sheets.sort();
     Ok(sheets)
@@ -65,7 +65,8 @@ pub fn sheets(folder: &Path) -> Result<Vec<String>> {
 
 fn is_sheet(path: &Path) -> bool {
     let Ok(bytes) = fs::read(path) else { return false };
-    serde_json::from_slice::<Value>(&bytes).is_ok_and(|v| v["meta"]["aviato"].is_object() && v["animations"].is_array())
+    serde_json::from_slice::<Value>(&bytes)
+        .is_ok_and(|v| v["meta"]["animwright"].is_object() && v["animations"].is_array())
 }
 
 #[derive(Deserialize)]
@@ -111,7 +112,7 @@ struct Strip {
 #[derive(Deserialize)]
 struct Meta {
     image: String,
-    aviato: About,
+    animwright: About,
 }
 
 #[derive(Deserialize)]
@@ -222,7 +223,7 @@ fn godot(folder: &Path, name: &str, sheets: &[String]) -> Result<()> {
         "[gd_resource type=\"SpriteFrames\" format=3]\n\n{textures}\n{cells}[resource]\nanimations = [{}]\n",
         animations.join(", ")
     );
-    let pixel = sheets.iter().all(|s| s.meta.aviato.pixel);
+    let pixel = sheets.iter().all(|s| s.meta.animwright.pixel);
     let scene = format!(
         "[gd_scene format=3]\n\n[ext_resource type=\"SpriteFrames\" path=\"{name}.tres\" id=\"1\"]\n\
 [ext_resource type=\"Script\" path=\"{SPRITE}\" id=\"2\"]\n\n[node name=\"{name}\" type=\"AnimatedSprite2D\"]\n{}\
@@ -233,7 +234,7 @@ sprite_frames = ExtResource(\"1\")\nanimation = &{:?}\ncentered = false\noffset 
         -sides[1],
         events.join(", ")
     );
-    write(folder, SPRITE, include_bytes!("godot/aviato_sprite.gd"))?;
+    write(folder, SPRITE, include_bytes!("godot/animwright_sprite.gd"))?;
     write(folder, &format!("{name}.tres"), set.as_bytes())?;
     write(folder, &format!("{name}.tscn"), scene.as_bytes())
 }

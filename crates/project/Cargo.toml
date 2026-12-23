@@ -1,5 +1,5 @@
 [package]
-name = "aviato-project"
+name = "animwright-project"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

@@ -2,9 +2,9 @@ using System;
 using UnityEngine;
 using UnityEngine.Events;
 
-/// <summary>Tells the game about the moments that Aviato's clips promise.</summary>
+/// <summary>Tells the game about the moments that Animwright's clips promise.</summary>
 [DisallowMultipleComponent]
-public class AviatoEvents : MonoBehaviour
+public class AnimwrightEvents : MonoBehaviour
 {
     [Serializable]
     public class NamedEvent : UnityEvent<string> { }
@@ -15,7 +15,7 @@ public class AviatoEvents : MonoBehaviour
     public NamedEvent onEvent = new NamedEvent();
 
     // Animation events of the clips call this by its name.
-    void OnAviatoEvent(string what)
+    void OnAnimwrightEvent(string what)
     {
         onEvent.Invoke(what);
     }
