@@ -24,7 +24,7 @@
   <img src="assets/write-and-play.webp" alt="A clip file is written pose by pose while a knight takes each pose. Then the sword attack plays at full speed." width="100%">
 </p>
 
-Aviato is a desktop app and an MCP server for Claude Code, Codex, Cursor, Gemini CLI and VS Code. The agent writes an animation as a small text file of poses. Aviato solves the joints, draws the result for the agent, and measures what is wrong with it. You watch in a 3D window, compare versions, and leave marks where something looks off.
+Aviato makes animations for games, whatever engine they are built in. It is a desktop app and an MCP server for Claude Code, Codex, Cursor, Gemini CLI and VS Code. The agent writes an animation as a small text file of poses. Aviato solves the joints, draws the result for the agent, and measures what is wrong with it. You watch in a 3D window, compare versions, and leave marks where something looks off.
 
 - **It is text.** You can read a clip, diff it, and change one pose without touching the rest.
 - **The agent sees its work.** It gets pictures of the motion and measurements such as sliding feet or a late hit.
@@ -74,8 +74,11 @@ Each version appears in the window as the agent works. Click a body part on any 
 
 ## Into the game
 
-- **Unreal Engine 5.8.** Aviato writes the character, the clips and an import script. Hits and steps become notifies, and a clip that does not loop also gets a montage. [How to import](docs/usage.md#unreal-engine-58)
-- **Sprites.** Any 3D clip becomes a sprite sheet from up to 8 directions, with a JSON in TexturePacker's format.
+Aviato is not tied to one engine. Export is being added engine by engine, and each is named here once it has been tested.
+
+- **Unreal Engine 5.8, tested.** Aviato writes the character, the clips and an import script. Hits and steps become notifies, and a clip that does not loop also gets a montage. [How to import](docs/usage.md#unreal-engine-58)
+- **Sprites.** Any 3D clip becomes a sprite sheet from up to 8 directions, with a JSON in TexturePacker's format, for any engine that reads such sheets.
+- **Godot and Unity, planned.**
 
 <img src="assets/sprites.webp" alt="The same attack as pixel sprites from eight directions." width="100%">
 
@@ -93,7 +96,7 @@ Each version appears in the window as the agent works. Click a body part on any 
 Aviato is young, and files made with it may need changes in later versions.
 
 - Passing checks means that nothing is broken, not that the motion looks alive. Expect to give notes, as you would to a person.
-- The Unreal import was tested in 5.8 with the knight, the human, animals and machines. A packaged game was not tested. There is no importer for Unity or Godot.
+- The Unreal import was tested in 5.8 with the knight, the human, animals and machines. A packaged game was not tested. Export to Godot and Unity is planned and does not exist yet.
 - The window does not show facial expressions yet; the agent's pictures and the export do.
 - Cloth does not collide with itself or with the weapon.
 - Fluids, smoke and explosions are out of scope.
