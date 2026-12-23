@@ -125,7 +125,7 @@ pub fn export(engine: Engine, character: &Path, clips: &[PathBuf], out: &Path, o
 }
 
 /// The game's project around a folder. None if the engine needs none.
-pub(crate) fn home(engine: Engine, folder: &Path) -> Result<Option<PathBuf>> {
+pub fn home(engine: Engine, folder: &Path) -> Result<Option<PathBuf>> {
     match engine {
         Engine::Godot => godot::project(folder).map(Some),
         Engine::Unity => unity::project(folder).map(Some),

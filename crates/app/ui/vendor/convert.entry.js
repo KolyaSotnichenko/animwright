@@ -1,10 +1,29 @@
 // Turns model files of other formats into one GLB. Bundled apart, because it is needed only when a model is added.
-import { LoadingManager } from 'three';
+import { LoadingManager, PropertyBinding } from 'three';
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
 import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
 
-/** `data` is an ArrayBuffer with an FBX file. */
-export async function fbxToGlb(data) {
+/**
+ * The animations of the file that move something in it, under names that a person can tell apart.
+ * Blender writes the skeleton's name before each one, and Mixamo calls every one the same.
+ */
+function moving(model, file) {
+  const clips = model.animations.filter((clip) => clip.duration > 0
+    && clip.tracks.some((track) => PropertyBinding.findNode(model, PropertyBinding.parseTrackName(track.name).nodeName)));
+  const taken = new Set();
+  for (const clip of clips) {
+    const own = clip.name.split('|').at(-1).trim();
+    const name = !own || /^(mixamo\.com|Take 001)$/i.test(own) ? file : own;
+    let free = name;
+    for (let n = 2; taken.has(free); n += 1) free = `${name} ${n}`;
+    taken.add(free);
+    clip.name = free;
+  }
+  return clips;
+}
+
+/** `data` is an ArrayBuffer with an FBX file, and `file` its name without the ending. */
+export async function fbxToGlb(data, file) {
   const manager = new LoadingManager();
   // Pictures inside the file are read later than the model itself.
   const pictures = new Promise((resolve) => { manager.onLoad = resolve; });
@@ -24,6 +43,6 @@ export async function fbxToGlb(data) {
       }
     }
   });
-  model.animations = [];
-  return new GLTFExporter().parseAsync(model, { binary: true, onlyVisible: false, animations: [] });
+  const animations = moving(model, file);
+  return new GLTFExporter().parseAsync(model, { binary: true, onlyVisible: false, animations });
 }

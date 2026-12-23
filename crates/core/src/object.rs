@@ -15,7 +15,7 @@ use crate::export::{glb, list};
 use crate::math::{authored, turn};
 use crate::path::Path;
 use crate::rig::{Bone, Character, Kind, Mesh, Rig, RigBone};
-use crate::skeleton::Joints;
+use crate::skeleton::{Joints, Skeleton};
 use crate::solid::{Solid, sample};
 use crate::solve::{Curves, Frame, Placed};
 use crate::{Error, Result};
@@ -315,6 +315,80 @@ fn plain(name: &str) -> String {
         }
     }
     out.trim_end_matches('_').to_owned()
+}
+
+/// A piece of a model that can become a `[[part]]`.
+pub struct Candidate {
+    /// What to write in `bones`. The second of several nodes with one name is `Wheel#2`.
+    pub node: String,
+    /// A name for the part.
+    pub name: String,
+    /// Place in the list of what carries it. None when the body does.
+    pub parent: Option<usize>,
+    pub pivot: DVec3,
+    /// The box around it and all that it carries.
+    pub low: DVec3,
+    pub high: DVec3,
+}
+
+/// Everything in a model that could move, whatever parts `character` lists already.
+pub fn candidates(model: &[u8], character: &Character) -> Result<Vec<Candidate>> {
+    let bare = Character {
+        kind: Kind::Object,
+        hide: character.hide.clone(),
+        scale: character.scale,
+        forward: character.forward,
+        ..Character::default()
+    };
+    let prepared = prepare(model, &bare)?;
+    let gltf::Gltf { document, blob } = gltf::Gltf::from_slice(prepared.as_deref().unwrap_or(model))?;
+    let blob = blob.ok_or_else(|| Error::Invalid("the model must be a single .glb file".into()))?;
+    let Some(build) = Skeleton::read(&document, &blob, &bare)?.object else { return Ok(vec![]) };
+    let rig = Rig::from_glb(model, &bare)?;
+    let Some(plan) = &rig.object else { return Ok(vec![]) };
+
+    let names: Vec<&str> = document.nodes().map(|n| n.name().unwrap_or_default()).collect();
+    let reference = |node: usize| {
+        let same: Vec<usize> = (0..names.len()).filter(|i| names[*i] == names[node]).collect();
+        let place = same.iter().position(|i| *i == node).unwrap_or(0) + 1;
+        // A name that looks like a pattern needs its number too.
+        let plain = same.len() == 1 && !names[node].is_empty() && !names[node].contains(['*', '#']);
+        if plain { names[node].to_owned() } else { format!("{}#{place}", names[node]) }
+    };
+    let mut out: Vec<Candidate> = build
+        .parts
+        .iter()
+        .zip(&plan.pieces[1..])
+        .map(|(part, piece)| Candidate {
+            node: reference(part.nodes[0]),
+            name: piece.name.clone(),
+            parent: part.parent,
+            pivot: piece.pivot,
+            low: piece.low,
+            high: piece.high,
+        })
+        .collect();
+    // What carries a piece comes before it, so the boxes grow from the end.
+    for i in (0..out.len()).rev() {
+        if let Some(parent) = out[i].parent {
+            let (low, high) = (out[i].low, out[i].high);
+            // A node without a shape of its own has only the box of what it carries.
+            let empty = out[parent].low == out[parent].high;
+            out[parent].low = if empty { low } else { out[parent].low.min(low) };
+            out[parent].high = if empty { high } else { out[parent].high.max(high) };
+        }
+    }
+    Ok(out)
+}
+
+/// The object with one channel set and all others at rest.
+pub fn posed(rig: &Rig, channel: &str, value: f64) -> Frame {
+    let pose = |name: &str| match rig.channel(name) {
+        Some(c) if name == channel => vec![value; c.default.len()],
+        Some(c) => c.default.clone(),
+        None => vec![0.0; 3],
+    };
+    solve_frame(&pose, rig)
 }
 
 /// Reads a model that `prepare` has seen: every part is a joint, and one joint carries all others.

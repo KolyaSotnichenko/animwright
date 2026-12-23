@@ -135,6 +135,21 @@ impl Figure {
             Self::Flat(puppet) => puppet.bake(&puppet.clip(path)?, settings),
         }
     }
+
+    /// Requirements that the clip does not meet.
+    pub fn problems(&self, path: &Path) -> Result<Vec<String>> {
+        Ok(match self {
+            Self::Solid(rig) => {
+                let clip = Clip::load(path, rig)?;
+                check(&clip, rig, &solve(&clip, rig)).issues().map(|c| c.what.clone()).collect()
+            }
+            Self::Flat(puppet) => {
+                let clip = puppet.clip(path)?;
+                let report = puppet.check(&clip, &puppet.solve(&clip));
+                report.checks.into_iter().filter(|c| !c.passed).map(|c| c.what).collect()
+            }
+        })
+    }
 }
 
 fn describe_flat(clip: &PuppetClip, report: &PuppetReport) -> String {
