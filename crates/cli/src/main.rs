@@ -6,11 +6,8 @@ use aviato_cli::carry::carry_set;
 use aviato_cli::work::{Figure, load_rig};
 use aviato_cli::{mcp, work};
 use aviato_core::{Clip, Rig, solve};
-<<<<<<< HEAD
-use aviato_unreal::Options;
-=======
 use aviato_project::{CHARACTER, Project};
->>>>>>> origin/main
+use aviato_unreal::Options;
 use aviato_view::View;
 use serde_json::json;
 
