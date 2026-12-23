@@ -53,7 +53,7 @@ codex mcp add aviato -- "$HOME/.cargo/bin/aviato" mcp
 
 On Windows the program is `%USERPROFILE%\.cargo\bin\aviato.exe`. The full path matters: some installations of Rust, such as Homebrew's, do not add that folder to `PATH`, and then the agent cannot start `aviato` by name.
 
-The agent gets ten tools: `guide`, `rig`, `look`, `check`, `vary`, `sprites`, `align`, `cut`, `feedback` and `close_mark`. `look`, `vary`, `sprites` and `align` return pictures in the answer. `skills/aviato` holds the same guide as a skill, for agents that work through the command line; `aviato guide` prints it.
+The agent gets ten tools: `guide`, `rig`, `look`, `check`, `vary`, `sprites`, `align`, `cut`, `feedback` and `close_mark`. `look`, `vary`, `sprites` and `align` return pictures in the answer. `skills/aviato` holds the same guide as a skill, with details in `references`; `aviato guide` and `aviato guide <topic>` print them.
 
 ## The window
 

@@ -26,7 +26,7 @@ aviato: check game animations written as text
                                                    make a 2D character of parts from a 3D model
   aviato carry <character.toml> <other/character.toml>
                                                    take all clips to another character and check them there
-  aviato guide                                     how to write a clip, for agents
+  aviato guide [moves|sprites|parts|align]         how to write a clip, for agents
   aviato mcp                                       serve the same to an agent over MCP
   aviato solve <character.toml> <clip.toml>        print bone positions as JSON
 
@@ -70,7 +70,8 @@ fn run() -> Result<bool> {
     let paths: Vec<PathBuf> = args.iter().skip(1).map(PathBuf::from).collect();
     match (args.first().map(String::as_str), paths.as_slice()) {
         (None | Some("help" | "--help" | "-h"), _) => println!("{HELP}"),
-        (Some("guide"), []) => println!("{}", work::guide()),
+        (Some("guide"), []) => println!("{}", work::guide(None)?),
+        (Some("guide"), [topic]) => println!("{}", work::guide(topic.to_str())?),
         (Some("mcp"), []) => mcp::serve()?,
         (Some("rig"), [character]) => println!("{}", Figure::load(character)?.describe()),
         (Some("check"), [character, clips @ ..]) if !clips.is_empty() => {

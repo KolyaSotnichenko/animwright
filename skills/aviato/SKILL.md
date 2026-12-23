@@ -1,33 +1,45 @@
 ---
 name: aviato
-description: Make or fix a game character animation with Aviato, in 3D or 2D. Use when asked to create, change or check a clip such as an idle, run, attack, hit or death, to turn a clip into sprites, or to align a sprite sheet.
+description: Make, change or check game character animations with Aviato, in 3D or 2D. Use it whenever someone wants a character to move (idle, walk, run, jump, attack, hit, death or any other clip), says that a motion looks weak, stiff, floaty or slides, works in a folder with a character.toml, wants sprites of a clip, or has a sprite sheet that trembles, even if they do not name Aviato. Not for animating web pages, interfaces or video.
 ---
 
 # Making an animation with Aviato
 
 A clip is a TOML file of named poses and timed keys. You write poses; the engine solves the joints. You are the animator: look at every result before you go on.
 
-`look`, `check`, `vary`, `rig`, `sprites`, `align` and `cut` exist as MCP tools and as commands. `feedback` and `close_mark` are MCP tools. The MCP tools show pictures directly. After a command, open the PNG it wrote.
+`look`, `check`, `vary`, `rig`, `sprites`, `align` and `cut` exist as MCP tools and as commands (`aviato help`). `feedback`, `close_mark` and `guide` are MCP tools. The MCP tools show pictures directly. After a command, open the PNG it wrote.
+
+Read a topic only when the work needs it. Each is a file beside this one; without the files, call `guide` with the topic, or run `aviato guide <topic>`.
+
+| Topic | Read it when |
+| --- | --- |
+| [moves](references/moves.md) | you make a new 3D clip: recipes with timing and poses for a walk, run, strike, jump, hit, fall, idle, and a pose to start from |
+| [sprites](references/sprites.md) | a clip must become sprites |
+| [parts](references/parts.md) | `character.toml` has `kind = "parts"`, or a 2D character is wanted |
+| [align](references/align.md) | ready-made sprites tremble or stand unevenly |
 
 ## Work in this order
 
-Start with `feedback`: the person's open marks, what they accepted and what they like. They may be watching in the Aviato window, so pass `note` to `look`: what you saw and what you changed, in their language. If a tool says that the person asked you to stop, stop.
+If you have the MCP tools, start with `feedback`: the person's open marks, what they accepted and what they like. They may be watching in the Aviato window, so pass `note` to `look`: what you saw and what you changed, in their language. If a tool says that the person asked you to stop, stop.
 
-1. **Plan.** Name the phases and the frame of each, for example ready 0, wind-up 7, hit 12, follow-through 14, ready 26. Copy the nearest existing clip instead of starting empty.
+1. **Plan.** Run `rig` for the size of the model. Name the phases and the frame of each, for example ready 0, wind-up 7, hit 12, follow-through 14, ready 26. Start from the nearest clip of this character, or else from the recipe in `moves`.
 2. **Main poses only.** Write one key per phase, then `look`. Each pose must read as a silhouette. Do not add in-between keys until it does.
-3. **Timing.** Set what must hold in `[require]`, such as `hit_frame`. Let the wind-up take longer than the strike. Hold the end pose a few frames. Use `[lag]` so the arms, head and weapon trail the body.
-4. **Fix one thing.** Say what is wrong and at which frame, change only that, and `look` again with `before` set to the version before, whose path `look` gave you (with the command, copy the file first). If it got worse, copy that version back.
-5. **Vary.** When the motion works but is not lively enough, add `[[vary]]` and use `vary`. Put them in a folder of their own. Choose by eye from the sheet: number 1 is only the one with the calmest measurements.
-6. **Stop** when the checks pass and you see nothing wrong. Close each mark that you fixed with `close_mark`. After two changes in a row without improvement, show the best version and ask.
+3. **Look close.** `look` with `frames` for the two to four poses that matter most, twice as large. A raised arm can be inside the head, and a hand or the weapon inside the body or leg, while every check passes: nothing measures that, and on the small pictures you will miss it.
+4. **Timing.** Set what must hold in `[require]`, such as `hit_frame`. Let the wind-up take longer than the strike. Hold the end pose a few frames. Use `[lag]` so the arms, head and weapon trail the body.
+5. **Fix one thing.** Say what is wrong and at which frame, change only that, and `look` again with `before` set to the version before, whose path `look` gave you (with the command, copy the file first). If it got worse, copy that version back.
+6. **Vary.** When the motion works but is not lively enough, add `[[vary]]` and use `vary`.
+7. **Stop** when the checks pass and you see nothing wrong. Close each mark that you fixed with `close_mark`. After two changes in a row without improvement, show the best version and ask.
 
-Passing checks means nothing is broken. It does not mean that the motion looks alive.
+Passing checks means nothing is broken. It does not mean that the motion looks alive. Each `look` costs more than this whole guide and already contains the check, so change everything that one fault needs before the next look, and use `check` alone when only a number is in question.
 
 ## Reading the sheet
 
-- First two rows: the whole motion from the front and from the character's right side. If the weapon or the body hides the limb that matters, ask `look` for `side = left`, or for up to four `frames` twice as large. The next two, for a strike: every frame around the fastest moment.
-- Orange line: path of the weapon tip, or of what `hit_with` names, over the last five frames. It should be an arc, without corners.
-- Green and blue marks: the right and the left foot stand on the ground.
+- First two rows: the whole motion from the front and from the character's right side. If the weapon or the body hides the limb that matters, ask for `side = left`. The next two, for a strike: every frame around the fastest moment.
+- The first rows show eight moments, so a long recovery or a landing may fall between them. Ask for those with `frames`, up to four at a time.
+- Orange line: path of the weapon tip, or of what `hit_with` names, over the last five frames, one point per frame. It should follow an arc and not turn back on itself.
+- Green and blue marks, and `#` in the text: the right and the left foot stand on the ground.
 - Blue shape behind: the version before.
+- A problem names its worst stretch of frames only. The same fault can be in other frames, so fix it in every key that shares the pose.
 
 ## Clip file
 
@@ -36,14 +48,14 @@ name = "attack"
 frames = 26          # index of the last frame; in a loop it repeats frame 0, so do not key it
 fps = 24
 # loop = true        # idle, walk, run
-# in_place = true    # the ground moves under the character, as in a run cycle
+# in_place = true    # the ground moves under the character, as in a walk or run cycle
 
 [require]
 hit_frame = 12       # the striking part is fastest here, give or take one frame
 # hit_with = "foot_r" # what strikes, if not the weapon: any bone that `rig` lists, such as foot_r or hand_l
 # max_foot_slide, max_below_ground, max_reach_miss (model units), max_limb_turn (degrees per frame)
 
-[lag]                # frames by which a channel trails the body
+[lag]                # frames by which a channel trails the body: any channel name
 arm_l = 1.0
 
 [pose.stance]
@@ -63,7 +75,9 @@ phase = "hit"
 chest = [10, 20, 4]
 ```
 
-A pose is the whole body: a channel that it leaves out is at rest there (arms down, feet on the ground). A key without `pose` sets only the channels under `[key.set]`; the others keep moving between their own keys.
+A pose is the whole body: a channel that it leaves out is at rest there (arms down, feet on the ground). A key without `pose` sets only the channels under `[key.set]`; the others keep moving between their own keys. Write the keys in the order of their frames.
+
+**Between keys** a channel follows a smooth curve that never goes past a key. Where its direction turns back, and at the first and last key of a clip that does not loop, its speed is zero. So a movement is fastest in the middle between two such keys, not on a key. To be fastest at the hit, the hit pose must be passed through: key the follow-through further along the same path one to three frames later.
 
 ## Channels
 
@@ -78,11 +92,24 @@ Vectors are `[left, forward, up]`, so the character's right is negative. Turns a
 | `elbow_r`, `elbow_l` | Where the elbow points while the arm hangs |
 | `weapon` | Direction of the weapon, relative to the chest |
 | `hand_l` | Turn of the left hand relative to the forearm |
-| `foot_r`, `foot_l` | Offset of the foot from its rest place on the ground. Keep it equal between keys to keep the foot planted |
+| `foot_r`, `foot_l` | Offset of the foot from its rest place on the ground, not from the hips |
 | `foot_r_turn`, `foot_l_turn` | `[pitch, yaw]`: positive pitch lifts the heel, negative lifts the toes |
 | `knee_r`, `knee_l` | Where the knee points |
 
-`rig` shows the size of the model. A step longer than the leg makes the foot miss its target.
+**Arms and weapon lean with the chest.** Decide where they point in the world, `[l, f, u]`, then turn that back by what `hips_turn`, `spine` and `chest` add up to, yaw Y and pitch P:
+
+```
+left    = l·cos Y − f·sin Y
+ahead   = l·sin Y + f·cos Y
+forward = ahead·cos P − u·sin P
+up      = ahead·sin P + u·cos P
+```
+
+For more than two or three keys let a short script do it. For example, at P = 40 an arm that hangs straight down is `[0, 0.64, -0.77]`, and a level sword is `[0, 0.77, 0.64]`. Without this the weapon of a bent character goes into the ground, and that of a turned one into the head.
+
+A long weapon cannot point far down: its `u` in the world must stay above −(height of the hand − half the width of the blade) / length. `rig` gives the length, and the command `aviato solve <character.toml> <clip.toml>` prints where the hand and the tip are in every frame. There the second number is backwards, not forward.
+
+**Feet.** Keep `foot_*` and its yaw equal between keys to keep the foot planted. To step, key the foot in the air between the two places. With `in_place` the opposite holds: a standing foot moves back at an even speed, see `moves`.
 
 ## Variants
 
@@ -95,80 +122,7 @@ keys = [7, 12]       # frames of existing keys
 channels = ["hips_turn.yaw", "chest.yaw"]
 ```
 
-`vary` writes each kept variant as a clip. To use one, copy it over the clip.
-
-## Sprites
-
-`sprites` draws a finished clip from 8 directions and writes a PNG atlas and a JSON. `sprites.toml` beside the character holds the look of the whole set, so that the character keeps its size from clip to clip. Everything in it may be left out:
-
-```toml
-size = 96            # side of a frame in pixels; a clip that does not fit gets larger frames
-height = 48          # height of the standing character in pixels
-frames = 12          # frames to keep of each clip; the hit and the named phases stay
-directions = ["right", "down_right", "down", "down_left", "left", "up_left", "up", "up_right"]
-tilt = 30            # how far the camera looks down: 0 for a side-scroller, 30 to 45 for a view from above
-pixel = true         # solid pixels without smoothing
-# colors = 24        # one palette for the whole clip
-```
-
-Look at the result in its own size: a pose that reads in 3D may be lost at 48 pixels. Then make the pose wider or the frame larger. If two phases fall on one kept frame, raise `frames`.
-
-## 2D characters made of parts
-
-A `character.toml` with `kind = "parts"` describes pictures instead of a model. `cut` makes one from a two-legged 3D model. `rig`, `look`, `check` and `sprites` work with it as usual; `vary` does not yet. All places are in pixels of one common drawing of the figure at rest, x to the right and y down:
-
-```toml
-kind = "parts"
-facing = "right"
-ground = [157, 258]          # the point under the figure
-
-[[part]]                     # from the front to the back
-name = "arm"
-image = "arm.png"
-images = { open = "arm_open.png" }   # other pictures in the same place, for poses
-at = [141, 165]              # top left corner of the picture in the drawing
-pivot = [150, 167]           # the joint it turns around
-parent = "body"
-
-[[limb]]                     # two parts that bend so that the end goes where you put it
-name = "leg_r"
-parts = ["thigh_r", "shin_r", "foot_r"]   # the third is optional and keeps its own angle
-tip = [155, 243]             # end of the second part
-bend = "right"               # where the knee points
-stands = true
-```
-
-Its clips have the same poses, keys, phases, `[lag]`, `loop` and `in_place`, but other channels:
-
-| Channel | Meaning |
-| --- | --- |
-| a part | Its turn in degrees, clockwise, relative to its parent. Or `{ turn = 20, move = [right, up], scale = [1, 1], over = "head", image = "open" }`. `over` and `under` put it in front of or behind another part; they and `image` hold until the next key |
-| a limb | `[right, up]` from where its end is at rest. Keep it equal between keys to keep the foot planted |
-| `root` | `[right, up]` of the whole figure, but limbs stay where they are put, so for a jump raise them too |
-
-In `[require]`: `hit_frame` with `hit_with = "a part"`, `max_slide`, `max_below_ground`, `max_reach_miss` (pixels) and `max_turn` (degrees per frame).
-
-## Ready-made sprites
-
-Frames that were drawn or generated one by one stand in slightly different places. Write a job file beside them and call `align`:
-
-```toml
-name = "walk"
-sheet = "walk.png"           # or images = ["walk_0.png", "walk_1.png"]
-grid = [8, 1]                # columns and rows; without it the drawings are found by the space around them
-# count = 7                  # when the last cells are empty
-fps = 12
-loop = true
-across = "match"             # by what looks the same; or "middle", "keep"
-down = "ground"              # the lowest point stands on the ground; "match", or "keep" for a jump
-# same_height = true         # when the figure changes its size from frame to frame; not for crouching
-# height = 64                # height of the figure in the result
-pixel = true
-[shift]                      # corrections by hand, [right, up] in pixels of the source
-3 = [1, 0]
-```
-
-In "all frames before" and "after" what stands still must be sharp. An even background is removed; `clear_background = false` keeps it.
+`vary` writes each kept variant as a clip, so give it a folder of its own. Choose by eye from the sheet: number 1 is only the one with the calmest measurements. To use one, copy it over the clip.
 
 ## Another character
 
@@ -176,9 +130,10 @@ In "all frames before" and "after" what stands still must be sharp. An even back
 
 ## Common mistakes
 
-- **Foot slides:** its `foot_*` or the yaw in `foot_*_turn` differs between keys while it stands. To step, key the foot in the air (`up` about 0.06) between the two places.
+- **Foot slides:** its `foot_*` or the yaw in `foot_*_turn` differs between keys while it stands.
 - **Out of reach:** lower the hips, move them towards the foot, or shorten the step.
 - **Limb snaps round:** two keys are too far apart in too few frames. Add a frame or a key on the way.
-- **Jump or step in the air:** `foot_*` is measured from the ground, not from the hips, so raise the feet together with the hips. On landing, put the feet down first and let the hips sink after them.
+- **Weapon or hand below the ground:** the chest leans, see above. Or `[lag]` still carries it down after the body has stopped: lower its lag, and key it a little higher at the landing.
+- **Jump or step in the air:** raise the feet together with the hips. On landing, put the feet down first and let the hips sink after them.
+- **Strike at the wrong frame:** a key stands on the hit and the motion slows into it. Read "Between keys". `hit_frame` allows one frame either way; when the person named an exact frame, read the frame that `check` prints. If it is too early, key the weapon one frame before the hit, only a little past the top of its path; if too late, shorten what follows the hit.
 - **Strike has no force:** "the strike is weak" means that the same limb moves almost as fast at another moment, often while it is lifted. Slow that part down or give the strike fewer frames. Then the hips should lead, then the chest, then the arm, and the body must move into the blow.
-- **Fall looks weightless:** speed up towards the ground, land part by part, and leave the weapon and limbs lying on the ground.
