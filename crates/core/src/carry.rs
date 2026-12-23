@@ -91,7 +91,7 @@ fn leg(rig: &Rig) -> f64 {
 }
 
 fn is_distance(channel: &str, rig: &Rig) -> bool {
-    channel == "hips" || rig.feet.iter().any(|f| f.name == channel)
+    ["hips", "body"].contains(&channel) || rig.feet.iter().any(|f| f.name == channel)
 }
 
 fn scale_pose(pose: &mut dyn TableLike, rig: &Rig, by: f64) {

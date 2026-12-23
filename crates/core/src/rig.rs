@@ -4,9 +4,12 @@ use std::path::{Path, PathBuf};
 use glam::DVec3;
 use serde::{Deserialize, Serialize};
 
+use crate::anatomy::{Forward, Part};
 use crate::clip::Channel;
+use crate::creature::Plan;
 use crate::skeleton::Skeleton;
-use crate::{Error, Result, biped};
+use crate::solve::Frame;
+use crate::{Error, Result, biped, creature};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Side {
@@ -97,6 +100,8 @@ pub(crate) fn plain(name: &str) -> String {
 pub enum Kind {
     #[default]
     Biped,
+    /// Any other body: four legs, eight, wings, none.
+    Creature,
 }
 
 /// The `character.toml` beside a model.
@@ -123,6 +128,13 @@ pub struct Character {
     /// An empty name says that the model does not have this bone.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub bones: BTreeMap<String, String>,
+    /// Where the front of a creature is in the model's file, if the engine guesses wrong.
+    pub forward: Option<Forward>,
+    /// The bone that carries the body of a creature.
+    pub root: Option<String>,
+    /// What a creature is made of. Found from the model when left out.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub part: Vec<Part>,
 }
 
 fn is_default<T: Default + PartialEq>(value: &T) -> bool {
@@ -189,8 +201,10 @@ pub struct RigBone {
 #[derive(Debug, Clone)]
 pub struct Foot {
     pub name: String,
-    /// The bone whose joint touches the ground.
+    /// The bone that touches the ground.
     pub bone: Bone,
+    /// The place that touches it, at rest.
+    pub sole: DVec3,
 }
 
 /// The model at rest, in engine space.
@@ -202,6 +216,8 @@ pub struct Rig {
     pub feet: Vec<Foot>,
     /// Everything that a pose of this character can set.
     pub channels: Vec<Channel>,
+    /// How a creature is built. None for bodies of a known build.
+    pub plan: Option<Plan>,
     pub height: f64,
     /// Size compared with the knight of the examples. The default limits of the checks grow with it.
     pub scale: f64,
@@ -229,6 +245,11 @@ impl Rig {
             gltf::buffer::Source::Bin => Some(blob.as_slice()),
             gltf::buffer::Source::Uri(_) => None,
         };
+        if character.kind == Kind::Creature && character.weapon.is_some() {
+            return Err(Error::Invalid(
+                "a creature cannot hold a weapon yet: remove `weapon` from character.toml".into(),
+            ));
+        }
         let nodes: Vec<_> = document.nodes().collect();
         let skeleton = Skeleton::read(&document, &blob, character)?;
         if !skeleton.missing.is_empty() {
@@ -239,9 +260,7 @@ impl Rig {
             )));
         }
         let global = |index: usize| skeleton.rest[index];
-        let nearest: Vec<_> = (0..nodes.len())
-            .map(|i| std::iter::successors(Some(i), |i| skeleton.parents[*i]).find_map(|i| skeleton.role(i)))
-            .collect();
+        let nearest: Vec<_> = (0..nodes.len()).map(|i| skeleton.carrier(i)).collect();
         let mut joints: HashMap<Bone, DVec3> =
             skeleton.bones.iter().map(|(b, i)| (*b, engine(global(*i).w_axis.truncate()))).collect();
 
@@ -343,17 +362,41 @@ impl Rig {
         if let (Some(name), None) = (&character.weapon, &weapon) {
             return Err(Error::Invalid(format!("the model has no mesh node \"{name}\" for the weapon")));
         }
-        biped::fill(&mut joints, &surface);
+        let name = |i: usize| nodes[i].name().unwrap_or_default().to_owned();
+        let plan = skeleton.anatomy.as_ref().map(|anatomy| {
+            let of = skeleton.bones.iter().map(|(b, i)| (*i, *b)).collect();
+            creature::plan(anatomy, &joints, &surface, &of)
+        });
+        let (bones, feet, channels) = match (&plan, &skeleton.anatomy) {
+            (Some(plan), Some(anatomy)) => {
+                let bones = creature::bones(anatomy, &name).0;
+                let channels = creature::channels(plan, &bones);
+                (bones, creature::feet(plan), channels)
+            }
+            _ => {
+                biped::fill(&mut joints, &surface);
+                let names = skeleton.bones.iter().map(|(b, i)| (*b, name(*i))).collect();
+                (biped::bones(&names), biped::feet(&joints), biped::channels())
+            }
+        };
         for points in surface.values_mut() {
             *points = outline(points);
         }
-        let names = skeleton.bones.iter().map(|(b, i)| (*b, nodes[*i].name().unwrap_or_default().to_owned())).collect();
-        let height = surface.values().flatten().map(|p| p.z).fold(joints[&Bone::Head].z, f64::max);
+        let height = match plan {
+            // Long, low bodies such as snakes are bigger than they are high.
+            Some(_) => {
+                let points = || surface.values().flatten().copied();
+                let size = points().fold(DVec3::MIN, DVec3::max) - points().fold(DVec3::MAX, DVec3::min);
+                size.z.max(size.x.max(size.y) / 2.0)
+            }
+            None => surface.values().flatten().map(|p| p.z).fold(joints[&Bone::Head].z, f64::max),
+        };
         Ok(Self {
             kind: character.kind,
-            bones: biped::bones(&names),
-            feet: biped::feet(),
-            channels: biped::channels(),
+            bones,
+            feet,
+            channels,
+            plan,
             height,
             scale: height / KNIGHT,
             joints,
@@ -369,6 +412,11 @@ impl Rig {
         self.bones.iter().find(|b| b.name == name).map(|b| b.bone)
     }
 
+    /// What clips call this bone.
+    pub fn name(&self, bone: Bone) -> &str {
+        self.bones.iter().find(|b| b.bone == bone).map_or("", |b| b.name.as_str())
+    }
+
     pub fn channel(&self, name: &str) -> Option<&Channel> {
         self.channels.iter().find(|c| c.name == name)
     }
@@ -379,6 +427,12 @@ impl Rig {
             return self.channel(path)?.parts.is_empty().then_some((path, 0));
         };
         Some((name, self.channel(name)?.parts.iter().position(|p| *p == part)?))
+    }
+
+    /// Where the place that touches the ground is in this frame.
+    pub fn sole(&self, foot: &Foot, frame: &Frame) -> DVec3 {
+        let placed = &frame.bones[&foot.bone];
+        placed.position + placed.turn * (foot.sole - self.joints[&foot.bone])
     }
 
     pub fn length(&self, from: Bone, to: Bone) -> f64 {

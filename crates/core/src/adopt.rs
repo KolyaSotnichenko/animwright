@@ -2,7 +2,8 @@
 
 use std::collections::BTreeSet;
 
-use crate::rig::{Bone, Character, Side};
+use crate::anatomy::PartKind;
+use crate::rig::{Bone, Character, Kind, Side};
 use crate::skeleton::Skeleton;
 use crate::{Error, Result, biped};
 
@@ -10,7 +11,11 @@ use crate::{Error, Result, biped};
 pub struct Found {
     /// Names of the joints, and how deep each hangs.
     pub joints: Vec<(String, usize)>,
+    /// The bones of a two-legged character. A creature has `limbs` instead.
     pub roles: Vec<Role>,
+    pub limbs: Vec<Limb>,
+    /// What the model looks like, whatever `character` says.
+    pub kind: Kind,
     pub parts: Vec<Part>,
     /// The height as the file has it, before `scale`.
     pub height: f64,
@@ -24,6 +29,14 @@ pub struct Role {
     pub node: Option<String>,
     /// The engine can do without it.
     pub optional: bool,
+}
+
+/// A leg, tail, neck, wing or other part of a creature.
+pub struct Limb {
+    pub name: String,
+    pub kind: PartKind,
+    /// The joints from the base to the tip.
+    pub joints: Vec<String>,
 }
 
 /// A visible piece of the model.
@@ -55,14 +68,22 @@ pub fn inspect(model: &[u8], character: &Character) -> Result<Found> {
         list(&nodes[*top], 0, &skeleton.joints, &mut joints);
     }
 
-    let roles = Bone::biped()
+    let creature = character.kind == Kind::Creature;
+    let roles: Vec<Role> = Bone::biped()
         .into_iter()
+        .filter(|_| !creature)
         .map(|bone| Role {
             name: bone.name(),
             node: skeleton.bones.get(&bone).map(|i| name(*i)),
             optional: biped::may_miss(bone),
         })
         .collect();
+
+    let limbs = skeleton.anatomy.iter().flat_map(|a| &a.limbs).map(|limb| Limb {
+        name: limb.name.clone(),
+        kind: limb.kind,
+        joints: limb.nodes.iter().map(|i| name(*i)).collect(),
+    });
 
     let mut parts = Vec::new();
     for node in &nodes {
@@ -87,7 +108,34 @@ pub fn inspect(model: &[u8], character: &Character) -> Result<Found> {
         h if h > 0.0 && h < 0.1 => Some(100.0),
         _ => None,
     };
-    Ok(Found { joints, roles, parts, height, scale })
+    let kind = guess(&document, &blob, &bare, &skeleton);
+    Ok(Found { joints, roles, limbs: limbs.collect(), kind, parts, height, scale })
+}
+
+/// Four-legged models often borrow the joint names of people, so the legs that stand on the ground
+/// decide before the names do.
+fn guess(document: &gltf::Document, blob: &[u8], bare: &Character, read: &Skeleton) -> Kind {
+    let other = match bare.kind {
+        Kind::Biped => Kind::Creature,
+        Kind::Creature => Kind::Biped,
+    };
+    let other = Skeleton::read(document, blob, &Character { kind: other, ..bare.clone() }).ok();
+    let (biped, creature) = match bare.kind {
+        Kind::Biped => (Some(read), other.as_ref()),
+        Kind::Creature => (other.as_ref(), Some(read)),
+    };
+    let Some(anatomy) = creature.and_then(|c| c.anatomy.as_ref()) else { return Kind::Biped };
+    let nodes: Vec<_> = document.nodes().collect();
+    let legs = anatomy.limbs.iter().filter(|l| l.kind == PartKind::Leg).count();
+    // Arms of a two-legged skeleton cannot fly, and it has nothing to move a tail with.
+    let more = anatomy.limbs.iter().any(|limb| {
+        let winged = |i: &usize| nodes[*i].name().is_some_and(|n| n.to_lowercase().contains("wing"));
+        limb.nodes.iter().any(winged) || (limb.name == "tail" && limb.nodes.len() > 2)
+    });
+    match biped {
+        Some(biped) if biped.missing.is_empty() && legs <= 2 && !more => Kind::Biped,
+        _ => Kind::Creature,
+    }
 }
 
 fn line(skeleton: &Skeleton, node: usize) -> impl Iterator<Item = usize> {

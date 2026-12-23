@@ -4,8 +4,9 @@ use std::collections::{BTreeSet, HashMap};
 
 use glam::{DMat3, DMat4, DQuat, DVec3};
 
-use crate::rig::{Bone, Character, Side};
-use crate::{Error, Result, biped};
+use crate::anatomy::{self, Anatomy};
+use crate::rig::{Bone, Character, Kind, Side};
+use crate::{Error, Result, biped, creature};
 
 /// The model's nodes at rest, in glTF's space.
 pub(crate) struct Skeleton {
@@ -21,6 +22,8 @@ pub(crate) struct Skeleton {
     pub height: f64,
     /// Bones that a character of this kind needs and that were not found.
     pub missing: Vec<Bone>,
+    /// The parts of a creature.
+    pub anatomy: Option<Anatomy>,
 }
 
 /// Names and family of the joints, for finding out which is which.
@@ -91,7 +94,20 @@ impl Skeleton {
             parents: &parents,
             all: &joints,
         };
-        let (bones, missing) = biped::find(&known, &character.bones)?;
+        let (bones, missing, anatomy, facing) = match character.kind {
+            Kind::Biped => {
+                let (bones, missing) = biped::find(&known, &character.bones)?;
+                let facing = biped::facing(&|bone| bones.get(&bone).map(|i| bind[i].w_axis.truncate()));
+                (bones, missing, None, facing)
+            }
+            Kind::Creature => {
+                let at = bind.iter().map(|(j, m)| (*j, m.w_axis.truncate())).collect();
+                let anatomy = anatomy::find(&known, &at, &skin(document, blob, character, &skins), character)?;
+                let of = creature::bones(&anatomy, &|_| String::new()).1;
+                let facing = anatomy.facing;
+                (of.into_iter().map(|(node, bone)| (bone, node)).collect(), Vec::new(), Some(anatomy), facing)
+            }
+        };
 
         // Every node hangs from the joint above it, or stays where the scene has it.
         let place = |bind: &HashMap<usize, DMat4>, node: usize| {
@@ -105,8 +121,7 @@ impl Skeleton {
             m
         };
 
-        let at = |bone: Bone| bones.get(&bone).map(|i| bind[i].w_axis.truncate());
-        let turn = DMat4::from_mat3(biped::facing(&at));
+        let turn = DMat4::from_mat3(facing);
         let mut soles = f64::INFINITY;
         let mut top = f64::NEG_INFINITY;
         for node in &nodes {
@@ -135,7 +150,15 @@ impl Skeleton {
         bind.values_mut().for_each(|m| *m = fix * *m);
         let rest = (0..nodes.len()).map(|i| place(&bind, i)).collect();
         let height = if soles.is_finite() { top - off } else { 0.0 };
-        Ok(Self { rest, joints, skins, bones, missing, height, parents })
+        Ok(Self { rest, joints, skins, bones, missing, anatomy, height, parents })
+    }
+
+    /// The bone that moves a node: its own, or that of the closest node above it.
+    pub fn carrier(&self, node: usize) -> Option<Bone> {
+        std::iter::successors(Some(node), |i| self.parents[*i]).find_map(|i| {
+            let follows = self.anatomy.as_ref().and_then(|a| a.follows.get(&i));
+            self.role(i).or_else(|| follows.and_then(|f| self.role(*f)))
+        })
     }
 
     pub fn role(&self, node: usize) -> Option<Bone> {
@@ -164,4 +187,36 @@ pub(crate) fn nearest_axis(v: DVec3, allowed: impl Fn(DVec3) -> bool) -> DVec3 {
         .filter(|a| allowed(*a))
         .max_by(|a, b| a.dot(v).total_cmp(&b.dot(v)))
         .unwrap_or(DVec3::X)
+}
+
+/// The points that each joint moves more than any other joint does. Joints that only help others have none.
+fn skin(document: &gltf::Document, blob: &[u8], character: &Character, skins: &[DMat4]) -> HashMap<usize, Vec<DVec3>> {
+    let mut out: HashMap<usize, Vec<DVec3>> = HashMap::new();
+    for node in document.nodes() {
+        let (Some(mesh), Some(skin)) = (node.mesh(), node.skin()) else { continue };
+        if character.hide.iter().any(|h| Some(h.as_str()) == node.name()) {
+            continue;
+        }
+        let joints: Vec<usize> = skin.joints().map(|j| j.index()).collect();
+        for primitive in mesh.primitives() {
+            let reader = primitive.reader(|buffer| (buffer.index() == 0).then_some(blob));
+            let (Some(places), Some(which), Some(weights)) =
+                (reader.read_positions(), reader.read_joints(0), reader.read_weights(0))
+            else {
+                continue;
+            };
+            for ((p, which), weights) in places.zip(which.into_u16()).zip(weights.into_f32()) {
+                let strongest = (0..4).max_by(|a, b| weights[*a].total_cmp(&weights[*b])).unwrap_or(0);
+                let Some(joint) = joints.get(which[strongest] as usize).filter(|_| weights[strongest] > 0.0) else {
+                    continue;
+                };
+                for joint in (0..4).filter(|i| weights[*i] > 0.0).filter_map(|i| joints.get(which[i] as usize)) {
+                    out.entry(*joint).or_default();
+                }
+                let place = skins[skin.index()].transform_point3(glam::Vec3::from(p).as_dvec3());
+                out.entry(*joint).or_default().push(place);
+            }
+        }
+    }
+    out
 }

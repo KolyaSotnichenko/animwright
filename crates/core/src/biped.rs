@@ -77,8 +77,12 @@ pub(crate) fn bones(names: &HashMap<Bone, String>) -> Vec<RigBone> {
     Bone::biped().into_iter().map(bone).collect()
 }
 
-pub(crate) fn feet() -> Vec<Foot> {
-    let foot = |side: Side| Foot { name: format!("foot_{}", side.suffix()), bone: Bone::Toes(side) };
+pub(crate) fn feet(joints: &HashMap<Bone, DVec3>) -> Vec<Foot> {
+    let foot = |side: Side| Foot {
+        name: format!("foot_{}", side.suffix()),
+        bone: Bone::Toes(side),
+        sole: joints[&Bone::Toes(side)],
+    };
     Side::BOTH.into_iter().map(foot).collect()
 }
 
@@ -123,7 +127,7 @@ const PREFIXES: [&str; 14] =
     ["mixamorig", "bip", "bip01", "bip001", "valvebiped", "cc", "base", "j", "c", "def", "b", "bn", "jnt", "bone"];
 
 /// `"mixamorig:LeftForeArm"` is `("forearm", Some(Left))`.
-fn read_name(name: &str) -> (String, Option<Side>) {
+pub(crate) fn read_name(name: &str) -> (String, Option<Side>) {
     let letters: Vec<char> = name.chars().collect();
     let mut words: Vec<String> = vec![String::new()];
     for (i, c) in letters.iter().enumerate() {

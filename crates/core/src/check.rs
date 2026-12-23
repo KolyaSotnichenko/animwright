@@ -89,11 +89,8 @@ pub fn check(clip: &Clip, rig: &Rig, motion: &Motion) -> Report {
 
     let mut contacts = Vec::new();
     for (i, foot) in rig.feet.iter().enumerate() {
-        let toes = foot.bone;
-        let on: Vec<bool> = frames
-            .iter()
-            .map(|f| f.bones[&toes].position.z < rig.joints[&toes].z + CONTACT_HEIGHT * rig.scale)
-            .collect();
+        let on: Vec<bool> =
+            frames.iter().map(|f| rig.sole(foot, f).z < foot.sole.z + CONTACT_HEIGHT * rig.scale).collect();
         foot_slide(clip, rig, foot, frames, &on, &mut checks);
 
         let limit = require.max_reach_miss.unwrap_or(0.03 * rig.scale);
@@ -189,7 +186,6 @@ fn worst(kind: Kind, values: &[f64], limit: f64, what: String, checks: &mut Vec<
 /// place the ground moves, so only uneven foot speed counts as sliding.
 fn foot_slide(clip: &Clip, rig: &Rig, foot: &Foot, frames: &[Frame], on: &[bool], checks: &mut Vec<Check>) {
     let limit = clip.require.max_foot_slide.unwrap_or(0.03 * rig.scale);
-    let toes = foot.bone;
     let mut worst: Option<Check> = None;
     let mut start = 0;
     while start < on.len() {
@@ -200,7 +196,7 @@ fn foot_slide(clip: &Clip, rig: &Rig, foot: &Foot, frames: &[Frame], on: &[bool]
         let end = (start..on.len()).take_while(|i| on[*i]).last().unwrap_or(start);
         let steps: Vec<DVec3> = frames[start..=end]
             .windows(2)
-            .map(|w| (w[1].bones[&toes].position - w[0].bones[&toes].position) * DVec3::new(1.0, 1.0, 0.0))
+            .map(|w| (rig.sole(foot, &w[1]) - rig.sole(foot, &w[0])) * DVec3::new(1.0, 1.0, 0.0))
             .collect();
         let ground = if clip.in_place && !steps.is_empty() {
             steps.iter().sum::<DVec3>() / steps.len() as f64
@@ -213,7 +209,7 @@ fn foot_slide(clip: &Clip, rig: &Rig, foot: &Foot, frames: &[Frame], on: &[bool]
             .zip(frames[start..=end].windows(2))
             .map(|(step, w)| {
                 let ball = (*step - ground).length();
-                let Bone::Toes(side) = toes else { return ball };
+                let Bone::Toes(side) = foot.bone else { return ball };
                 let heel = w[1].bones[&Bone::Foot(side)].position - w[0].bones[&Bone::Foot(side)].position;
                 ball.min((heel * DVec3::new(1.0, 1.0, 0.0) - ground).length())
             })

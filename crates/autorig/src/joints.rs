@@ -229,6 +229,7 @@ pub fn skeleton(file: &RigFile, marks: &[Mark], model: &Model, volume: &Volume) 
     };
     let children: Vec<Vec<Vec3>> =
         (0..bones.len()).map(|i| bones.iter().filter(|b| b.parent == Some(i)).map(|b| b.at).collect()).collect();
+    let mut back = Vec::new();
     for i in 0..bones.len() {
         let at = bones[i].at;
         let parent = bones[i].parent.map(|p| bones[p].at);
@@ -246,10 +247,23 @@ pub fn skeleton(file: &RigFile, marks: &[Mark], model: &Model, volume: &Volume) 
                     bones[i].lines.push((at, at.with_y(low)));
                 }
                 // The heel and the sole are below the ankle, as near to the shin as to the foot.
-                "foot_l" | "foot_r" => bones[i].lines.push((at, at.with_y(at.y * 0.15))),
+                "foot_l" | "foot_r" => {
+                    // The toes stay flat while the heel lifts, so all that is ahead of the ball has to be
+                    // theirs, or it would dip into the ground. That moves their border a little back.
+                    let Some(ball) = children[i].first().copied() else { continue };
+                    let border = at.lerp(ball, 0.75);
+                    bones[i].lines = vec![(at, border), (at, at.with_y(at.y * 0.15))];
+                    if let Some(toes) = bones.iter().find(|b| b.parent == Some(i)) {
+                        back.push((toes.name.clone(), border, ball));
+                    }
+                }
                 _ => {}
             }
         }
+    }
+    for (toes, border, ball) in back {
+        let bone = bones.iter_mut().find(|b| b.name == toes);
+        bone.into_iter().for_each(|b| b.lines.extend([(border, ball), (ball, ball.with_y(ball.y * 0.3))]));
     }
     Ok(bones)
 }

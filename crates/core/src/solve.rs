@@ -2,10 +2,10 @@ use std::collections::HashMap;
 
 use glam::{DMat3, DVec3};
 
-use crate::biped;
 use crate::clip::Clip;
 use crate::math::Curve;
 use crate::rig::{Bone, Kind, Rig};
+use crate::{biped, creature};
 
 /// Where a bone is and how it is turned away from the rest pose.
 #[derive(Debug, Clone, Copy)]
@@ -58,13 +58,16 @@ pub fn solve(clip: &Clip, rig: &Rig) -> Motion {
         .collect();
     let frames = (0..=clip.frames)
         .map(|f| {
-            let pose = |name: &str| {
+            let earlier = |name: &str, delay: f64| {
                 let (curve, lag) = &curves[name];
-                let at = f as f64 - lag;
+                let at = f as f64 - lag - delay;
                 curve.at(if clip.looped { at.rem_euclid(last) } else { at.clamp(0.0, last) })
             };
             match rig.kind {
-                Kind::Biped => biped::solve_frame(&pose, rig),
+                Kind::Biped => biped::solve_frame(&|name| earlier(name, 0.0), rig),
+                Kind::Creature => {
+                    creature::solve_frame(&earlier, &|part| clip.trail.get(part).copied().unwrap_or(0.0), rig)
+                }
             }
         })
         .collect();

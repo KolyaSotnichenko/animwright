@@ -30,7 +30,8 @@ struct Joint {
     above: DMat4,
     rest: DMat4,
     bone: Option<Bone>,
-    /// Helper bones that games use for foot and hand placement go with the real ones.
+    /// Helper bones that games use for foot and hand placement go with the real ones,
+    /// and so do a creature's joints that hang from nothing.
     follows: Option<Bone>,
 }
 
@@ -72,7 +73,10 @@ impl Exporter {
                     above: skeleton.parents[i].map_or(DMat4::IDENTITY, |p| skeleton.rest[p]),
                     rest: skeleton.rest[i],
                     bone: skeleton.role(i),
-                    follows: helper(&plain(&name)),
+                    follows: match &skeleton.anatomy {
+                        Some(anatomy) => anatomy.follows.get(&i).and_then(|f| skeleton.role(*f)),
+                        None => helper(&plain(&name)),
+                    },
                     name,
                 }
             })
@@ -123,11 +127,11 @@ impl Exporter {
                 let at_rest = joint.parent.map_or(joint.above, |p| self.joints[p].rest);
                 let place = if let Some(bone) = joint.bone {
                     moved(bone, joint.rest, joint.rest.w_axis.truncate())
-                } else if let Some(real) = joint.follows.and_then(|b| self.joints.iter().find(|j| j.bone == Some(b))) {
-                    moved(real.bone.unwrap_or(Bone::Hips), joint.rest, real.rest.w_axis.truncate())
                 } else if root == Some(i) {
                     let gone = frame.bones[&Bone::Hips].position - start;
                     DMat4::from_translation(gltf(DVec3::new(gone.x, gone.y, 0.0))) * joint.rest
+                } else if let Some(real) = joint.follows.and_then(|b| self.joints.iter().find(|j| j.bone == Some(b))) {
+                    moved(real.bone.unwrap_or(Bone::Hips), joint.rest, real.rest.w_axis.truncate())
                 } else {
                     above * at_rest.inverse() * joint.rest
                 };
@@ -430,6 +434,26 @@ mod tests {
                     let node = bone.node.as_ref().unwrap();
                     let off = written[node].distance(frame.bones[&bone.bone].position);
                     assert!(off < 1e-4, "{name}, frame {i}: {} is off by {off}", bone.name);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_creature_is_written_as_the_engine_moves_it() {
+        for name in ["wolf/gallop", "eagle/fly", "spider/walk", "piranha/swim", "dragon/roar", "snake/strike"] {
+            let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples").join(format!("{name}.toml"));
+            let (character, rig) = Character::load(&path.with_file_name("character.toml")).unwrap();
+            let clip = Clip::load(&path, &rig).unwrap();
+            let motion = solve(&clip, &rig);
+            let exporter = Exporter::new(&std::fs::read(&character.model).unwrap(), &character).unwrap();
+            let file = exporter.clip(&clip.name, &motion, clip.fps, false);
+            for i in [0, clip.frames / 3, clip.frames] {
+                let written = joints(&file, i);
+                for bone in &rig.bones {
+                    let node = bone.node.as_ref().unwrap();
+                    let off = written[node].distance(motion.frames[i].bones[&bone.bone].position);
+                    assert!(off < 1e-3, "{name}, frame {i}: {} is off by {off}", bone.name);
                 }
             }
         }

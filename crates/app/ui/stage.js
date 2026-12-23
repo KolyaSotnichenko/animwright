@@ -326,7 +326,7 @@ export class Stage {
     const places = this.body.bones.map((b, i) => [this.model.bones[i], b.position.toArray()]);
     // The head joint is in the neck, while people click the face.
     const head = this.body.bones[this.model.bones.indexOf('head')];
-    places.push(['head', new T.Vector3(0, 0, this.height * 0.2).applyQuaternion(head.quaternion).add(head.position).toArray()]);
+    if (head) places.push(['head', new T.Vector3(0, 0, this.height * 0.2).applyQuaternion(head.quaternion).add(head.position).toArray()]);
     for (const along of [0.35, 0.6, 0.9]) {
       const place = this.weapon(along);
       if (place) places.push(['weapon', place]);
