@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use anyhow::{Context, Result, bail};
-use aviato_cli::work::load_rig;
+use aviato_cli::work::{Figure, load_rig};
 use aviato_cli::{mcp, work};
 use aviato_core::{Clip, Rig, solve};
 use aviato_unreal::Options;
@@ -23,10 +23,16 @@ aviato: check game animations written as text
   aviato unreal-sprites <folder> [--to /Game/Folder]
                                                    add an Unreal import script to a folder of sprite sheets
   aviato imported <out-folder>                     what Unreal made of them, after the script has run
+  aviato sprites <character.toml> <clip.toml> [<out-folder>]
+                                                   draw the clip as sprites, as sprites.toml beside the character says
+  aviato align <job.toml> [<out-folder>]           put ready-made sprites in line
+  aviato cut <character.toml> <out-folder> [--height 256]
+                                                   make a 2D character of parts from a 3D model
   aviato guide                                     how to write a clip, for agents
   aviato mcp                                       serve the same to an agent over MCP
   aviato solve <character.toml> <clip.toml>        print bone positions as JSON
 
+`sprites` and `align` write a PNG and a JSON. Add --sheet <out.png> to see them with numbers and the ground.
 Add --json to `check` for machine-readable output, with every measured value.
 `vary` writes sheet.png with one row per variant, and each variant as a clip.
 `unreal` takes every accepted clip if none is named. --drafts also takes clips that are not accepted,
@@ -69,6 +75,8 @@ fn run() -> Result<bool> {
             .collect::<Result<Vec<usize>>>()?,
         None => Vec::new(),
     };
+    let sheet = option(&mut args, "--sheet")?.map(PathBuf::from);
+    let height = number(&mut args, "--height", 256)?.min(u64::from(u32::MAX));
     let count = number(&mut args, "--count", 300)?;
     let keep = number(&mut args, "--keep", 6)?;
     let seed = number(&mut args, "--seed", 1)?;
@@ -80,12 +88,12 @@ fn run() -> Result<bool> {
         (None | Some("help" | "--help" | "-h"), _) => println!("{HELP}"),
         (Some("guide"), []) => println!("{}", work::guide()),
         (Some("mcp"), []) => mcp::serve()?,
-        (Some("rig"), [character]) => println!("{}", work::describe_rig(&load_rig(character)?)),
+        (Some("rig"), [character]) => println!("{}", Figure::load(character)?.describe()),
         (Some("check"), [character, clips @ ..]) if !clips.is_empty() => {
-            return check_all(&load_rig(character)?, clips, json);
+            return check_all(&Figure::load(character)?, clips, json);
         }
         (Some("look"), [character, clip, out]) => {
-            look(&load_rig(character)?, clip, out, before.as_deref(), side, &frames)?
+            look(&Figure::load(character)?, clip, out, before.as_deref(), side, &frames)?
         }
         (Some("vary"), [character, clip, out]) => {
             return vary(&load_rig(character)?, clip, out, count as usize, keep as usize, seed);
@@ -101,6 +109,13 @@ fn run() -> Result<bool> {
             println!("{found}");
             return Ok(passed);
         }
+        (Some("sprites"), [character, clip, out @ ..]) if out.len() < 2 => {
+            show(&work::sprites(character, clip, out.first().map(PathBuf::as_path))?, &sheet)?;
+        }
+        (Some("align"), [job, out @ ..]) if out.len() < 2 => {
+            show(&work::align_sprites(job, out.first().map(PathBuf::as_path))?, &sheet)?;
+        }
+        (Some("cut"), [character, out]) => println!("{}", work::cut_parts(character, out, height as u32)?),
         (Some("solve"), [character, clip]) => print_motion(&load_rig(character)?, clip)?,
         _ => bail!("cannot understand the command\n\n{HELP}"),
     }
@@ -123,16 +138,16 @@ fn number(args: &mut Vec<String>, name: &str, default: u64) -> Result<u64> {
     }
 }
 
-fn check_all(rig: &Rig, clips: &[PathBuf], as_json: bool) -> Result<bool> {
+fn check_all(figure: &Figure, clips: &[PathBuf], as_json: bool) -> Result<bool> {
     let mut passed = true;
     let mut out = Vec::new();
     for path in clips {
-        let (clip, report) = work::check_clip(rig, path)?;
-        passed &= report.passed();
+        let checked = figure.check(path)?;
+        passed &= checked.passed;
         if as_json {
-            out.push(work::report_json(&clip, &report));
+            out.push(checked.json);
         } else {
-            println!("{}", work::describe_report(&clip, rig, &report));
+            println!("{}", checked.text);
         }
     }
     if as_json {
@@ -141,10 +156,20 @@ fn check_all(rig: &Rig, clips: &[PathBuf], as_json: bool) -> Result<bool> {
     Ok(passed)
 }
 
-fn look(rig: &Rig, clip: &Path, out: &Path, before: Option<&Path>, side: View, frames: &[usize]) -> Result<()> {
-    let look = work::look(rig, clip, before, side, frames)?;
+fn look(figure: &Figure, clip: &Path, out: &Path, before: Option<&Path>, side: View, frames: &[usize]) -> Result<()> {
+    let look = figure.look(clip, before, side, frames)?;
     look.sheet.save(out).with_context(|| format!("cannot write {}", out.display()))?;
     println!("{}\n{}", look.report, out.display());
+    Ok(())
+}
+
+/// Prints what was made, and writes the picture for looking at it if one was asked for.
+fn show(look: &work::Look, sheet: &Option<PathBuf>) -> Result<()> {
+    println!("{}", look.report);
+    if let Some(path) = sheet {
+        look.sheet.save(path).with_context(|| format!("cannot write {}", path.display()))?;
+        println!("{}", path.display());
+    }
     Ok(())
 }
 

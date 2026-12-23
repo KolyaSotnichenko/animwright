@@ -113,6 +113,7 @@ dependencies = [
  "anyhow",
  "aviato-core",
  "aviato-project",
+ "aviato-sprites",
  "aviato-unreal",
  "aviato-view",
  "base64 0.22.1",
@@ -145,6 +146,22 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+]
+
+[[package]]
+name = "aviato-sprites"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "aviato-core",
+ "aviato-view",
+ "glam",
+ "image",
+ "rayon",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toml 0.9.12+spec-1.1.0",
 ]
 
 [[package]]
