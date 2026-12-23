@@ -1,10 +1,13 @@
+mod mcp;
+mod work;
+
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use anyhow::{Context, Result, bail};
-use aviato_core::{Bone, Character, Clip, Rig, check, search, solve};
-use aviato_view::{Renderer, overview, variants};
+use aviato_core::{Bone, Clip, Rig, solve};
 use serde_json::json;
+use work::load_rig;
 
 const HELP: &str = "\
 aviato: check game animations written as text
@@ -15,6 +18,8 @@ aviato: check game animations written as text
                                                    draw what the motion looks like
   aviato vary <character.toml> <clip.toml> <out-folder> [--count 300] [--keep 6] [--seed 1]
                                                    try variants of the [[vary]] section
+  aviato guide                                     how to write a clip, for agents
+  aviato mcp                                       serve the same to an agent over MCP
   aviato solve <character.toml> <clip.toml>        print bone positions as JSON
 
 Add --json to `check` for machine-readable output, with every measured value.
@@ -46,8 +51,12 @@ fn run() -> Result<bool> {
     let paths: Vec<PathBuf> = args.iter().skip(1).map(PathBuf::from).collect();
     match (args.first().map(String::as_str), paths.as_slice()) {
         (None | Some("help" | "--help" | "-h"), _) => println!("{HELP}"),
-        (Some("rig"), [character]) => print_rig(&load_rig(character)?),
-        (Some("check"), [character, clips @ ..]) if !clips.is_empty() => return check_all(character, clips, json),
+        (Some("guide"), []) => println!("{}", work::guide()),
+        (Some("mcp"), []) => mcp::serve()?,
+        (Some("rig"), [character]) => println!("{}", work::describe_rig(&load_rig(character)?)),
+        (Some("check"), [character, clips @ ..]) if !clips.is_empty() => {
+            return check_all(&load_rig(character)?, clips, json);
+        }
         (Some("look"), [character, clip, out]) => look(&load_rig(character)?, clip, out, before.as_deref())?,
         (Some("vary"), [character, clip, out]) => {
             return vary(&load_rig(character)?, clip, out, count as usize, keep as usize, seed);
@@ -74,110 +83,39 @@ fn number(args: &mut Vec<String>, name: &str, default: u64) -> Result<u64> {
     }
 }
 
-fn look(rig: &Rig, path: &Path, out: &Path, before: Option<&Path>) -> Result<()> {
-    let clip = Clip::load(path)?;
-    let motion = solve(&clip, rig);
-    let report = check(&clip, rig, &motion);
-    let before = before.map(Clip::load).transpose()?.map(|old| solve(&old, rig));
-    overview(&Renderer::new(rig)?, &clip, &motion, &report, before.as_ref())
-        .save(out)
-        .with_context(|| format!("cannot write {}", out.display()))?;
-    println!("{}", out.display());
-    Ok(())
-}
-
-fn vary(rig: &Rig, path: &Path, out: &Path, count: usize, keep: usize, seed: u64) -> Result<bool> {
-    let clip = Clip::load(path)?;
-    let found = search(&clip, rig, count, keep, seed)?;
-    println!("tried {}, {} met every requirement", found.tried, found.passed);
-    for (what, times) in &found.discarded {
-        println!("     {times} discarded: {what}");
-    }
-    if found.best.is_empty() {
-        println!("nothing to choose from: widen the ranges in [[vary]] or fix the poses first");
-        return Ok(false);
-    }
-    std::fs::create_dir_all(out).with_context(|| format!("cannot create {}", out.display()))?;
-    for (i, variant) in found.best.iter().enumerate() {
-        let file = out.join(format!("{}.toml", i + 1));
-        std::fs::write(&file, variant.clip.to_toml()?).with_context(|| format!("cannot write {}", file.display()))?;
-        let values: Vec<String> =
-            clip.vary.iter().zip(&variant.values).map(|(v, x)| format!("{} {x:.2}", v.name)).collect();
-        println!("#{}  {}", i + 1, values.join("  "));
-    }
-    let sheet = out.join("sheet.png");
-    variants(&Renderer::new(rig)?, &clip, &found.best)
-        .save(&sheet)
-        .with_context(|| format!("cannot write {}", sheet.display()))?;
-    println!("{}", sheet.display());
-    Ok(true)
-}
-
-fn load_rig(path: &Path) -> Result<Rig> {
-    let (_, rig) = Character::load(path).with_context(|| format!("character {}", path.display()))?;
-    Ok(rig)
-}
-
-fn print_rig(rig: &Rig) {
-    for bone in Bone::all() {
-        let p = rig.joints[&bone];
-        println!(
-            "{:<12} {:<14} left {:>6.3}  forward {:>6.3}  up {:>6.3}",
-            bone.name(),
-            rig.names[&bone],
-            p.x,
-            -p.y,
-            p.z
-        );
-    }
-    match &rig.weapon {
-        Some(w) => println!("weapon       length {:.3}", w.tip.distance(w.grip)),
-        None => println!("weapon       none"),
-    }
-}
-
-fn check_all(character: &Path, clips: &[PathBuf], as_json: bool) -> Result<bool> {
-    let rig = load_rig(character)?;
+fn check_all(rig: &Rig, clips: &[PathBuf], as_json: bool) -> Result<bool> {
     let mut passed = true;
     let mut out = Vec::new();
     for path in clips {
-        let clip = Clip::load(path)?;
-        let report = check(&clip, &rig, &solve(&clip, &rig));
+        let (clip, report) = work::check_clip(rig, path)?;
         passed &= report.passed();
         if as_json {
-            out.push(json!({
-                "clip": clip.name,
-                "passed": report.passed(),
-                "fastest": report.fastest.map(|(frame, speed)| json!({"frame": frame, "speed": speed})),
-                "checks": report.checks.iter().map(|i| json!({
-                    "what": i.what, "passed": i.passed(), "from": i.frames.start(), "to": i.frames.end(), "value": i.value, "limit": i.limit,
-                })).collect::<Vec<_>>(),
-            }));
-            continue;
-        }
-        println!("{} {}", if report.passed() { "ok  " } else { "FAIL" }, clip.name);
-        if let Some((frame, speed)) = report.fastest {
-            println!("     weapon is fastest at frame {frame}: {speed:.1} units/s");
-        }
-        for (side, on) in &report.contacts {
-            let line: String = on.iter().map(|c| if *c { '#' } else { '.' }).collect();
-            println!("     foot_{} {line}", side.suffix());
-        }
-        for i in report.issues() {
-            println!(
-                "     frames {}-{}: {} ({:.3}, limit {})",
-                i.frames.start(),
-                i.frames.end(),
-                i.what,
-                i.value,
-                i.limit
-            );
+            out.push(work::report_json(&clip, &report));
+        } else {
+            println!("{}", work::describe_report(&clip, &report));
         }
     }
     if as_json {
         println!("{}", serde_json::to_string_pretty(&out)?);
     }
     Ok(passed)
+}
+
+fn look(rig: &Rig, clip: &Path, out: &Path, before: Option<&Path>) -> Result<()> {
+    let look = work::look(rig, clip, before)?;
+    look.sheet.save(out).with_context(|| format!("cannot write {}", out.display()))?;
+    println!("{}\n{}", look.report, out.display());
+    Ok(())
+}
+
+fn vary(rig: &Rig, clip: &Path, out: &Path, count: usize, keep: usize, seed: u64) -> Result<bool> {
+    let varied = work::vary(rig, clip, out, count, keep, seed)?;
+    println!("{}", varied.summary);
+    let Some(sheet) = varied.sheet else { return Ok(false) };
+    let path = out.join("sheet.png");
+    sheet.save(&path).with_context(|| format!("cannot write {}", path.display()))?;
+    println!("{}", path.display());
+    Ok(true)
 }
 
 fn print_motion(rig: &Rig, path: &Path) -> Result<()> {

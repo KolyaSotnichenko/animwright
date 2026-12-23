@@ -13,7 +13,8 @@ const PATH: Color = [255, 150, 30];
 const BAD: Color = [255, 105, 90];
 const GOOD: Color = [70, 190, 100];
 
-const CELL: u32 = 232;
+/// Agents shrink pictures wider than about 1568 pixels, so eight cells stay under it.
+const CELL: u32 = 188;
 const GAP: u32 = 4;
 const ROW_LABEL: u32 = 22;
 const COLUMNS: usize = 8;
@@ -94,7 +95,7 @@ pub fn variants(renderer: &Renderer, clip: &Clip, variants: &[Variant]) -> RgbIm
     let view = View::ThreeQuarter;
     let motions: Vec<&Motion> = variants.iter().map(|v| &v.motion).collect();
     let framing = renderer.framing(view, &motions);
-    let size = 200;
+    let size = CELL;
     let columns = COLUMNS as u32;
     let row = ROW_LABEL + size + GAP;
     let mut sheet = RgbImage::from_pixel(8 + columns * (size + GAP), variants.len() as u32 * row, Rgb(PAPER));
