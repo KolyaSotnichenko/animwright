@@ -354,6 +354,11 @@ impl Puppet {
         &self.images[part][""]
     }
 
+    /// All the pictures of a part by name, the usual one under "".
+    pub fn images(&self, part: usize) -> &HashMap<String, RgbaImage> {
+        &self.images[part]
+    }
+
     pub fn describe(&self) -> String {
         let mut lines = vec![format!(
             "a character of {} parts, {:.0} px high, looks {}, stands at [{:.0}, {:.0}]. Parts from the front to the back:",
@@ -663,7 +668,7 @@ impl Puppet {
     }
 
     /// Whether the end of this limb is on the ground.
-    fn stands(&self, limb: usize, frame: &PuppetFrame) -> bool {
+    pub fn stands(&self, limb: usize, frame: &PuppetFrame) -> bool {
         frame.tips[limb].y > self.drawing.limbs[limb].tip[1] - self.height / 100.0
     }
 
@@ -753,7 +758,8 @@ impl Puppet {
         })
     }
 
-    pub(crate) fn reach_of(&self, frames: &[&PuppetFrame]) -> [f64; 4] {
+    /// The same for all these frames together.
+    pub fn reach_of(&self, frames: &[&PuppetFrame]) -> [f64; 4] {
         let largest = |a: [f64; 4], b: [f64; 4]| std::array::from_fn(|i| a[i].max(b[i]));
         frames.iter().map(|f| self.reach(f)).fold([0.0; 4], largest)
     }

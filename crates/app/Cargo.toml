@@ -10,8 +10,10 @@ tauri-build = "2"
 [dependencies]
 anyhow.workspace = true
 aviato-cli = { path = "../cli" }
+aviato-agents = { path = "../agents" }
 aviato-core = { path = "../core" }
 aviato-project = { path = "../project" }
+aviato-sprites = { path = "../sprites" }
 aviato-view = { path = "../view" }
 base64 = "0.22"
 glam.workspace = true
