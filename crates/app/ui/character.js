@@ -118,7 +118,7 @@ function pieces(found) {
   return found.parts.map((p, i) => h('div', { cls: 'r' },
     h('input', { type: 'checkbox', id: `piece-${i}`, checked: !c.hide.includes(p.name), onchange: () => toggle(p.name) }),
     h('label', { for: `piece-${i}`, cls: 'grow' }, p.name),
-    p.held === 'r' && h('button', { type: 'button', cls: `o ${c.weapon === p.name ? 'lit' : ''}`, 'aria-pressed': c.weapon === p.name, title: 'Цим персонаж б’є', onclick: () => arm(p.name) }, 'Зброя')));
+    p.held === 'r' && h('button', { type: 'button', cls: `o ${c.weapon === p.name ? 'lit' : ''}`, 'aria-pressed': c.weapon === p.name, 'data-tip': 'Цим персонаж б’є', onclick: () => arm(p.name) }, 'Зброя')));
 }
 
 /** Draws the screen. Nothing is shown when no model is chosen. */
@@ -144,8 +144,8 @@ export function draw() {
           M.folder = await invoke('new_place', { name: M.name, inside: M.inside });
           draw();
         } }),
-        h('div', { cls: 'r' }, h('span', { cls: 'grow m path', title: M.folder }, M.folder),
-          h('button', { type: 'button', cls: 'i', 'aria-label': 'Змінити папку', title: 'Змінити папку', onclick: async () => {
+        h('div', { cls: 'r' }, h('span', { cls: 'grow m path', 'data-tip': M.folder }, M.folder),
+          h('button', { type: 'button', cls: 'i', 'aria-label': 'Змінити папку', 'data-tip': 'Де лежатиме персонаж', onclick: async () => {
             const inside = await invoke('choose_place');
             if (!inside) return;
             M.inside = inside;
