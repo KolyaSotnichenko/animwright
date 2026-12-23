@@ -27,9 +27,26 @@ pub fn unreal_sprites(folder: &Path, to: Option<&str>) -> Result<String> {
     Ok(format!("sheets: {sheets}\nIn Unreal, run {} (Tools > Execute Python Script).", script.display()))
 }
 
-/// The agent instructions without the header that skill files need.
-pub fn guide() -> &'static str {
-    SKILL.splitn(3, "---").nth(2).unwrap_or(SKILL).trim_start()
+/// The files that the skill refers to, for agents that cannot open them.
+const TOPICS: [(&str, &str); 9] = [
+    ("moves", include_str!("../../../skills/aviato/references/moves.md")),
+    ("creatures", include_str!("../../../skills/aviato/references/creatures.md")),
+    ("objects", include_str!("../../../skills/aviato/references/objects.md")),
+    ("details", include_str!("../../../skills/aviato/references/details.md")),
+    ("autorig", include_str!("../../../skills/aviato/references/autorig.md")),
+    ("unreal", include_str!("../../../skills/aviato/references/unreal.md")),
+    ("sprites", include_str!("../../../skills/aviato/references/sprites.md")),
+    ("parts", include_str!("../../../skills/aviato/references/parts.md")),
+    ("align", include_str!("../../../skills/aviato/references/align.md")),
+];
+
+/// The agent instructions, or one topic of them, without the header that skill files need.
+pub fn guide(topic: Option<&str>) -> Result<&'static str> {
+    let Some(topic) = topic else { return Ok(SKILL.splitn(3, "---").nth(2).unwrap_or(SKILL).trim_start()) };
+    TOPICS.iter().find(|(name, _)| *name == topic).map(|(_, text)| *text).with_context(|| {
+        let known: Vec<_> = TOPICS.iter().map(|(name, _)| *name).collect();
+        format!("the guide has no topic \"{topic}\", there are: {}", known.join(", "))
+    })
 }
 
 /// A character of any kind: a 3D model, or a drawing made of parts.
