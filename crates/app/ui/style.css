@@ -159,3 +159,11 @@ footer { flex: none; height: 24px; background: var(--panel); display: flex; alig
 #tip { position: fixed; z-index: 4; max-width: 260px; padding: 7px 10px; border-radius: 5px; background: #101112; box-shadow: 0 6px 20px #000000a0; pointer-events: none; overflow-wrap: anywhere; }
 #tip b, #tip span { display: block; }
 #tip span { color: #c5c9cf; }
+
+.agents .b { min-height: 28px; }
+.agents .r { min-height: 40px; }
+#first .warn { color: var(--amber); }
+.agents .warn[role=alert] { margin: 10px 0 0; }
+.agents details { margin-top: 12px; }
+.agents summary { cursor: pointer; color: var(--quiet); }
+.agents details p { margin-top: 8px; }
