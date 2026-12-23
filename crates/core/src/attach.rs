@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use crate::export::{FLOAT, list};
 use crate::skeleton::Skeleton;
 
-const UNSIGNED_SHORT: u32 = 5123;
+pub(crate) const UNSIGNED_SHORT: u32 = 5123;
 
 /// Changes the document and its data. Hidden parts are left alone.
 pub(crate) fn attach(
@@ -135,11 +135,18 @@ fn place_vertices(
     }
 }
 
-fn bytes(numbers: &[f32]) -> Vec<u8> {
+pub(crate) fn bytes(numbers: &[f32]) -> Vec<u8> {
     numbers.iter().flat_map(|n| n.to_le_bytes()).collect()
 }
 
-fn add(json: &mut Value, blob: &mut Vec<u8>, data: &[u8], component: u32, kind: &str, count: usize) -> usize {
+pub(crate) fn add(
+    json: &mut Value,
+    blob: &mut Vec<u8>,
+    data: &[u8],
+    component: u32,
+    kind: &str,
+    count: usize,
+) -> usize {
     blob.resize(blob.len().next_multiple_of(4), 0);
     let views = list(json, "bufferViews");
     views.push(json!({"buffer": 0, "byteOffset": blob.len(), "byteLength": data.len()}));

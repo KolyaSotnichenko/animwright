@@ -1,0 +1,12 @@
+human.glb is free of rights: Creative Commons Zero, CC0 1.0
+http://creativecommons.org/publicdomain/zero/1.0/
+
+make_model.py builds it from data that is itself CC0:
+
+- the base mesh, its targets, textures and the game engine rig of MakeHuman and MPFB2
+  (https://github.com/makehumancommunity/mpfb2);
+- the pack "Face Units 01" by Mika Suominen, the shapes of the face.
+
+Both are taken as the Python package anny ships them (https://pypi.org/project/anny/).
+No code of these projects is included. The sword, the tunic, the hair and the colours are made
+by the script.

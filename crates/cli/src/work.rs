@@ -8,7 +8,7 @@ use aviato_core::{Character, Clip, Report, Rig, check, search, solve};
 use aviato_project::VariantFile;
 use aviato_sprites::parts::is_puppet;
 use aviato_sprites::{Atlas, Job, Puppet, PuppetClip, PuppetReport, Settings, align, bake, cut};
-use aviato_view::{Renderer, View, closeup, overview, variants};
+use aviato_view::{Renderer, View, Zoom, closeup, overview, variants, zoomed};
 use image::RgbImage;
 use serde_json::{Value, json};
 
@@ -73,9 +73,17 @@ impl Figure {
         }
     }
 
-    pub fn look(&self, path: &Path, before: Option<&Path>, side: View, frames: &[usize]) -> Result<Look> {
+    pub fn look(
+        &self,
+        path: &Path,
+        before: Option<&Path>,
+        side: View,
+        zoom: Option<Zoom>,
+        frames: &[usize],
+    ) -> Result<Look> {
         match self {
-            Self::Solid(rig) => look(rig, path, before, side, frames),
+            Self::Solid(rig) => look(rig, path, before, side, zoom, frames),
+            Self::Flat(_) if zoom.is_some() => bail!("a flat character has no close pictures, name up to four frames"),
             Self::Flat(puppet) => {
                 let clip = puppet.clip(path)?;
                 let motion = puppet.solve(&clip);
@@ -165,6 +173,20 @@ pub fn describe_rig(rig: &Rig) -> String {
         Some(w) => write!(out, "weapon       length {:.3}", w.tip.distance(w.grip)),
         None => write!(out, "weapon       none"),
     };
+    for (row, title) in [("hand_r", "right hand"), ("hand_l", "left hand"), ("face", "face"), ("cloth", "cloth")] {
+        let of_row = || rig.channels.iter().filter(|c| c.row.as_deref() == Some(row));
+        let known: Vec<String> = of_row()
+            .filter(|c| !c.name.starts_with("shape_"))
+            .map(|c| if c.parts.is_empty() { c.name.clone() } else { format!("{} [{}]", c.name, c.parts.join(", ")) })
+            .collect();
+        if !known.is_empty() {
+            let _ = write!(out, "\n{title:<12} {}", known.join(", "));
+        }
+        let shapes: Vec<&str> = of_row().filter(|c| c.name.starts_with("shape_")).map(|c| c.name.as_str()).collect();
+        if !shapes.is_empty() {
+            let _ = write!(out, "\nshapes       {}", shapes.join(", "));
+        }
+    }
     out
 }
 
@@ -207,15 +229,24 @@ pub struct Look {
     pub report: String,
 }
 
-pub fn look(rig: &Rig, path: &Path, before: Option<&Path>, side: View, frames: &[usize]) -> Result<Look> {
+pub fn look(
+    rig: &Rig,
+    path: &Path,
+    before: Option<&Path>,
+    side: View,
+    zoom: Option<Zoom>,
+    frames: &[usize],
+) -> Result<Look> {
     let clip = Clip::load(path, rig)?;
     let motion = solve(&clip, rig);
     let report = check(&clip, rig, &motion);
     let before = before.map(|path| Clip::load(path, rig)).transpose()?.map(|old| solve(&old, rig));
     let renderer = Renderer::new(rig)?;
-    let sheet = match frames {
-        [] => overview(&renderer, &clip, &motion, &report, before.as_ref(), side),
-        some => closeup(&renderer, &clip, &motion, &report, before.as_ref(), side, some),
+    let sheet = match (zoom, frames) {
+        (Some(zoom), frames) => zoomed(&renderer, &clip, &motion, &report, before.as_ref(), side, zoom, frames)
+            .map_err(anyhow::Error::msg)?,
+        (None, []) => overview(&renderer, &clip, &motion, &report, before.as_ref(), side),
+        (None, some) => closeup(&renderer, &clip, &motion, &report, before.as_ref(), side, some),
     };
     Ok(Look { sheet, report: describe_report(&clip, rig, &report) })
 }
@@ -226,6 +257,15 @@ pub fn side(name: Option<&str>) -> Result<View> {
         None | Some("right") => Ok(View::Right),
         Some("left") => Ok(View::Left),
         Some(other) => bail!("side must be right or left, not \"{other}\""),
+    }
+}
+
+/// The part to look at closely.
+pub fn zoom(name: Option<&str>) -> Result<Option<Zoom>> {
+    let Some(name) = name else { return Ok(None) };
+    match Zoom::named(name) {
+        Some(zoom) => Ok(Some(zoom)),
+        None => bail!("zoom must be face, hand_r, hand_l or cloth, not \"{name}\""),
     }
 }
 

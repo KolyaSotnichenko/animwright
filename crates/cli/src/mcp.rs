@@ -38,6 +38,9 @@ struct LookInput {
     /// Side of the character to look from, besides the front: "right", the default, or "left".
     /// Choose the one where nothing hides the limb that matters.
     side: Option<String>,
+    /// Look closely at one part: "face", "hand_r", "hand_l" or "cloth". The picture moves with it.
+    /// Fingers and faces are too small to judge without it.
+    zoom: Option<String>,
     /// Show only these frames, twice as large. Up to four.
     #[schemars(length(max = 4))]
     frames: Option<Vec<usize>>,
@@ -186,6 +189,7 @@ impl Server {
                 &input.clip,
                 input.before.as_deref(),
                 work::side(input.side.as_deref())?,
+                work::zoom(input.zoom.as_deref())?,
                 &input.frames.unwrap_or_default(),
             )?;
             let mut text = look.report;

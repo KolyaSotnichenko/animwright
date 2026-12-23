@@ -9,6 +9,7 @@ pub mod biped;
 pub mod carry;
 pub mod check;
 pub mod clip;
+pub mod detail;
 pub mod export;
 pub mod math;
 pub mod rig;
