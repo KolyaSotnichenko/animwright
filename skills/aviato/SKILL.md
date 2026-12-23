@@ -7,7 +7,7 @@ description: Make or fix a game character animation with Aviato. Use when asked 
 
 A clip is a TOML file of named poses and timed keys. You write poses; the engine solves the joints. You are the animator: look at every result before you go on.
 
-`look`, `check`, `vary` and `rig` exist as MCP tools and as commands. `feedback` and `close_mark` are MCP tools. The MCP tools show pictures directly. After a command, open the PNG it wrote.
+`look`, `check`, `vary`, `rig` and `pose` exist as MCP tools and as commands. `from_video` is the command `aviato video`. `feedback` and `close_mark` are MCP tools. The MCP tools show pictures directly. After a command, open the PNG it wrote.
 
 ## Work in this order
 
@@ -64,6 +64,45 @@ chest = [10, 20, 4]
 ```
 
 A pose is the whole body: a channel that it leaves out is at rest there (arms down, feet on the ground). A key without `pose` sets only the channels under `[key.set]`; the others keep moving between their own keys.
+
+## From a video
+
+If the person gives a video of someone doing the move, there are two ways.
+
+**Take the motion from it** with `from_video`, for a character with two legs. It needs GEM-X and a graphics card on this computer. The tool says if they are missing; then use the second way. Cut out only the move with `start` and `duration`. If the video is in slow motion, set `slowed`: 2 for half speed. The tool writes a clip like this one:
+
+```toml
+[base]
+recording = "motion/punch.json"  # every frame of the recorded motion
+from = 0                         # frame of the recording at frame 0 of the clip
+speed = 2.0                      # plays the recording twice as fast
+fade = 4                         # frames over which a changed channel returns to the recording
+skip = ["knee_l"]                # channels to leave out of the recording
+
+[[key]]
+frame = 14
+phase = "hit"                    # a key with only a phase names the moment and changes nothing
+[key.set]
+reach_r = 0.98                   # exactly this at frame 14, as recorded `fade` frames away
+```
+
+Over a recording a key changes only the channels that it or its pose names. Work like this:
+
+1. `look`. The top row is the video at the same frames. Compare the silhouettes first, and check that the character faces the right way; if not, call `from_video` again with `turn`. That is quick, and your keys stay.
+2. Cut the clip: raise `from`, lower `frames`, and move the keys to match.
+3. Read the recorded values at the moments that matter with `pose`, and key what should be stronger or cleaner. Exaggerate the wind-up and the hit: real people move less than game characters. Models get knees, wrists and hidden arms wrong most often.
+4. To hold a change for longer, repeat the key at both ends of the stretch, not more than twice `fade` frames apart.
+
+The weapon and `hand_l` are not in a recording, so pose them. If the legs were not in the picture, pose `hips`, `foot_*` and `knee_*` too.
+
+**Pose after it.** This works for any character and needs only FFmpeg. Put the video into the clip, and `look` shows it above the result:
+
+```toml
+[reference]
+video = "punch.mp4"
+start = 1.4          # second of the video at frame 0
+speed = 1.0          # 2 for a video at half speed
+```
 
 ## Channels
 

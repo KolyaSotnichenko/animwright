@@ -12,6 +12,7 @@ path = "src/main.rs"
 anyhow.workspace = true
 aviato-core = { path = "../core" }
 aviato-project = { path = "../project" }
+aviato-video = { path = "../video" }
 aviato-view = { path = "../view" }
 base64 = "0.22"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
@@ -21,4 +22,5 @@ serde_json.workspace = true
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-std"] }
 
 [dev-dependencies]
+glam.workspace = true
 tempfile = "3"

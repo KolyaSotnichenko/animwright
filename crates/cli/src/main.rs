@@ -5,6 +5,7 @@ use anyhow::{Context, Result, bail};
 use aviato_cli::work::load_rig;
 use aviato_cli::{mcp, work};
 use aviato_core::{Clip, Rig, solve};
+use aviato_video::{Gemx, Request};
 use aviato_view::View;
 use serde_json::json;
 
@@ -17,6 +18,12 @@ aviato: check game animations written as text
                                                    draw what the motion looks like
   aviato vary <character.toml> <clip.toml> <out-folder> [--count 300] [--keep 6] [--seed 1]
                                                    try variants of the [[vary]] section
+  aviato pose <character.toml> <clip.toml> --frames 12
+                                                   print every channel at these frames, to copy into a key
+  aviato video <character.toml> <video> <new-clip.toml> [--start 1.5] [--duration 4] [--slowed 2] [--turn 90]
+               [--whole-body | --upper-body] [--moving-camera] [--gemx <folder>] [--motion <raw.json>]
+                                                   make a clip from a video of a person, needs GEM-X
+  aviato video check [--gemx <folder>]             say whether GEM-X is ready
   aviato guide                                     how to write a clip, for agents
   aviato mcp                                       serve the same to an agent over MCP
   aviato solve <character.toml> <clip.toml>        print bone positions as JSON
@@ -40,6 +47,15 @@ fn run() -> Result<bool> {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     let json = args.iter().any(|a| a == "--json");
     args.retain(|a| a != "--json");
+    let mut flag = |name: &str| {
+        let there = args.iter().any(|a| a == name);
+        args.retain(|a| a != name);
+        there
+    };
+    let (whole, upper, moving_camera) = (flag("--whole-body"), flag("--upper-body"), flag("--moving-camera"));
+    if whole && upper {
+        bail!("choose --whole-body or --upper-body");
+    }
     let before = option(&mut args, "--before")?.map(PathBuf::from);
     let side = work::side(option(&mut args, "--side")?.as_deref())?;
     let frames = match option(&mut args, "--frames")? {
@@ -52,6 +68,17 @@ fn run() -> Result<bool> {
     let count = number(&mut args, "--count", 300)?;
     let keep = number(&mut args, "--keep", 6)?;
     let seed = number(&mut args, "--seed", 1)?;
+    let mut request = Request {
+        start: decimal(&mut args, "--start")?.unwrap_or(0.0),
+        duration: decimal(&mut args, "--duration")?,
+        slowed: decimal(&mut args, "--slowed")?,
+        turn: decimal(&mut args, "--turn")?.unwrap_or(0.0),
+        gemx: option(&mut args, "--gemx")?.map(PathBuf::from),
+        motion: option(&mut args, "--motion")?.map(PathBuf::from),
+        whole_body: (whole || upper).then_some(whole),
+        moving_camera,
+        ..Request::default()
+    };
     if let Some(flag) = args.iter().find(|a| a.starts_with("--") && *a != "--help") {
         bail!("unknown option {flag}\n\n{HELP}");
     }
@@ -70,6 +97,28 @@ fn run() -> Result<bool> {
         (Some("vary"), [character, clip, out]) => {
             return vary(&load_rig(character)?, clip, out, count as usize, keep as usize, seed);
         }
+        (Some("pose"), [character, clip]) => {
+            let frames = if frames.is_empty() { vec![0] } else { frames };
+            print!("{}", work::describe_pose(&load_rig(character)?, clip, &frames)?);
+        }
+        (Some("video"), [check]) if check == Path::new("check") => {
+            let gemx = Gemx::find(request.gemx.as_deref())?;
+            let device = gemx.check()?;
+            gemx.remember()?;
+            println!("GEM-X is ready in {}, it runs on: {device}", gemx.root.display());
+        }
+        (Some("video"), [character, video, clip]) => {
+            request.character = character.clone();
+            request.video = video.clone();
+            request.clip = clip.clone();
+            let made = aviato_video::import(&request, &mut |stage| {
+                if !stage.is_empty() {
+                    eprintln!("{stage}...");
+                }
+                true
+            })?;
+            println!("{}", work::describe_import(&request, &made));
+        }
         (Some("solve"), [character, clip]) => print_motion(&load_rig(character)?, clip)?,
         _ => bail!("cannot understand the command\n\n{HELP}"),
     }
@@ -83,6 +132,11 @@ fn option(args: &mut Vec<String>, name: &str) -> Result<Option<String>> {
     }
     args.remove(at);
     Ok(Some(args.remove(at)))
+}
+
+fn decimal(args: &mut Vec<String>, name: &str) -> Result<Option<f64>> {
+    let Some(text) = option(args, name)? else { return Ok(None) };
+    Ok(Some(text.parse().with_context(|| format!("{name} needs a number, not \"{text}\""))?))
 }
 
 fn number(args: &mut Vec<String>, name: &str, default: u64) -> Result<u64> {

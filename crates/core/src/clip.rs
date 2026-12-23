@@ -3,7 +3,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use crate::base::Base;
+use crate::base::{Base, Reference};
 use crate::rig::{Kind, Rig};
 use crate::{Error, Result};
 
@@ -84,6 +84,9 @@ pub struct Clip {
     /// Recorded motion that the keys change.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base: Option<Base>,
+    /// A video to compare with. It changes nothing in the motion.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reference: Option<Reference>,
     #[serde(default)]
     pub require: Require,
     /// Frames by which a channel trails the rest of the body.
@@ -162,6 +165,9 @@ impl Clip {
         }
         if let Some(base) = &self.base {
             base.validate()?;
+        }
+        if let Some(reference) = &self.reference {
+            reference.validate()?;
         }
         if self.keys.is_empty() {
             return invalid("the clip has no [[key]]".into());

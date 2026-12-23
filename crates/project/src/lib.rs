@@ -99,6 +99,36 @@ pub struct Taste {
     pub text: String,
 }
 
+/// How far the making of a clip from a video is.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct VideoJob {
+    pub state: VideoState,
+    /// What it is doing now.
+    pub stage: String,
+    pub error: Option<String>,
+    pub started: u64,
+    /// Written again every few seconds while the work goes on.
+    pub at: u64,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum VideoState {
+    #[default]
+    None,
+    Working,
+    Done,
+    Failed,
+}
+
+impl VideoJob {
+    /// The program that did the work may have been closed.
+    pub fn working(&self) -> bool {
+        self.state == VideoState::Working && now().saturating_sub(self.at) < 30_000
+    }
+}
+
 impl Project {
     /// `root` is the folder that holds `character.toml`.
     pub fn open(root: &Path) -> Result<Self> {
@@ -259,6 +289,20 @@ impl Project {
         self.locked(|| self.write(&self.variants_path(&variants.clip)?, variants))
     }
 
+    pub fn video_job(&self, clip: &str) -> Result<VideoJob> {
+        self.read(&self.video_path(clip, "json")?)
+    }
+
+    pub fn set_video_job(&self, clip: &str, job: &VideoJob) -> Result<()> {
+        self.locked(|| self.write(&self.video_path(clip, "json")?, job))
+    }
+
+    /// Where the work on a video of this clip is kept.
+    pub fn video_path(&self, clip: &str, ending: &str) -> Result<PathBuf> {
+        self.clip_path(clip)?;
+        Ok(self.data().join("video").join(format!("{}.{ending}", clip.trim_end_matches(".toml"))))
+    }
+
     pub fn taste(&self) -> Result<Vec<Taste>> {
         self.read(&self.data().join("taste.json"))
     }
@@ -328,7 +372,7 @@ impl Project {
 }
 
 /// Replaces a file in one step, so that a reader never sees half of it.
-fn write(path: &Path, bytes: &[u8]) -> Result<()> {
+pub fn write(path: &Path, bytes: &[u8]) -> Result<()> {
     let folder = path.parent().context("a file needs a folder")?;
     fs::create_dir_all(folder).with_context(|| format!("cannot create {}", folder.display()))?;
     let temporary = path.with_extension(format!("new{}", std::process::id()));

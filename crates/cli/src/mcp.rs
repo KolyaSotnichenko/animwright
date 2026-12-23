@@ -1,10 +1,15 @@
 //! The same work as the commands, with pictures returned straight to the agent.
 
+use std::collections::HashMap;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use aviato_project::{Author, Project, Variants};
+use aviato_video::{Imported, Request};
 use base64::Engine;
 use image::codecs::jpeg::JpegEncoder;
 use rmcp::handler::server::{router::tool::ToolRouter, wrapper::Parameters};
@@ -43,6 +48,41 @@ struct LookInput {
     /// One or two sentences for the person: what you saw last time and what you changed because of it.
     /// Write in the person's language.
     note: Option<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct PoseInput {
+    /// Path to the character.toml beside the model.
+    character: PathBuf,
+    /// Path to the clip.
+    clip: PathBuf,
+    /// Up to eight frames.
+    #[schemars(length(min = 1, max = 8))]
+    frames: Vec<usize>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct VideoInput {
+    /// Path to the character.toml beside the model.
+    character: PathBuf,
+    /// Path to the video. One person, best with the whole body in the picture and a still camera.
+    video: PathBuf,
+    /// Path of the new clip, beside the character or in its `clips` folder.
+    clip: PathBuf,
+    /// Second of the video to start at.
+    start: Option<f64>,
+    /// Seconds to take, up to 60. Take only the move that is needed.
+    duration: Option<f64>,
+    /// How many times slower than real life the video plays: 2 for half speed. The clip plays at real speed.
+    slowed: Option<f64>,
+    /// Whether to use the legs. If left out, they are used when they are in the picture most of the time.
+    whole_body: Option<bool>,
+    /// Set it if the camera moves or turns.
+    moving_camera: Option<bool>,
+    /// Degrees to turn the person to the left. They already face the way they look at the start.
+    turn: Option<f64>,
+    /// Folder of GEM-X. Needed once.
+    gemx: Option<PathBuf>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -90,7 +130,14 @@ struct VaryInput {
 #[derive(Clone)]
 struct Server {
     tool_router: ToolRouter<Self>,
+    videos: Videos,
 }
+
+/// Videos at work, by project and clip.
+type Videos = Arc<Mutex<HashMap<(PathBuf, String), JoinHandle<Result<Imported>>>>>;
+
+/// Agents give up on a tool that is silent for about a minute.
+const PATIENCE: Duration = Duration::from_secs(45);
 
 #[tool_router]
 impl Server {
@@ -117,33 +164,33 @@ impl Server {
         context: RequestContext<RoleServer>,
     ) -> CallToolResult {
         let agent = agent(&context);
+        run(move || look(&agent, "look", &input)).await
+    }
+
+    #[tool(
+        description = "Read the value of every channel at some frames, keys and recorded motion together. Copy from it what a new key should change.",
+        annotations(read_only_hint = true)
+    )]
+    async fn pose(&self, Parameters(input): Parameters<PoseInput>) -> CallToolResult {
         run(move || {
-            let note = input.note.unwrap_or_default();
-            let place = place(&input.character, &input.clip);
             let rig = work::load_rig(&input.character)?;
-            let look = work::look(
-                &rig,
-                &input.clip,
-                input.before.as_deref(),
-                work::side(input.side.as_deref())?,
-                &input.frames.unwrap_or_default(),
-            )?;
-            let mut text = look.report;
-            if let Some((project, clip)) = place {
-                let number = project.record(&clip, Author::Agent, &note)?;
-                project.report_activity(&agent, "look", Some(clip.clone()), &note)?;
-                text.push_str(&format!(
-                    "\nkept as version {number}: {}",
-                    project.version_path(&clip, number)?.display()
-                ));
-                if number > 1 {
-                    text.push_str(&format!("\nthe one before: {}", project.version_path(&clip, number - 1)?.display()));
-                }
-                text.push_str(&reminder(&project, &clip)?);
-            }
-            Ok(vec![picture(&look.sheet)?, ContentBlock::text(text)])
+            Ok(vec![ContentBlock::text(work::describe_pose(&rig, &input.clip, &input.frames)?)])
         })
         .await
+    }
+
+    #[tool(
+        description = "Make a clip from a video of a person: the motion is carried over to the character, and keys change it from there. It takes a minute or more, so if it answers that it is still working, call it again with the same input. Only for characters with two legs. Needs GEM-X on this computer; without it, put the video into the clip as [reference] and pose after it.",
+        annotations(read_only_hint = false, destructive_hint = false)
+    )]
+    async fn from_video(
+        &self,
+        Parameters(input): Parameters<VideoInput>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        let agent = agent(&context);
+        let videos = self.videos.clone();
+        run(move || from_video(&agent, &videos, input)).await
     }
 
     #[tool(
@@ -246,6 +293,90 @@ impl ServerHandler for Server {
     }
 }
 
+fn look(agent: &str, tool: &str, input: &LookInput) -> Result<Vec<ContentBlock>> {
+    let note = input.note.as_deref().unwrap_or_default();
+    let place = place(&input.character, &input.clip);
+    let rig = work::load_rig(&input.character)?;
+    let look = work::look(
+        &rig,
+        &input.clip,
+        input.before.as_deref(),
+        work::side(input.side.as_deref())?,
+        input.frames.as_deref().unwrap_or_default(),
+    )?;
+    let mut text = look.report;
+    if let Some((project, clip)) = place {
+        let number = project.record(&clip, Author::Agent, note)?;
+        project.report_activity(agent, tool, Some(clip.clone()), note)?;
+        text.push_str(&format!("\nkept as version {number}: {}", project.version_path(&clip, number)?.display()));
+        if number > 1 {
+            text.push_str(&format!("\nthe one before: {}", project.version_path(&clip, number - 1)?.display()));
+        }
+        text.push_str(&reminder(&project, &clip)?);
+    }
+    Ok(vec![picture(&look.sheet)?, ContentBlock::text(text)])
+}
+
+/// Starts the work, or waits for work that was started by an earlier call.
+fn from_video(agent: &str, videos: &Videos, input: VideoInput) -> Result<Vec<ContentBlock>> {
+    let project = project(&input.character)?;
+    let clip = aviato_video::clip_name(&project, &input.clip)?;
+    let request = Request {
+        character: input.character,
+        video: input.video,
+        clip: input.clip,
+        start: input.start.unwrap_or(0.0),
+        duration: input.duration,
+        slowed: input.slowed,
+        whole_body: input.whole_body,
+        moving_camera: input.moving_camera.unwrap_or(false),
+        turn: input.turn.unwrap_or(0.0),
+        gemx: input.gemx,
+        motion: None,
+    };
+    let key = (project.root().to_owned(), clip.clone());
+    let lock = || videos.lock().unwrap_or_else(|e| e.into_inner());
+    {
+        let mut videos = lock();
+        if !videos.contains_key(&key) {
+            if project.video_job(&clip)?.working() {
+                bail!("another program is already making {clip} from a video, wait for it");
+            }
+            project.report_activity(agent, "from_video", Some(clip.clone()), "")?;
+            let (request, watched) = (request.clone(), project.clone());
+            let work = move || aviato_video::import(&request, &mut |_| !watched.on_hold());
+            videos.insert(key.clone(), std::thread::spawn(work));
+        }
+    }
+    let until = Instant::now() + PATIENCE;
+    while lock().get(&key).is_some_and(|work| !work.is_finished()) {
+        if Instant::now() > until {
+            let job = project.video_job(&clip)?;
+            let seconds = aviato_project::now().saturating_sub(job.started) / 1000;
+            return Ok(vec![ContentBlock::text(format!(
+                "still working, {seconds} s so far: {}. Call from_video again with the same input to go on waiting",
+                job.stage
+            ))]);
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    let Some(work) = lock().remove(&key) else { bail!("another call already took the result, use `look`") };
+    let Ok(made) = work.join() else { bail!("the work on the video broke off") };
+    let made = made?;
+    let text = work::describe_import(&request, &made);
+    let input = LookInput {
+        character: request.character,
+        clip: request.clip,
+        before: None,
+        side: None,
+        frames: None,
+        note: None,
+    };
+    let mut content = vec![ContentBlock::text(text)];
+    content.extend(look(agent, "from_video", &input)?);
+    Ok(content)
+}
+
 fn agent(context: &RequestContext<RoleServer>) -> String {
     context.client_info().map(|i| i.title.unwrap_or(i.name)).unwrap_or_default()
 }
@@ -325,7 +456,7 @@ fn picture(sheet: &image::RgbImage) -> Result<ContentBlock> {
 
 pub fn serve() -> Result<()> {
     tokio::runtime::Runtime::new()?.block_on(async {
-        let server = Server { tool_router: Server::tool_router() };
+        let server = Server { tool_router: Server::tool_router(), videos: Videos::default() };
         server.serve(rmcp::transport::stdio()).await?.waiting().await?;
         Ok(())
     })

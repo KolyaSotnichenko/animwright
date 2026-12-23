@@ -85,7 +85,7 @@ fn an_agent_can_look_check_and_vary() {
     let tools = agent.ask("tools/list", json!({}));
     let mut names: Vec<_> = tools["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
     names.sort_unstable();
-    assert_eq!(names, ["check", "close_mark", "feedback", "guide", "look", "rig", "vary"]);
+    assert_eq!(names, ["check", "close_mark", "feedback", "from_video", "guide", "look", "pose", "rig", "vary"]);
 
     let look = agent.call("look", json!({"character": "character.toml", "clip": "attack.toml"}));
     assert_eq!(look["isError"], false);
@@ -147,4 +147,22 @@ fn an_agent_reads_and_closes_the_marks_of_the_person() {
     assert!(text.contains("mark 1: attack.toml, frame 12 (hit), hand_r: reach further"), "{text}");
     agent.call("close_mark", json!({"character": "character.toml", "id": 1, "answer": "reaches"}));
     assert_eq!(project.marks().unwrap()[0].answer.as_deref(), Some("reaches"));
+}
+
+#[test]
+fn an_agent_hears_why_a_video_cannot_be_used() {
+    let folder = copy();
+    std::fs::write(folder.path().join("a.mp4"), "").unwrap();
+    std::fs::create_dir(folder.path().join("empty")).unwrap();
+    let (mut agent, _) = Agent::connect_in(folder.path());
+    let input = json!({"character": "character.toml", "video": "a.mp4", "clip": "new.toml", "gemx": "empty"});
+    for _ in 0..2 {
+        let answer = agent.call("from_video", input.clone());
+        assert_eq!(answer["isError"], true);
+        let text = answer["content"][0]["text"].as_str().unwrap();
+        assert!(text.contains("not a folder with an installed GEM-X"), "{text}");
+    }
+    let pose = agent.call("pose", json!({"character": "character.toml", "clip": "attack.toml", "frames": [12]}));
+    let text = pose["content"][0]["text"].as_str().unwrap();
+    assert!(text.contains("# frame 12") && text.contains("reach_r = "), "{text}");
 }

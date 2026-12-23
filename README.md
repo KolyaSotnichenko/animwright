@@ -31,7 +31,21 @@ codex mcp add aviato -- "$HOME/.cargo/bin/aviato" mcp
 
 On Windows the program is `%USERPROFILE%\.cargo\bin\aviato.exe`. The full path matters: some installations of Rust, such as Homebrew's, do not add that folder to `PATH`, and then the agent cannot start `aviato` by name.
 
-The agent gets seven tools: `guide`, `rig`, `look`, `check`, `vary`, `feedback` and `close_mark`. `look` and `vary` return pictures in the answer. `skills/aviato` holds the same guide as a skill, for agents that work through the command line; `aviato guide` prints it.
+The agent gets nine tools: `guide`, `rig`, `look`, `pose`, `check`, `vary`, `from_video`, `feedback` and `close_mark`. `look` and `vary` return pictures in the answer. `skills/aviato` holds the same guide as a skill, for agents that work through the command line; `aviato guide` prints it.
+
+## Motion from a video
+
+This part is optional, and the only one that needs a graphics card. It takes the motion of a person from a video and lays it under the clip. The agent then changes it with keys, like any other clip.
+
+1. Install [GEM-X Studio](https://github.com/WoefulWolf/GEM-X-Studio) with Body Motion, as its page says. It needs Windows, an NVIDIA card with about 7 GB of free memory, and about 12 GB on the disk. An installed [GEM-X](https://github.com/NVlabs/GEM-X) with its Python in `.venv` should work too, but was not tried.
+2. Tell Aviato where it is, once: `aviato video check --gemx C:\path\to\GEM-X-Studio`
+3. `aviato video character.toml kick.mp4 kick.toml --start 1.5 --duration 3`, or ask the agent, which has the tool `from_video`.
+
+One person should be in the picture, best from head to toe, with a camera that stands still. For a camera that moves, add `--moving-camera`. The motion fits characters with two legs and two arms, of any proportions.
+
+GEM-X runs as a separate program and neither it nor its weights are part of Aviato. Its weights are licensed by NVIDIA Corporation under the [NVIDIA Open Model License](https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license). You need the right to use the video too.
+
+On a computer without such a card, make `.aviato/video/<clip>.raw.json` on another one and pass it with `--motion`. Any other motion model can be used the same way: `crates/core/src/base.rs` describes the file. Or put the video into a clip as `[reference]`: then `look` shows it above the result, and the agent poses after it. That needs only FFmpeg.
 
 ## The window
 
@@ -49,6 +63,7 @@ On Linux it needs WebKitGTK: `apt install libwebkit2gtk-4.1-dev`.
 
 - `crates/core`: reads a GLB, solves a clip into bone placements, checks it against its requirements.
 - `crates/view`: draws the frame sheets on the processor, without a graphics card.
+- `crates/video`: runs the motion model, cleans what it returns, and takes pictures out of videos.
 - `crates/project`: versions, marks and everything else that the window and the agent share.
 - `crates/app`: the window, in Tauri. Its page is plain JavaScript in `crates/app/ui`.
 - `crates/cli`: the `aviato` command. Run it without arguments for help.

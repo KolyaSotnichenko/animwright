@@ -15,11 +15,11 @@ mod skeleton;
 pub mod solve;
 pub mod vary;
 
-pub use base::{Base, Recording};
+pub use base::{Base, Recording, Reference};
 pub use check::{Check, Report, check};
 pub use clip::Clip;
 pub use rig::{Bone, Character, Rig, Side};
-pub use solve::{Motion, solve};
+pub use solve::{Motion, pose_at, solve};
 pub use vary::{Search, search};
 
 #[derive(Debug, thiserror::Error)]

@@ -6,4 +6,4 @@ mod render;
 mod sheet;
 
 pub use render::{Renderer, View};
-pub use sheet::{closeup, overview, variants};
+pub use sheet::{Stills, closeup, overview, variants};

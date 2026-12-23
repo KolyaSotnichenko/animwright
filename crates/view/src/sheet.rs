@@ -7,6 +7,9 @@ use rayon::prelude::*;
 use crate::paint::{Color, LETTER, block, line, text};
 use crate::render::{Framing, Renderer, View};
 
+/// Gives the picture of the reference video at a frame of the clip, as a square of this size.
+pub type Stills<'a> = &'a (dyn Fn(usize, u32) -> Option<RgbImage> + Sync);
+
 const PAPER: Color = [24, 26, 29];
 const INK: Color = [226, 229, 233];
 const FAINT: Color = [150, 156, 164];
@@ -22,7 +25,7 @@ const COLUMNS: usize = 8;
 
 /// The sheet an agent looks at after a change: the whole motion from two sides,
 /// the strike frame by frame, its speed and every problem found.
-/// `before` is an earlier version, drawn as a blue shape behind.
+/// `before` is an earlier version, drawn as a blue shape behind. `stills` adds the video above.
 pub fn overview(
     renderer: &Renderer,
     clip: &Clip,
@@ -30,14 +33,20 @@ pub fn overview(
     report: &Report,
     before: Option<&Motion>,
     side: View,
+    stills: Option<Stills>,
 ) -> RgbImage {
     let frames = key_moments(clip, report);
-    let mut rows = vec![(View::Front, frames.clone()), (side, frames)];
+    // A row without a view shows the video.
+    let mut rows: Vec<(Option<View>, Vec<usize>)> = Vec::new();
+    let mut add = |frames: Vec<usize>| {
+        rows.extend(stills.map(|_| (None, frames.clone())));
+        rows.extend([(Some(View::Front), frames.clone()), (Some(side), frames)]);
+    };
+    add(frames);
     if let Some((fastest, _)) = report.fastest.filter(|_| has_strike(clip, renderer.rig, motion)) {
         let start = fastest.saturating_sub(5).min((clip.frames + 1).saturating_sub(COLUMNS));
         let close: Vec<usize> = (start..=clip.frames).take(COLUMNS).collect();
-        rows.push((View::Front, close.clone()));
-        rows.push((side, close));
+        add(close);
     }
     let issues: Vec<String> = report
         .issues()
@@ -57,11 +66,16 @@ pub fn overview(
 
     let mut motions = vec![motion];
     motions.extend(before);
+    let rows_per_part = if stills.is_some() { 3 } else { 2 };
     let mut y = 34;
     for (index, (view, frames)) in rows.iter().enumerate() {
-        let framing = renderer.framing(*view, &motions);
-        let cells: Vec<RgbImage> =
-            frames.par_iter().map(|f| cell(renderer, &framing, clip, motion, report, before, *f, CELL)).collect();
+        let cells: Vec<RgbImage> = match view {
+            Some(view) => {
+                let framing = renderer.framing(*view, &motions);
+                frames.par_iter().map(|f| cell(renderer, &framing, clip, motion, report, before, *f, CELL)).collect()
+            }
+            None => frames.par_iter().map(|f| still(stills, *f, CELL)).collect(),
+        };
         for (column, (frame, cell)) in frames.iter().zip(cells).enumerate() {
             let x = 8 + column as u32 * (CELL + GAP);
             let mut label = format!("{frame}");
@@ -69,7 +83,8 @@ pub fn overview(
                 label.push_str(&format!(" {phase}"));
             }
             if column == 0 {
-                label.push_str(&format!(" [{}{}]", view.name(), if index > 1 { ", all" } else { "" }));
+                let every = if index >= rows_per_part { ", all" } else { "" };
+                label.push_str(&format!(" [{}{every}]", view.map_or("video", View::name)));
             }
             let fastest = report.fastest.is_some_and(|f| f.0 == *frame);
             text(&mut sheet, x, y + 5, 1, if fastest { PATH } else { INK }, &shorten(&label, CELL / LETTER));
@@ -93,6 +108,7 @@ pub fn overview(
 }
 
 /// A few frames, twice as large, from the front and from one side.
+#[allow(clippy::too_many_arguments)]
 pub fn closeup(
     renderer: &Renderer,
     clip: &Clip,
@@ -101,20 +117,30 @@ pub fn closeup(
     before: Option<&Motion>,
     side: View,
     frames: &[usize],
+    stills: Option<Stills>,
 ) -> RgbImage {
     let size = CELL * 2;
     let columns = frames.len().clamp(1, COLUMNS / 2) as u32;
-    let mut sheet = RgbImage::from_pixel(8 + columns * (size + GAP), 2 * (ROW_LABEL + size + GAP), Rgb(PAPER));
+    let mut views = vec![Some(View::Front), Some(side)];
+    if stills.is_some() {
+        views.insert(0, None);
+    }
+    let mut sheet =
+        RgbImage::from_pixel(8 + columns * (size + GAP), views.len() as u32 * (ROW_LABEL + size + GAP), Rgb(PAPER));
     let mut motions = vec![motion];
     motions.extend(before);
-    for (row, view) in [View::Front, side].into_iter().enumerate() {
-        let framing = renderer.framing(view, &motions);
+    for (row, view) in views.into_iter().enumerate() {
+        let framing = view.map(|view| renderer.framing(view, &motions));
         let y = row as u32 * (ROW_LABEL + size + GAP);
         for (column, frame) in frames.iter().take(columns as usize).enumerate() {
             let frame = (*frame).min(clip.frames);
             let x = 8 + column as u32 * (size + GAP);
-            text(&mut sheet, x, y + 5, 1, INK, &format!("{frame} [{}]", view.name()));
-            place(&mut sheet, &cell(renderer, &framing, clip, motion, report, before, frame, size), x, y + ROW_LABEL);
+            text(&mut sheet, x, y + 5, 1, INK, &format!("{frame} [{}]", view.map_or("video", View::name)));
+            let picture = match &framing {
+                Some(framing) => cell(renderer, framing, clip, motion, report, before, frame, size),
+                None => still(stills, frame, size),
+            };
+            place(&mut sheet, &picture, x, y + ROW_LABEL);
         }
     }
     sheet
@@ -150,6 +176,16 @@ pub fn variants(renderer: &Renderer, clip: &Clip, variants: &[Variant]) -> RgbIm
         }
     }
     sheet
+}
+
+/// The video may be shorter than the clip, so a picture can be missing.
+fn still(stills: Option<Stills>, frame: usize, size: u32) -> RgbImage {
+    let found = stills.and_then(|s| s(frame, size)).filter(|s| s.dimensions() == (size, size));
+    found.unwrap_or_else(|| {
+        let mut empty = RgbImage::from_pixel(size, size, Rgb([36, 39, 43]));
+        text(&mut empty, 8, size / 2, 1, FAINT, "no picture here");
+        empty
+    })
 }
 
 #[allow(clippy::too_many_arguments)]

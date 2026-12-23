@@ -4,8 +4,9 @@ use std::fmt::Write;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
-use aviato_core::{Character, Clip, Report, Rig, check, search, solve};
+use aviato_core::{Character, Clip, Report, Rig, check, pose_at, search, solve};
 use aviato_project::VariantFile;
+use aviato_video::{Imported, Request};
 use aviato_view::{Renderer, View, closeup, overview, variants};
 use image::RgbImage;
 use serde_json::{Value, json};
@@ -88,11 +89,82 @@ pub fn look(rig: &Rig, path: &Path, before: Option<&Path>, side: View, frames: &
     let report = check(&clip, rig, &motion);
     let before = before.map(|path| Clip::load(path, rig)).transpose()?.map(|old| solve(&old, rig));
     let renderer = Renderer::new(rig)?;
+    let mut text = describe_report(&clip, rig, &report);
+    let video = clip.shown_beside().and_then(|reference| {
+        let opened = match reference.find(path) {
+            Some(file) => aviato_video::Stills::open(&file).map_err(|e| format!("{e:#}")),
+            None => Err(format!("there is no {}", reference.video.display())),
+        };
+        opened.map_err(|why| text.push_str(&format!("\nthe video is not shown: {why}"))).ok().map(|s| (reference, s))
+    });
+    let still = video.map(|(reference, stills)| {
+        let clip = &clip;
+        move |frame: usize, size: u32| {
+            RgbImage::from_raw(size, size, stills.at(reference.second(clip, frame as f64), size)?)
+        }
+    });
+    let stills = still.as_ref().map(|s| s as aviato_view::Stills);
     let sheet = match frames {
-        [] => overview(&renderer, &clip, &motion, &report, before.as_ref(), side),
-        some => closeup(&renderer, &clip, &motion, &report, before.as_ref(), side, some),
+        [] => overview(&renderer, &clip, &motion, &report, before.as_ref(), side, stills),
+        some => closeup(&renderer, &clip, &motion, &report, before.as_ref(), side, some, stills),
     };
-    Ok(Look { sheet, report: describe_report(&clip, rig, &report) })
+    Ok(Look { sheet, report: text })
+}
+
+/// Every channel at the given frames, written as in `[key.set]`.
+pub fn describe_pose(rig: &Rig, path: &Path, frames: &[usize]) -> Result<String> {
+    let clip = Clip::load(path, rig)?;
+    let mut out = String::new();
+    for frame in frames {
+        if *frame > clip.frames {
+            bail!("frame {frame} is after the end, the last one is {}", clip.frames);
+        }
+        let _ = writeln!(out, "# frame {frame}");
+        for (name, values) in pose_at(&clip, rig, *frame as f64) {
+            let places = if values.iter().any(|v| v.abs() > 5.0) { 1 } else { 3 };
+            let numbers: Vec<String> = values.iter().map(|v| format!("{:.places$}", v + 0.0)).collect();
+            let _ = match numbers.as_slice() {
+                [one] => writeln!(out, "{name} = {one}"),
+                more => writeln!(out, "{name} = [{}]", more.join(", ")),
+            };
+        }
+    }
+    Ok(out)
+}
+
+pub fn describe_import(request: &Request, made: &Imported) -> String {
+    let clip = request.clip.display();
+    let mut out = if made.kept_clip {
+        format!("cleaned the motion again. {clip} was there already, so its keys are as they were")
+    } else {
+        format!("wrote {clip} from {:.1} s of video", made.duration)
+    };
+    let _ = write!(out, "\nmotion: {}", made.recording.display());
+    if made.reused {
+        out.push_str(" (the model did not have to run again)");
+    }
+    if !made.legs {
+        out.push_str(
+            "\nthe legs are not in the picture, so only the upper body follows the video: pose hips and feet with keys",
+        );
+    }
+    let slowed = request.slowed.unwrap_or(1.0);
+    for strike in &made.strikes {
+        let second = |frame: usize| request.start + frame as f64 / 30.0;
+        let _ = write!(
+            out,
+            "\n{} strikes at {:.2} s of the video, {:.1} m/s, from {:.2} s to {:.2} s",
+            strike.with,
+            second(strike.hit),
+            strike.speed,
+            second(strike.start),
+            second(strike.end)
+        );
+    }
+    if slowed == 1.0 && request.slowed.is_none() {
+        out.push_str("\nif the video is in slow motion, make it again with `slowed`, such as 2 for half speed");
+    }
+    out
 }
 
 /// The side from which the second view of a sheet looks.

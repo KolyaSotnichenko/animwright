@@ -171,9 +171,7 @@ impl Base {
     /// Finds and reads the recording. Versions and variants of a clip are kept in folders of their
     /// own, so it is looked for in every folder above the clip too.
     pub(crate) fn open(&mut self, clip: &Path) -> Result<()> {
-        let clip = std::path::absolute(clip).unwrap_or_else(|_| clip.to_owned());
-        let found = clip.ancestors().skip(1).map(|folder| folder.join(&self.recording)).find(|p| p.is_file());
-        let Some(path) = found else {
+        let Some(path) = find_above(clip, &self.recording) else {
             return Err(Error::Invalid(format!(
                 "base: there is no recording {} beside the clip or in a folder above it",
                 self.recording.display()
@@ -192,6 +190,61 @@ impl Base {
         }
         Ok(())
     }
+}
+
+/// A video that shows how the motion should look, beside the clip.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Reference {
+    /// Relative to the folder of the clip or to one above it.
+    pub video: PathBuf,
+    /// Second of the video at frame 0 of the clip.
+    #[serde(default)]
+    pub start: f64,
+    /// 2 plays the video twice as fast. Turns slow motion into real time.
+    #[serde(default = "one")]
+    pub speed: f64,
+}
+
+impl Reference {
+    pub(crate) fn validate(&self) -> Result<()> {
+        if !(self.speed.is_finite() && self.speed > 0.0 && self.start.is_finite() && self.start >= 0.0) {
+            return Err(Error::Invalid("reference: speed must be above 0, and start must not be below 0".into()));
+        }
+        Ok(())
+    }
+
+    /// Second of the video that belongs to a frame of the clip.
+    pub fn second(&self, clip: &crate::Clip, frame: f64) -> f64 {
+        self.start + frame / clip.fps * self.speed
+    }
+
+    /// The video file of a clip that is kept at `clip`.
+    pub fn find(&self, clip: &Path) -> Option<PathBuf> {
+        find_above(clip, &self.video)
+    }
+}
+
+impl crate::Clip {
+    /// The video named in the clip, or the one that its recording was made from.
+    pub fn shown_beside(&self) -> Option<Reference> {
+        self.reference.clone().or_else(|| {
+            let base = self.base.as_ref()?;
+            let recording = base.data.as_ref()?;
+            let video = recording.video.as_ref()?;
+            Some(Reference {
+                video: video.file.clone(),
+                start: video.start + base.from / recording.fps,
+                speed: base.speed,
+            })
+        })
+    }
+}
+
+/// A file named in a clip, in the clip's folder or in any folder above.
+fn find_above(clip: &Path, file: &Path) -> Option<PathBuf> {
+    let clip = std::path::absolute(clip).unwrap_or_else(|_| clip.to_owned());
+    clip.ancestors().skip(1).map(|folder| folder.join(file)).find(|p| p.is_file())
 }
 
 /// The recording as channel values, one for each frame of the clip.
@@ -328,9 +381,9 @@ pub fn fit(recording: &Recording, rig: &Rig) -> HashMap<String, Vec<Vec<f64>>> {
         let (upper, lower, hand) = (named("upper_arm"), named("lower_arm"), named("hand"));
         let arm = length(&upper, &lower) + length(&lower, &hand);
         let (mut directions, mut reaches, mut elbows) = (Vec::new(), Vec::new(), Vec::new());
-        for f in 0..count {
+        for (f, chest) in chest.iter().enumerate() {
             let at = |name: &str| recording.at(f, bone(name));
-            let to_chest = chest[f].transpose();
+            let to_chest = chest.transpose();
             let to_hand = to_chest * (at(&hand) - at(&upper));
             let direction = to_hand.normalize_or(DVec3::NEG_Z);
             directions.push(channel(direction));

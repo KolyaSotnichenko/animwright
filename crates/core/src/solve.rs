@@ -43,47 +43,63 @@ impl Motion {
 }
 
 pub fn solve(clip: &Clip, rig: &Rig) -> Motion {
-    let last = clip.frames as f64;
-    let period = clip.looped.then_some(last);
-    let curves: HashMap<&str, (Curve, f64)> = rig
-        .channels
-        .iter()
-        .map(|channel| {
-            let mut keys = clip.channel_keys(channel);
-            if keys.is_empty() {
-                keys.push((0.0, channel.default.clone()));
-            }
-            let lag = clip.lag.get(&channel.name).copied().unwrap_or(0.0);
-            (channel.name.as_str(), (Curve::new(&keys, period), lag))
-        })
-        .collect();
-    let layer = Layer::of(clip, rig);
-    let fade = clip.base.as_ref().map_or(0.0, |b| b.fade);
-    let changes: HashMap<&str, Curve> = layer
-        .iter()
-        .flat_map(|layer| {
-            rig.channels.iter().filter_map(|channel| {
-                let name = channel.name.as_str();
-                Some((name, corrections(layer, name, &clip.channel_keys(channel), fade, last)?))
-            })
-        })
-        .collect();
+    let curves = Curves::of(clip, rig);
     let frames = (0..=clip.frames)
         .map(|f| {
-            let pose = |name: &str| {
-                let (curve, lag) = &curves[name];
-                let at = f as f64 - lag;
-                let at = if clip.looped { at.rem_euclid(last) } else { at.clamp(0.0, last) };
-                let Some(mut value) = layer.as_ref().and_then(|l| l.at(name, at)) else { return curve.at(at) };
-                if let Some(change) = changes.get(name) {
-                    value.iter_mut().zip(change.at(at)).for_each(|(v, c)| *v += c);
-                }
-                value
-            };
+            let pose = |name: &str| curves.at(name, f as f64);
             match rig.kind {
                 Kind::Biped => biped::solve_frame(&pose, rig),
             }
         })
         .collect();
     Motion { frames }
+}
+
+/// The value of every channel at one frame, as it could be written into a key.
+pub fn pose_at(clip: &Clip, rig: &Rig, frame: f64) -> Vec<(String, Vec<f64>)> {
+    let curves = Curves::of(clip, rig);
+    rig.channels.iter().map(|c| (c.name.clone(), curves.at(&c.name, frame))).collect()
+}
+
+/// Every channel of a clip over time.
+struct Curves<'a> {
+    keys: HashMap<&'a str, (Curve, f64)>,
+    layer: Option<Layer>,
+    /// What the keys change in the recording.
+    changes: HashMap<&'a str, Curve>,
+    looped: bool,
+    last: f64,
+}
+
+impl<'a> Curves<'a> {
+    fn of(clip: &Clip, rig: &'a Rig) -> Self {
+        let last = clip.frames as f64;
+        let period = clip.looped.then_some(last);
+        let layer = Layer::of(clip, rig);
+        let fade = clip.base.as_ref().map_or(0.0, |b| b.fade);
+        let (mut all, mut changes) = (HashMap::new(), HashMap::new());
+        for channel in &rig.channels {
+            let name = channel.name.as_str();
+            let mut keys = clip.channel_keys(channel);
+            if let Some(change) = layer.as_ref().and_then(|l| corrections(l, name, &keys, fade, last)) {
+                changes.insert(name, change);
+            }
+            if keys.is_empty() {
+                keys.push((0.0, channel.default.clone()));
+            }
+            all.insert(name, (Curve::new(&keys, period), clip.lag.get(name).copied().unwrap_or(0.0)));
+        }
+        Self { keys: all, layer, changes, looped: clip.looped, last }
+    }
+
+    fn at(&self, name: &str, frame: f64) -> Vec<f64> {
+        let (curve, lag) = &self.keys[name];
+        let at = frame - lag;
+        let at = if self.looped { at.rem_euclid(self.last) } else { at.clamp(0.0, self.last) };
+        let Some(mut value) = self.layer.as_ref().and_then(|l| l.at(name, at)) else { return curve.at(at) };
+        if let Some(change) = self.changes.get(name) {
+            value.iter_mut().zip(change.at(at)).for_each(|(v, c)| *v += c);
+        }
+        value
+    }
 }
