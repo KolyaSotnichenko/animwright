@@ -140,7 +140,7 @@ export class Stage {
     const high = new T.Vector3(-Infinity, -Infinity, this.height);
     const point = new T.Vector3();
     for (const frame of clip.motion) {
-      for (let k = 0; k < frame.length; k += 7) {
+      for (let k = 0; k < frame.length; k += 8) {
         point.set(frame[k], frame[k + 1], frame[k + 2]);
         low.min(point);
         high.max(point);
@@ -195,15 +195,15 @@ export class Stage {
     this.pen.clearRect(0, 0, this.width, this.tall);
     const at = this.projector(0, 0, this.width, this.tall);
     if (this.layers.path) {
-      if (shown.before) this.path(shown.before, shown.before.motion.length - 1, at, '#8fc1ff');
-      this.path(shown.clip, shown.clip.motion.length - 1, at, '#ffb02e', shown.time);
+      if (shown.before) this.path(shown.before, shown.before.motion.length - 1, at, GHOST);
+      this.path(shown.clip, shown.clip.motion.length - 1, at, '#ff6a3d', shown.time);
     }
     if (this.layers.skeleton) this.skeleton(at);
     for (const part of shown.marks) {
       const place = this.part(part);
       if (!place) continue;
       const [x, y] = at(place);
-      this.pen.strokeStyle = '#ffc35c';
+      this.pen.strokeStyle = '#ff7a50';
       this.pen.lineWidth = 3;
       this.pen.beginPath();
       this.pen.arc(x, y, 17, 0, 7);
@@ -236,7 +236,7 @@ export class Stage {
       this.pen.beginPath();
       this.pen.rect(x, y, w, h);
       this.pen.clip();
-      this.path(clip, clip.motion.length - 1, this.projector(x, y, w, h), '#ffb02e', time);
+      this.path(clip, clip.motion.length - 1, this.projector(x, y, w, h), '#ff6a3d', time);
       this.pen.restore();
     });
     this.renderer.setScissorTest(false);
@@ -285,7 +285,7 @@ export class Stage {
   skeleton(at) {
     const pen = this.pen;
     const places = this.body.bones.map((b) => at(b.position.toArray()));
-    pen.strokeStyle = '#8fc1ff';
+    pen.strokeStyle = '#f2f2f3';
     pen.lineWidth = 2.5;
     this.model.parents.forEach((parent, i) => {
       if (parent === null) return;
@@ -297,7 +297,7 @@ export class Stage {
     pen.lineWidth = 1.5;
     for (const [x, y] of places) {
       pen.fillStyle = '#fff';
-      pen.strokeStyle = '#1e5fb8';
+      pen.strokeStyle = '#0c0c0d';
       pen.beginPath();
       pen.arc(x, y, 4, 0, 7);
       pen.fill();

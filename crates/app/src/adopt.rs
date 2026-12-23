@@ -1,6 +1,5 @@
 //! Making a character out of a model that the person picked, and changing that choice later.
 
-use std::io::Cursor;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
@@ -9,10 +8,9 @@ use aviato_core::adopt::inspect;
 use aviato_core::{Character, Motion, Rig};
 use aviato_project::{CHARACTER, Project};
 use aviato_view::{Renderer, View};
-use base64::Engine;
-use base64::engine::general_purpose::STANDARD;
-use image::codecs::jpeg::JpegEncoder;
 use serde_json::{Value, json};
+
+use crate::session;
 
 /// What the window shows about a model: its joints, which bones they are, its pieces, and a picture
 /// as soon as every needed bone is known.
@@ -25,6 +23,8 @@ pub fn examine(model: &Path, character: &Character) -> Result<Value> {
     Ok(json!({
         "joints": found.joints,
         "roles": found.roles.iter().map(|r| json!({"name": r.name, "node": r.node, "optional": r.optional})).collect::<Vec<_>>(),
+        "kind": found.kind,
+        "limbs": found.limbs.iter().map(|l| json!({"name": l.name, "kind": l.kind, "joints": l.joints})).collect::<Vec<_>>(),
         "parts": found.parts.iter().map(|p| json!({"name": p.name, "triangles": p.triangles, "held": side(p.held)})).collect::<Vec<_>>(),
         "height": found.height,
         "scale": found.scale,
@@ -38,14 +38,12 @@ fn picture(rig: &Rig) -> Result<String> {
     const SIZE: usize = 420;
     let motion = Motion::at_rest(rig);
     let renderer = Renderer::new(rig)?;
-    let mut both = image::RgbImage::new(SIZE as u32 * 2, SIZE as u32);
+    let mut both = image::RgbaImage::new(SIZE as u32 * 2, SIZE as u32);
     for (i, view) in [View::Front, View::Right].into_iter().enumerate() {
-        let cell = renderer.draw(&renderer.framing(view, &[&motion]), &motion.frames[0], None, SIZE);
+        let cell = renderer.cutout(&renderer.framing(view, &[&motion]), &motion.frames[0], SIZE as u32, false, None);
         image::imageops::replace(&mut both, &cell, (i * SIZE) as i64, 0);
     }
-    let mut bytes = Cursor::new(Vec::new());
-    JpegEncoder::new_with_quality(&mut bytes, 88).encode_image(&both)?;
-    Ok(format!("data:image/jpeg;base64,{}", STANDARD.encode(bytes.into_inner())))
+    session::picture(&both)
 }
 
 /// A folder for a new character that does not exist yet.
@@ -107,7 +105,7 @@ mod tests {
         let character = Character { weapon: Some("1H_Sword".into()), ..Character::default() };
         let seen = examine(&model, &character).unwrap();
         assert_eq!(seen["complete"], true);
-        assert!(seen["picture"].as_str().unwrap().starts_with("data:image/jpeg"));
+        assert!(seen["picture"].as_str().unwrap().starts_with("data:image/png"));
 
         let folder = free_folder(place.path(), "Hero");
         create(&folder, &model, "Hero", character.clone()).unwrap();
@@ -125,6 +123,17 @@ mod tests {
         change(&folder, Character { hide: vec!["2H_Sword".into()], ..character }).unwrap();
         let read = Character::read(&folder.join(CHARACTER)).unwrap();
         assert_eq!((read.hide.len(), read.model), (1, "Hero.glb".into()));
+    }
+
+    #[test]
+    fn a_wolf_is_a_creature() {
+        let model = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/wolf/Wolf.glb");
+        let seen = examine(&model, &Character::default()).unwrap();
+        assert_eq!(seen["kind"], "creature");
+        let seen =
+            examine(&model, &Character { kind: aviato_core::rig::Kind::Creature, ..Character::default() }).unwrap();
+        assert_eq!(seen["complete"], true);
+        assert_eq!(seen["limbs"].as_array().unwrap().iter().filter(|l| l["kind"] == "leg").count(), 4);
     }
 
     #[test]

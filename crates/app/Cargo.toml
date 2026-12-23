@@ -9,6 +9,7 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 anyhow.workspace = true
+aviato-autorig = { path = "../autorig" }
 aviato-cli = { path = "../cli" }
 aviato-agents = { path = "../agents" }
 aviato-core = { path = "../core" }

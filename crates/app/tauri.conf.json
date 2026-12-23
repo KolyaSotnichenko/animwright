@@ -5,7 +5,7 @@
   "build": { "frontendDist": "ui" },
   "app": {
     "withGlobalTauri": true,
-    "windows": [{ "title": "Aviato", "width": 1440, "height": 900, "minWidth": 1100, "minHeight": 680, "backgroundColor": "#141516" }],
+    "windows": [{ "title": "Aviato", "width": 1440, "height": 900, "minWidth": 1100, "minHeight": 680, "backgroundColor": "#0c0c0d" }],
     "security": {
       "csp": "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; connect-src 'self' ipc: http://ipc.localhost"
     }
