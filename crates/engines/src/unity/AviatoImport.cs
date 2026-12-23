@@ -625,6 +625,7 @@ public class AviatoImport : AssetPostprocessor
                     default: made.Append(text[at]); break;
                 }
             }
+            at++;
             return made.ToString();
         }
     }
