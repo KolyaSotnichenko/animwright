@@ -8,7 +8,7 @@ use std::time::SystemTime;
 use anyhow::{Context, Result};
 use aviato_cli::work::Figure;
 use aviato_core::check::{Kind, strike_path};
-use aviato_core::{Bone, Clip, Motion, Report, Rig, check, solve};
+use aviato_core::{Bone, Character, Clip, Motion, Report, Rig, check, solve};
 use aviato_project::{Author, Project, Version};
 use aviato_sprites::Settings;
 use aviato_view::{Renderer, View};
@@ -71,6 +71,8 @@ impl Session {
             "root": project.root(),
             "name": project.root().file_name().map(|n| n.to_string_lossy()),
             "flat": matches!(self.figure, Figure::Flat(_)),
+            // A character of parts has a file of another form.
+            "kind": Character::read(&project.character()).ok().map(|c| c.kind),
             "sprites": Settings::load(project.root()).map_or_else(|e| json!({ "error": format!("{e:#}") }), |s| json!(s)),
             "clips": clips,
             "marks": marks,

@@ -79,3 +79,6 @@ export function about(version) {
   }
   return version.note || 'Без пояснення';
 }
+
+/** Parts of a creature by what they do. */
+export const LIMBS = { leg: 'стоїть на землі', chain: 'гнеться', wing: 'махає' };

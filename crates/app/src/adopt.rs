@@ -25,6 +25,8 @@ pub fn examine(model: &Path, character: &Character) -> Result<Value> {
     Ok(json!({
         "joints": found.joints,
         "roles": found.roles.iter().map(|r| json!({"name": r.name, "node": r.node, "optional": r.optional})).collect::<Vec<_>>(),
+        "kind": found.kind,
+        "limbs": found.limbs.iter().map(|l| json!({"name": l.name, "kind": l.kind, "joints": l.joints})).collect::<Vec<_>>(),
         "parts": found.parts.iter().map(|p| json!({"name": p.name, "triangles": p.triangles, "held": side(p.held)})).collect::<Vec<_>>(),
         "height": found.height,
         "scale": found.scale,
@@ -125,6 +127,17 @@ mod tests {
         change(&folder, Character { hide: vec!["2H_Sword".into()], ..character }).unwrap();
         let read = Character::read(&folder.join(CHARACTER)).unwrap();
         assert_eq!((read.hide.len(), read.model), (1, "Hero.glb".into()));
+    }
+
+    #[test]
+    fn a_wolf_is_a_creature() {
+        let model = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/wolf/Wolf.glb");
+        let seen = examine(&model, &Character::default()).unwrap();
+        assert_eq!(seen["kind"], "creature");
+        let seen =
+            examine(&model, &Character { kind: aviato_core::rig::Kind::Creature, ..Character::default() }).unwrap();
+        assert_eq!(seen["complete"], true);
+        assert_eq!(seen["limbs"].as_array().unwrap().iter().filter(|l| l["kind"] == "leg").count(), 4);
     }
 
     #[test]

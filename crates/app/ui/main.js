@@ -280,7 +280,7 @@ async function addModel(carry = false) {
   if (picking) return;
   picking = true;
   try {
-    await character.pick(leaveModel, () => { S.tab = 'model'; render(); }, S.data && !S.data.flat && { name: S.data.name, count: S.data.clips.length }, carry);
+    await character.pick(leaveModel, () => { S.tab = 'model'; render(); }, S.data && !S.data.flat && { name: S.data.name, count: S.data.clips.length, kind: S.data.kind }, carry);
   } catch (error) {
     toast(String(error), true);
   } finally {

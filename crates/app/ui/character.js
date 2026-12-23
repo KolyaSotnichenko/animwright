@@ -1,11 +1,12 @@
 // Adding a model and choosing what is what in it: bones, weapon, hidden pieces.
 import { $, fill, h, icon, sign, tool } from './dom.js';
 import { Rig } from './rig.js';
-import { PARTS } from './words.js';
+import { LIMBS, PARTS, part } from './words.js';
 
 const { invoke } = window.__TAURI__.core;
 
 const EMPTY = { model: '', bones: {}, hide: [], loose: [] };
+const WAYS = ['+z', '+x', '-z', '-x'];
 const PROBLEMS = [
   ['has no mesh', 'У цьому файлі лише рух, без самої моделі. Обери файл із персонажем.'],
   ['cannot read the model', 'Файл пошкоджений або це не GLB.'],
@@ -62,6 +63,11 @@ async function examine(guess) {
   try {
     const found = await invoke('examine', { model: model.path, character: model.character });
     if (turn !== latest || model !== M) return;
+    if (guess && found.kind === 'creature') {
+      model.character.kind = 'creature';
+      if (found.scale) model.character.scale = found.scale;
+      return examine(false);
+    }
     if (guess) {
       const held = found.parts.filter((p) => p.held);
       const weapon = held.find((p) => p.held === 'r');
@@ -99,7 +105,8 @@ function change(edit) {
 }
 
 async function save() {
-  const { fresh, carry } = M;
+  const { fresh } = M;
+  const carry = M.carry && M.moves?.kind === (M.character.kind ?? 'biped');
   let left = [];
   try {
     if (fresh) left = await invoke('adopt_model', { folder: M.folder, model: M.path, name: M.name, character: M.character, carry, rigged: !!M.rigged });
@@ -123,6 +130,25 @@ function boneRow(role, joints) {
     h('option', { value: '' }, role.optional ? 'немає' : 'обери кістку'),
     joints.map(([name, depth]) => h('option', { value: name, selected: name === role.node }, `${'\u2007'.repeat(depth)}${name}`)));
   return h('div', { cls: 'r' }, h('label', { for: `bone-${role.name}`, cls: `grow ${lost ? 'warn' : ''}` }, label), select);
+}
+
+/** Two legs or any other build. The engine guesses it, and the person can say otherwise. */
+function kinds(found) {
+  const now = M.character.kind ?? 'biped';
+  const one = (kind, sign, label, does) => h('button', { type: 'button', cls: `i ${now === kind ? 'lit' : ''}`, 'aria-label': label, 'data-tip': does, 'aria-pressed': now === kind, onclick: () => now !== kind && change((c) => {
+    // Bones and parts belong to the kind they were chosen for.
+    Object.assign(c, { kind, bones: {}, part: [], root: null, forward: null });
+  }) }, icon(sign));
+  return h('div', { cls: 'r' }, h('span', { cls: 'grow' }, now === 'creature' ? 'Істота' : 'Людина чи двоногий'),
+    now === 'creature' && tool('rerun', 'Повернути модель', 'На лівій картинці істота має дивитися на тебе', () => change((c) => { c.forward = WAYS[(WAYS.indexOf(c.forward ?? '+z') + 1) % WAYS.length]; })),
+    one('biped', 'char', 'Людина чи двоногий', 'Дві ноги, дві руки, голова'), one('creature', 'creature', 'Істота', 'Чотири лапи, вісім, крила або зовсім без ніг'));
+}
+
+function build(found) {
+  return [
+    h('h2', { cls: found.limbs.length ? 'good' : 'warn', role: 'status' }, found.limbs.length ? 'З чого складається' : 'Частини тіла не знайдено'),
+    found.limbs.map((limb) => h('div', { cls: 'r', 'data-tip': limb.joints.join(', ') }, h('span', { cls: 'grow' }, limb.name === 'spine' ? 'Спина' : part(limb.name)), h('span', { cls: 'm' }, LIMBS[limb.kind]))),
+  ];
 }
 
 function pieces(found) {
@@ -176,16 +202,21 @@ export function draw() {
             draw();
           } }, icon('folder'))),
       ],
-      M.moves?.count > 0 && h('div', { cls: 'r' },
+      M.moves?.count > 0 && M.moves.kind === (character.kind ?? 'biped') && h('div', { cls: 'r' },
         h('input', { type: 'checkbox', id: 'carry', checked: M.carry, onchange: (e) => { M.carry = e.target.checked; } }),
         h('label', { for: 'carry', cls: 'grow' }, `Перенести рухи з «${M.moves.name}»: ${M.moves.count}`),
         sign('info', 'Перенести рухи', 'm', 'Кроки підженуться під довжину ніг, і всі тести пройдуть знову. Старий персонаж лишиться як був.')),
+      M.carry && found && M.moves?.count > 0 && M.moves.kind !== (character.kind ?? 'biped') && h('p', { cls: 'warn' }, `Рухи з «${M.moves.name}» сюди не перейдуть: у цього персонажа інша будова тіла.`),
       M.swap && h('div', { cls: 'r' }, h('span', { cls: 'grow' }, 'Інший персонаж із цими рухами'), tool('swap', 'Замінити персонажа', 'Обери модель, і всі рухи перейдуть на неї', M.swap)),
       M.error && h('p', { cls: 'warn', role: 'alert' }, M.error),
-      found && [
+      found && kinds(found),
+      found && character.kind === 'creature' && build(found),
+      found && character.kind !== 'creature' && [
         h('h2', { cls: lost.length ? 'warn' : 'good', role: 'status' }, strange ? 'Не схоже на двоногого персонажа' : lost.length ? `Не знайдено кісток: ${lost.length}` : 'Усі кістки знайдено'),
         !strange && lost.map((r) => boneRow(r, found.joints)),
         h('details', { id: 'all-bones', open: wasOpen }, h('summary', {}, strange ? 'Вказати кістки самому' : 'Кістки'), (strange ? found.roles : known).map((r) => boneRow(r, found.joints))),
+      ],
+      found && [
         h('h2', {}, 'Що показувати'), pieces(found),
         h('h2', {}, 'Зріст'),
         h('div', { cls: 'r' }, h('span', { cls: `grow ${tall > 10 || tall < 0.1 ? 'warn' : ''}` }, `${metres} м`),
