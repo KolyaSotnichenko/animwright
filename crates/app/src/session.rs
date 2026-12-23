@@ -6,9 +6,11 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use anyhow::{Context, Result};
+use aviato_cli::work::Figure;
 use aviato_core::check::{Kind, strike_path};
-use aviato_core::{Bone, Character, Clip, Motion, Report, Rig, check, solve};
+use aviato_core::{Bone, Clip, Motion, Report, Rig, check, solve};
 use aviato_project::{Author, Project, Version};
+use aviato_sprites::Settings;
 use aviato_view::{Renderer, View};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -16,18 +18,20 @@ use glam::DQuat;
 use image::codecs::jpeg::JpegEncoder;
 use serde_json::{Value, json};
 
+use crate::flat;
+
 pub struct Session {
     pub project: Project,
-    rig: Rig,
+    figure: Figure,
     character: SystemTime,
 }
 
 impl Session {
     pub fn open(root: &Path) -> Result<Self> {
         let project = Project::open(root)?;
-        let (_, rig) = Character::load(&project.character())?;
+        let figure = Figure::load(&project.character())?;
         let character = changed(&project.character());
-        Ok(Self { project, rig, character })
+        Ok(Self { project, figure, character })
     }
 
     /// Reads the model again if `character.toml` changed. Returns whether it did.
@@ -37,7 +41,7 @@ impl Session {
             return Ok(false);
         }
         self.character = now;
-        self.rig = Character::load(&self.project.character())?.1;
+        self.figure = Figure::load(&self.project.character())?;
         Ok(true)
     }
 
@@ -57,19 +61,17 @@ impl Session {
                 "stamp": format!("{:?}", changed(&project.clip_path(&id)?)),
                 "variants": project.variants(&id)?,
             });
-            let extra = match Clip::load(&project.clip_path(&id)?, &self.rig) {
-                Ok(clip) => {
-                    let report = check(&clip, &self.rig, &solve(&clip, &self.rig));
-                    json!({ "name": clip.name, "checks": checks(&clip, &report), "passed": report.passed() })
-                }
-                Err(error) => json!({ "name": id.trim_end_matches(".toml"), "error": error.to_string() }),
-            };
+            let extra = self
+                .measured(&project.clip_path(&id)?)
+                .unwrap_or_else(|error| json!({ "name": id.trim_end_matches(".toml"), "error": format!("{error:#}") }));
             merge(&mut item, extra);
             clips.push(item);
         }
         Ok(json!({
             "root": project.root(),
             "name": project.root().file_name().map(|n| n.to_string_lossy()),
+            "flat": matches!(self.figure, Figure::Flat(_)),
+            "sprites": Settings::load(project.root()).map_or_else(|e| json!({ "error": format!("{e:#}") }), |s| json!(s)),
             "clips": clips,
             "marks": marks,
             "taste": project.taste()?,
@@ -79,13 +81,51 @@ impl Session {
         }))
     }
 
+    /// Name of a clip and its checks.
+    fn measured(&self, path: &Path) -> Result<Value> {
+        let (name, checks, passed) = match &self.figure {
+            Figure::Solid(rig) => {
+                let clip = Clip::load(path, rig)?;
+                let report = check(&clip, rig, &solve(&clip, rig));
+                (clip.name.clone(), checks(&clip, &report), report.passed())
+            }
+            Figure::Flat(puppet) => {
+                let clip = puppet.clip(path)?;
+                let report = puppet.check(&clip, &puppet.solve(&clip));
+                (clip.name.clone(), flat::checks(&clip, &report), report.passed())
+            }
+        };
+        Ok(json!({ "name": name, "checks": checks, "passed": passed }))
+    }
+
     /// One clip with its motion. Without a version it is the file as it is now.
     pub fn clip(&self, id: &str, version: Option<u32>) -> Result<Value> {
-        let path = match version {
-            Some(number) => self.project.version_path(id, number)?,
-            None => self.project.clip_path(id)?,
-        };
-        self.clip_at(&path)
+        self.clip_at(&self.file(id, version)?)
+    }
+
+    fn file(&self, id: &str, version: Option<u32>) -> Result<PathBuf> {
+        match version {
+            Some(number) => self.project.version_path(id, number),
+            None => self.project.clip_path(id),
+        }
+    }
+
+    /// The clip as sprites: the atlas as a picture, and where everything is in it.
+    pub fn sprites(&self, id: &str, version: Option<u32>, settings: &Settings) -> Result<Value> {
+        let atlas = self.figure.sprites(&self.file(id, version)?, settings)?;
+        Ok(json!({
+            "image": picture(&atlas.image()?)?,
+            "data": atlas.data("")?,
+            "durations": atlas.durations,
+            "size": atlas.size()?,
+        }))
+    }
+
+    /// Writes the atlas beside the character. Returns the picture's place.
+    pub fn save_sprites(&self, id: &str, version: Option<u32>) -> Result<PathBuf> {
+        let root = self.project.root();
+        let atlas = self.figure.sprites(&self.file(id, version)?, &Settings::load(root)?)?;
+        Ok(atlas.save(&root.join("sprites"))?.image)
     }
 
     pub fn variant(&self, id: &str, index: usize) -> Result<Value> {
@@ -93,19 +133,27 @@ impl Session {
     }
 
     pub fn rest(&self) -> Value {
+        let rig = match &self.figure {
+            Figure::Solid(rig) => rig,
+            Figure::Flat(puppet) => return flat::rest(puppet),
+        };
         json!({
             "name": "", "frames": 1, "fps": 30, "loop": true, "keys": [], "rows": [], "contacts": {}, "checks": [],
-            "fastest": null, "motion": placements(&self.rig, &Motion::at_rest(&self.rig)), "striker": "weapon", "tip": [],
+            "fastest": null, "motion": placements(rig, &Motion::at_rest(rig)), "striker": "weapon", "tip": [],
         })
     }
 
     fn clip_at(&self, path: &Path) -> Result<Value> {
-        let clip = Clip::load(path, &self.rig)?;
-        let motion = solve(&clip, &self.rig);
-        let report = check(&clip, &self.rig, &motion);
+        let rig = match &self.figure {
+            Figure::Solid(rig) => rig,
+            Figure::Flat(puppet) => return Ok(flat::clip(puppet, &puppet.clip(path)?)),
+        };
+        let clip = Clip::load(path, rig)?;
+        let motion = solve(&clip, rig);
+        let report = check(&clip, rig, &motion);
         let mut rows: Vec<(&str, Vec<f64>)> = Vec::new();
-        for channel in &self.rig.channels {
-            let Some(name) = channel.row.as_deref().filter(|r| *r != "weapon" || self.rig.weapon.is_some()) else {
+        for channel in &rig.channels {
+            let Some(name) = channel.row.as_deref().filter(|r| *r != "weapon" || rig.weapon.is_some()) else {
                 continue;
             };
             let keys = clip.channel_keys(channel).into_iter().map(|(frame, _)| frame);
@@ -119,7 +167,7 @@ impl Session {
             frames.dedup();
         }
         let contacts: serde_json::Map<_, _> =
-            self.rig.feet.iter().zip(&report.contacts).map(|(foot, on)| (foot.name.clone(), json!(on))).collect();
+            rig.feet.iter().zip(&report.contacts).map(|(foot, on)| (foot.name.clone(), json!(on))).collect();
         Ok(json!({
             "name": clip.name,
             "frames": clip.frames,
@@ -130,19 +178,23 @@ impl Session {
             "contacts": contacts,
             "checks": checks(&clip, &report),
             "fastest": report.fastest.map(|f| f.0),
-            "motion": placements(&self.rig, &motion),
+            "motion": placements(rig, &motion),
             "striker": clip.striker(),
-            "tip": strike_path(&clip, &self.rig, &motion).iter().map(|p| p.as_vec3().to_array()).collect::<Vec<_>>(),
+            "tip": strike_path(&clip, rig, &motion).iter().map(|p| p.as_vec3().to_array()).collect::<Vec<_>>(),
         }))
     }
 
     /// The model as one block: the length of a JSON header, the header, then 16 numbers per
     /// triangle corner (position, texture place, colour, four bones, four weights).
     pub fn model(&self) -> Result<Vec<u8>> {
-        let bones = &self.rig.bones;
+        let rig = match &self.figure {
+            Figure::Solid(rig) => rig,
+            Figure::Flat(puppet) => return Ok(block(&flat::model(puppet)?, &[])),
+        };
+        let bones = &rig.bones;
         let places: HashMap<Bone, usize> = bones.iter().enumerate().map(|(i, b)| (b.bone, i)).collect();
         let index = |bone: &Bone| places[bone] as f32;
-        let mesh = &self.rig.mesh;
+        let mesh = &rig.mesh;
         let mut order: Vec<_> = mesh.triangles.iter().collect();
         order.sort_by_key(|t| t.texture);
         let mut groups: Vec<(Option<usize>, usize)> = Vec::new();
@@ -174,39 +226,37 @@ impl Session {
                 format!("data:image/{kind};base64,{}", STANDARD.encode(bytes))
             })
             .collect();
-        let mut header = serde_json::to_vec(&json!({
+        let header = json!({
             "bones": bones.iter().map(|b| b.name.as_str()).collect::<Vec<_>>(),
             "parents": bones.iter().map(|b| b.parent.map(|p| places[&p])).collect::<Vec<_>>(),
-            "joints": bones.iter().map(|b| self.rig.joints[&b.bone].as_vec3().to_array()).collect::<Vec<_>>(),
-            "weapon": self.rig.weapon.as_ref().map(|w| [w.grip.as_vec3().to_array(), w.tip.as_vec3().to_array()]),
+            "joints": bones.iter().map(|b| rig.joints[&b.bone].as_vec3().to_array()).collect::<Vec<_>>(),
+            "weapon": rig.weapon.as_ref().map(|w| [w.grip.as_vec3().to_array(), w.tip.as_vec3().to_array()]),
             "groups": groups,
             "textures": textures,
-        }))?;
-        header.resize(header.len().next_multiple_of(4), b' ');
-        let mut out = (header.len() as u32).to_le_bytes().to_vec();
-        out.extend(header);
-        out.extend(numbers.iter().flat_map(|n| n.to_le_bytes()));
-        Ok(out)
+        });
+        Ok(block(&header, &numbers))
     }
 
     /// Small pictures of some frames, side by side in one JPEG.
     pub fn strip(&self, id: &str, version: Option<u32>, frames: &[usize], size: usize) -> Result<String> {
-        let path = match version {
-            Some(number) => self.project.version_path(id, number)?,
-            None => self.project.clip_path(id)?,
-        };
-        let motion = solve(&Clip::load(&path, &self.rig)?, &self.rig);
-        let renderer = Renderer::new(&self.rig)?;
-        let framing = renderer.framing(View::ThreeQuarter, &[&motion]);
+        let path = self.file(id, version)?;
         let mut strip = image::RgbImage::new((size * frames.len().max(1)) as u32, size as u32);
+        let rig = match &self.figure {
+            Figure::Solid(rig) => rig,
+            Figure::Flat(puppet) => {
+                flat::strip(puppet, &puppet.clip(&path)?, frames, size as u32, &mut strip);
+                return jpeg(&strip);
+            }
+        };
+        let motion = solve(&Clip::load(&path, rig)?, rig);
+        let renderer = Renderer::new(rig)?;
+        let framing = renderer.framing(View::ThreeQuarter, &[&motion]);
         for (i, frame) in frames.iter().enumerate() {
             let frame = &motion.frames[(*frame).min(motion.frames.len() - 1)];
             let cell = renderer.draw(&framing, frame, None, size);
             image::imageops::replace(&mut strip, &cell, (i * size) as i64, 0);
         }
-        let mut bytes = Cursor::new(Vec::new());
-        JpegEncoder::new_with_quality(&mut bytes, 88).encode_image(&strip)?;
-        Ok(format!("data:image/jpeg;base64,{}", STANDARD.encode(bytes.into_inner())))
+        jpeg(&strip)
     }
 
     pub fn use_variant(&self, id: &str, index: usize) -> Result<u32> {
@@ -237,6 +287,29 @@ impl Session {
         };
         versions.iter().rev().find(same).map(|v| v.number)
     }
+}
+
+/// Length of a JSON header, the header, and numbers after it.
+fn block(header: &Value, numbers: &[f32]) -> Vec<u8> {
+    let mut header = header.to_string().into_bytes();
+    header.resize(header.len().next_multiple_of(4), b' ');
+    let mut out = (header.len() as u32).to_le_bytes().to_vec();
+    out.extend(header);
+    out.extend(numbers.iter().flat_map(|n| n.to_le_bytes()));
+    out
+}
+
+fn jpeg(image: &image::RgbImage) -> Result<String> {
+    let mut bytes = Cursor::new(Vec::new());
+    JpegEncoder::new_with_quality(&mut bytes, 88).encode_image(image)?;
+    Ok(format!("data:image/jpeg;base64,{}", STANDARD.encode(bytes.into_inner())))
+}
+
+/// A picture with its transparent places, for the page.
+pub fn picture(image: &image::RgbaImage) -> Result<String> {
+    let mut bytes = Cursor::new(Vec::new());
+    image.write_to(&mut bytes, image::ImageFormat::Png)?;
+    Ok(format!("data:image/png;base64,{}", STANDARD.encode(bytes.into_inner())))
 }
 
 fn placements(rig: &Rig, motion: &Motion) -> Vec<Vec<f32>> {
@@ -331,5 +404,34 @@ mod tests {
         assert_eq!(clip["passed"], true);
         assert_eq!(clip["current"], 3);
         assert_eq!(session.clip("attack.toml", None).unwrap()["motion"].as_array().unwrap().len(), 27);
+    }
+
+    #[test]
+    fn a_character_of_parts_opens_like_any_other() {
+        let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/knight-2d");
+        let folder = tempfile::tempdir().unwrap();
+        for file in std::fs::read_dir(example).unwrap() {
+            let file = file.unwrap();
+            std::fs::copy(file.path(), folder.path().join(file.file_name())).unwrap();
+        }
+        let session = Session::open(folder.path()).unwrap();
+        let overview = session.overview().unwrap();
+        assert_eq!((&overview["flat"], &overview["clips"][0]["passed"]), (&json!(true), &json!(true)));
+        let clip = session.clip("attack.toml", None).unwrap();
+        assert_eq!(clip["motion"].as_array().unwrap().len(), clip["frames"].as_u64().unwrap() as usize + 1);
+        assert!(session.model().unwrap().len() > 1000);
+        assert!(session.strip("attack.toml", None, &[0, 11], 80).unwrap().starts_with("data:image/jpeg"));
+        let sprites = session.sprites("attack.toml", None, &Settings::default()).unwrap();
+        assert_eq!(sprites["data"]["animations"].as_array().unwrap().len(), 1);
+        assert!(session.save_sprites("attack.toml", None).unwrap().is_file());
+    }
+
+    #[test]
+    fn a_model_turns_into_sprites() {
+        let (_folder, session) = session();
+        let settings = Settings { size: 64, frames: 6, ..Settings::default() };
+        let sprites = session.sprites("attack.toml", None, &settings).unwrap();
+        assert_eq!(sprites["data"]["animations"].as_array().unwrap().len(), 8);
+        assert_eq!(sprites["durations"].as_array().unwrap().len(), 6);
     }
 }

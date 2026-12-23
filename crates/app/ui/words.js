@@ -2,6 +2,7 @@
 
 export const PARTS = {
   hips: 'Таз', spine: 'Поперек', chest: 'Груди', head: 'Голова', weapon: 'Зброя',
+  body: 'Тулуб', root: 'Уся фігура', leg_r: 'Права нога', leg_l: 'Ліва нога', thigh_r: 'Праве стегно', thigh_l: 'Ліве стегно', shin_r: 'Права гомілка', shin_l: 'Ліва гомілка',
   upper_arm_r: 'Праве плече', lower_arm_r: 'Правий лікоть', hand_r: 'Права кисть',
   upper_arm_l: 'Ліве плече', lower_arm_l: 'Лівий лікоть', hand_l: 'Ліва кисть',
   upper_leg_r: 'Праве стегно', lower_leg_r: 'Праве коліно', foot_r: 'Права стопа', toes_r: 'Права стопа, носок',
@@ -22,17 +23,22 @@ export const CHECKS = {
 const number = (value, digits) => value.toLocaleString('uk', { maximumFractionDigits: digits });
 const length = (value) => `${number(value * 100, 1)} см`;
 
+const distance = (check, value) => check.pixels ? `${number(value, 1)} пкс` : length(value);
+
 export function measured(check) {
   if (check.kind === 'hit') return `кадр ${check.value}`;
   if (check.kind === 'force') return `${number(check.value * 100, 0)}%`;
-  return check.kind === 'turn' ? `${number(check.value, 0)}°` : length(check.value);
+  return check.kind === 'turn' ? `${number(check.value, 0)}°` : distance(check, check.value);
 }
 
 export function wanted(check) {
   if (check.kind === 'hit') return `кадр ${check.limit}`;
   if (check.kind === 'force') return `до ${number(check.limit * 100, 0)}%`;
-  return `до ${check.kind === 'turn' ? `${number(check.limit, 0)}°` : length(check.limit)}`;
+  return `до ${check.kind === 'turn' ? `${number(check.limit, 0)}°` : distance(check, check.limit)}`;
 }
+
+/** A body part or a row. A character may have parts of its own, and those keep their names. */
+export const part = (name) => ROWS[name] ?? PARTS[name] ?? name;
 
 /** 1 кліп, 2 кліпи, 5 кліпів. */
 export function count(n, one, few, many) {

@@ -50,6 +50,7 @@ header nav [aria-current=true] { color: #fff; box-shadow: inset 0 -2px var(--blu
 #work { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 1px; }
 #toolbar { flex: none; height: 40px; background: var(--panel); display: flex; align-items: center; gap: 4px; padding: 0 10px; }
 #toolbar .rule { width: 1px; height: 20px; background: var(--on); margin: 0 6px; }
+#toolbar .modes { display: flex; gap: 2px; padding: 2px; border-radius: 5px; background: #141516; }
 #toolbar .mark.on { background: #7a5410; }
 .row { flex: 1; min-height: 0; display: flex; gap: 1px; }
 aside { flex: none; background: var(--panel); overflow-y: auto; }
@@ -62,9 +63,9 @@ aside { flex: none; background: var(--panel); overflow-y: auto; }
 .thumb { flex: none; width: 40px; height: 40px; border-radius: 3px; background: #55585d center / cover; }
 
 #view { flex: 1; min-width: 0; position: relative; overflow: hidden; background: linear-gradient(#55585e, #3a3c40 62%, #2f3134); }
-#stage, #over { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; }
+#stage, #over, #flat { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; }
 #over { pointer-events: none; }
-#view.marking #stage { cursor: crosshair; }
+#view.marking #stage, #view.marking #flat { cursor: crosshair; }
 #corner, #counter { position: absolute; top: 10px; color: #f1f2f4; pointer-events: none; }
 #corner { left: 12px; right: 140px; }
 #counter { right: 12px; font-variant-numeric: tabular-nums; }
@@ -93,6 +94,8 @@ aside { flex: none; background: var(--panel); overflow-y: auto; }
 .head h2 { margin: 0; flex: 1; }
 .head:first-child { margin-top: 0; }
 .fix { display: flex; align-items: flex-start; }
+.atlas { display: block; width: 100%; max-height: 260px; object-fit: contain; margin: 12px 0 6px; border-radius: 4px; background: #17181a; }
+.atlas.crisp { image-rendering: pixelated; }
 .card { display: flex; gap: 6px; background: #2d2f32; border-radius: 4px; padding: 7px 4px 7px 10px; margin-bottom: 6px; }
 .card > button:first-child { flex: 1; min-width: 0; padding: 0; text-align: left; overflow-wrap: anywhere; }
 .version { display: flex; gap: 10px; width: 100%; padding: 6px 8px; text-align: left; overflow-wrap: anywhere; }
@@ -105,13 +108,13 @@ aside { flex: none; background: var(--panel); overflow-y: auto; }
 .try p:empty { display: none; }
 .try .strip { display: block; width: 100%; height: 90px; padding: 0; margin-bottom: 6px; background: #55585d center / cover; }
 
-#timeline { flex: none; height: 236px; background: var(--panel); display: flex; gap: 1px; overflow: hidden; }
+#timeline { flex: none; height: 236px; align-items: flex-start; background: var(--panel); display: flex; gap: 1px; overflow: hidden auto; }
 #controls { flex: none; width: 232px; }
 #controls .keys { height: 38px; display: flex; align-items: center; gap: 2px; padding: 0 8px; border-bottom: 1px solid #141516; }
 #controls .pose { height: 62px; display: flex; align-items: center; padding: 0 8px 0 14px; border-bottom: 1px solid #1d1e20; }
 #controls .pose .i { background: #7a5410; }
 #controls .name { height: 27px; line-height: 27px; padding-left: 14px; border-bottom: 1px solid #1d1e20; color: #d5d9df; }
-#track { flex: 1; min-width: 0; position: relative; }
+#track { flex: 1; min-width: 0; min-height: 100%; position: relative; }
 #lines { position: absolute; inset: 0; width: 100%; height: 100%; }
 #scrub { position: absolute; left: 16px; top: 0; width: calc(100% - 44px); height: 100%; margin: 0; opacity: 0; cursor: ew-resize; }
 #track:has(#scrub:focus-visible) { outline: 2px solid var(--pale); outline-offset: -2px; }
