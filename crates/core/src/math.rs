@@ -80,7 +80,7 @@ impl Curve {
         let mut frames = Vec::new();
         let mut values: Vec<Vec<f64>> = Vec::new();
         let mut eases = Vec::new();
-        let shifts: &[f64] = if period.is_some() { &[-1.0, 0.0, 1.0] } else { &[0.0] };
+        let shifts: &[f64] = if period.is_some() { &[-1.0, 0.0, 1.0, 2.0] } else { &[0.0] };
         for shift in shifts {
             for (frame, value, ease) in keys {
                 frames.push(frame + shift * period.unwrap_or(0.0));

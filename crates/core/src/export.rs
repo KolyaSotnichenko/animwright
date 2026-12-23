@@ -179,7 +179,11 @@ impl Exporter {
             let turns: Vec<f32> = track.iter().flat_map(|(_, q, _)| q.as_quat().to_array()).collect();
             // Every joint gets both tracks, so that a game never fills a missing one with another pose.
             let mut outputs = vec![("translation", add(&places, "VEC3", 3)), ("rotation", add(&turns, "VEC4", 4))];
-            if track.iter().any(|(.., s)| s.distance(track[0].2) > 1e-5 * track[0].2.length()) {
+            // The size is written only when it is not that of the model.
+            let own = (joint.parent.map_or(joint.above, |p| self.joints[p].rest).inverse() * joint.rest)
+                .to_scale_rotation_translation()
+                .0;
+            if track.iter().any(|(.., s)| s.distance(own) > 1e-5 * own.length()) {
                 let sizes: Vec<f32> = track.iter().flat_map(|(.., s)| s.as_vec3().to_array()).collect();
                 outputs.push(("scale", add(&sizes, "VEC3", 3)));
             }
