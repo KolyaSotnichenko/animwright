@@ -1,4 +1,4 @@
-**New in 0.3.0:** export to Unreal, Godot, Unity and plain GLB from the window (the Unity import has not been tried in the editor yet), sprite sheets for the same engines, moving parts of objects set up in the window, and animations that come with an FBX.
+**New in 0.4.0:** your agent opens the app on the clip it has just made. The launch screen offers the character the agent worked on last, you can choose a whole project folder and the app finds the character in it, and a character in a temporary folder can be saved to Documents. The button for a new version now shows on the launch screen too.
 
 **Mac:** download `Animwright-Mac.dmg`, drag Animwright to Applications and open it. Apple has not checked this build, so macOS refuses the first time: open System Settings, Privacy & Security, and press "Open Anyway" at the bottom.
 

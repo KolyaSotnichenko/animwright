@@ -201,6 +201,20 @@ pub fn change(folder: &Path, character: Character) -> Result<()> {
     write(folder, &character)
 }
 
+/// The model may lie outside the character's folder, and then a copy of that folder has to get its own.
+pub fn bring_model(from: &Path, folder: &Path) -> Result<()> {
+    // A character of parts has a file of another form, and keeps its pictures beside it.
+    let Ok(mut character) = Character::read(&folder.join(CHARACTER)) else { return Ok(()) };
+    let model = from.join(&character.model);
+    if character.model.is_relative() && folder.join(&character.model).is_file() {
+        return Ok(());
+    }
+    let name = model.file_name().context("the character has no model")?;
+    std::fs::copy(&model, folder.join(name)).with_context(|| format!("cannot copy {}", model.display()))?;
+    character.model = name.into();
+    write(folder, &character)
+}
+
 fn write(folder: &Path, character: &Character) -> Result<()> {
     let path = folder.join(CHARACTER);
     std::fs::write(&path, character.to_toml()?).with_context(|| format!("cannot write {}", path.display()))
@@ -289,5 +303,27 @@ mod tests {
         assert!(seen["picture"].is_null());
         assert!(create(&place.path().join("x"), &model, "x", character).is_err());
         assert!(!place.path().join("x").exists());
+    }
+
+    #[test]
+    fn a_kept_character_takes_its_model_along() {
+        let place = tempfile::tempdir().unwrap();
+        let (old, new) = (place.path().join("work/zoo"), place.path().join("kept/zoo"));
+        std::fs::create_dir_all(old.join("clips")).unwrap();
+        let knight = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/knight");
+        std::fs::copy(knight.join("Knight.glb"), place.path().join("work/Knight.glb")).unwrap();
+        let text = std::fs::read_to_string(knight.join(CHARACTER)).unwrap();
+        std::fs::write(old.join(CHARACTER), text.replace("\"Knight.glb\"", "\"../Knight.glb\"")).unwrap();
+        std::fs::copy(knight.join("idle.toml"), old.join("clips/idle.toml")).unwrap();
+
+        let project = Project::open(&old).unwrap();
+        project.copy_to(&new).unwrap();
+        bring_model(project.root(), &new).unwrap();
+        project.report_moved(&new).unwrap();
+        assert_eq!(project.moved(), Some(new.clone()));
+        assert_eq!(Project::open(&new).unwrap().clips().unwrap(), ["clips/idle.toml"]);
+        std::fs::remove_dir_all(place.path().join("work")).unwrap();
+        assert!(animwright_cli::work::Figure::load(&new.join(CHARACTER)).is_ok());
+        assert!(project.copy_to(&project.root().join("inside")).is_err());
     }
 }

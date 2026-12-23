@@ -8,6 +8,7 @@ license.workspace = true
 anyhow.workspace = true
 # Without the \\?\ that Windows puts before a full path: people see these paths.
 dunce = "1"
+dirs = "7"
 serde.workspace = true
 serde_json.workspace = true
 

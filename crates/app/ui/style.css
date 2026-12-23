@@ -286,3 +286,7 @@ body.dropping::after { content: ""; position: fixed; inset: 6px; z-index: 5; bor
 #export .buttons .b { display: flex; align-items: center; gap: 8px; }
 #export .segments { width: 120px; margin: 0; }
 #opening { position: absolute; left: 50%; bottom: 60px; transform: translateX(-50%); padding: 14px 20px; border: 1px solid var(--edge); border-radius: 7px; background: var(--float); box-shadow: 0 6px 20px #00000080; z-index: 3; }
+#keep { border: 1px solid var(--hot); color: var(--hot); white-space: nowrap; }
+#first .made { background: center / contain no-repeat; animation: none; }
+#first h1:has(+ p) { margin-bottom: 8px; }
+#first h1 + p { margin: 0 0 22px; text-align: center; }

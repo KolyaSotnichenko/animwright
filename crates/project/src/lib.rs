@@ -3,6 +3,8 @@
 //! The agent's MCP server and the window are separate programs that may start and stop at any
 //! time, so they meet in files under `.animwright`, beside the character.
 
+pub mod shelf;
+
 use std::fs::{self, File};
 use std::path::{Component, Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -268,6 +270,34 @@ impl Project {
         })
     }
 
+    /// Tells the agents that the person sees this character now.
+    pub fn report_shown(&self) -> Result<()> {
+        self.write(&self.data().join("shown.json"), &now())
+    }
+
+    /// When the window opened this character the last time, or 0.
+    pub fn shown(&self) -> Result<u64> {
+        self.read(&self.data().join("shown.json"))
+    }
+
+    /// Copies everything to a new folder.
+    pub fn copy_to(&self, folder: &Path) -> Result<()> {
+        if folder.starts_with(&self.root) {
+            bail!("{} is inside the character's own folder", folder.display());
+        }
+        copy(&self.root, folder)
+    }
+
+    /// Leaves word for an agent that goes on in this folder although the person works in another now.
+    pub fn report_moved(&self, folder: &Path) -> Result<()> {
+        self.write(&self.data().join("moved.json"), &Some(folder))
+    }
+
+    /// Where the person keeps the character now, if not here.
+    pub fn moved(&self) -> Option<PathBuf> {
+        self.read::<Option<PathBuf>>(&self.data().join("moved.json")).ok()?.filter(|f| f.join(CHARACTER).is_file())
+    }
+
     pub fn variants(&self, clip: &str) -> Result<Option<Variants>> {
         self.read(&self.variants_path(clip)?)
     }
@@ -352,6 +382,23 @@ fn write(path: &Path, bytes: &[u8]) -> Result<()> {
     fs::write(&temporary, bytes)
         .and_then(|()| fs::rename(&temporary, path))
         .with_context(|| format!("cannot write {}", path.display()))
+}
+
+fn copy(from: &Path, to: &Path) -> Result<()> {
+    fs::create_dir_all(to).with_context(|| format!("cannot create {}", to.display()))?;
+    for entry in fs::read_dir(from).with_context(|| format!("cannot open {}", from.display()))? {
+        let entry = entry?;
+        let (old, new) = (entry.path(), to.join(entry.file_name()));
+        // What a link leads to is not part of the character.
+        match entry.file_type()? {
+            kind if kind.is_dir() => copy(&old, &new)?,
+            kind if kind.is_file() && entry.file_name() != "lock" => {
+                fs::copy(&old, &new).with_context(|| format!("cannot copy {}", old.display()))?;
+            }
+            _ => {}
+        }
+    }
+    Ok(())
 }
 
 pub fn now() -> u64 {

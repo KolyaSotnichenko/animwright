@@ -9,7 +9,7 @@ use animwright_cli::work::Figure;
 use animwright_core::check::{Kind, strike_path};
 use animwright_core::own::Player;
 use animwright_core::{Bone, Character, Clip, Motion, Report, Rig, check, solve};
-use animwright_project::{Author, Project, Version};
+use animwright_project::{Author, Project, Version, shelf};
 use animwright_sprites::{Atlas, Settings, bake};
 use animwright_view::{Renderer, View};
 use anyhow::{Context, Result};
@@ -83,6 +83,7 @@ impl Session {
         }
         Ok(json!({
             "root": project.root(),
+            "temporary": shelf::temporary(project.root()),
             "name": project.root().file_name().map(|n| n.to_string_lossy()),
             "flat": matches!(self.figure, Figure::Flat(_)),
             // A character of parts has a file of another form.
@@ -319,9 +320,9 @@ impl Session {
     }
 
     /// A small picture for the list of characters.
-    pub fn portrait(&self) -> Result<String> {
-        const SIZE: usize = 80;
-        let first = self.project.clips()?.into_iter().find_map(|id| self.strip(&id, None, &[0], SIZE).ok());
+    pub fn portrait(&self, clip: Option<&str>, size: usize) -> Result<String> {
+        let ids = clip.map(str::to_owned).into_iter().chain(self.project.clips()?);
+        let first = ids.into_iter().find_map(|id| self.strip(&id, None, &[0], size).ok());
         match (&self.figure, first) {
             (_, Some(picture)) => Ok(picture),
             (Figure::Solid(rig), None) => {
@@ -330,7 +331,7 @@ impl Session {
                 picture(&renderer.cutout(
                     &renderer.framing(View::ThreeQuarter, &[&motion]),
                     &motion.frames[0],
-                    SIZE as u32,
+                    size as u32,
                     false,
                     None,
                 ))
