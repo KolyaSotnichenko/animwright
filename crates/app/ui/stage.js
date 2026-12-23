@@ -35,9 +35,10 @@ class Body {
     const b = clip.motion[Math.min(Math.floor(at) + 1, last)];
     const t = at - Math.floor(at);
     this.bones.forEach((bone, i) => {
-      const k = i * 7;
+      const k = i * 8;
       bone.position.set(a[k] + (b[k] - a[k]) * t, a[k + 1] + (b[k + 1] - a[k + 1]) * t, a[k + 2] + (b[k + 2] - a[k + 2]) * t);
       bone.quaternion.fromArray(a, k + 3).slerp(this.turn.fromArray(b, k + 3), t);
+      bone.scale.setScalar(a[k + 7] + (b[k + 7] - a[k + 7]) * t);
     });
   }
 }

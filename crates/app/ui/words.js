@@ -34,6 +34,8 @@ export const CHECKS = {
   ground: ['Нижче підлоги', 'Наскільки тіло чи зброя провалюється під підлогу.', 'floor'],
   turn: ['Ривки', 'Найбільший поворот кістки за один кадр.', 'jerk'],
   reach: ['Крок у межах ноги', 'Наскільки ціль стопи далі, ніж дістає нога.', 'reach'],
+  limit: ['Межі руху', 'Наскільки деталь предмета виходить за межі, задані для неї: у градусах для повороту, у метрах для зсуву.', 'limit'],
+  through: ['Крізь деталь', 'Наскільки глибоко одна деталь предмета заходить в іншу.', 'through'],
 };
 
 const number = (value, digits) => value.toLocaleString('uk', { maximumFractionDigits: digits });
@@ -42,12 +44,14 @@ const length = (value) => `${number(value * 100, 1)} см`;
 export function measured(check) {
   if (check.kind === 'hit') return `кадр ${check.value}`;
   if (check.kind === 'force') return `${number(check.value * 100, 0)}%`;
+  if (check.kind === 'limit') return number(check.value, 2);
   return check.kind === 'turn' ? `${number(check.value, 0)}°` : length(check.value);
 }
 
 export function wanted(check) {
   if (check.kind === 'hit') return `кадр ${check.limit}`;
   if (check.kind === 'force') return `до ${number(check.limit * 100, 0)}%`;
+  if (check.kind === 'limit') return `до ${number(check.limit, 2)}`;
   return `до ${check.kind === 'turn' ? `${number(check.limit, 0)}°` : length(check.limit)}`;
 }
 

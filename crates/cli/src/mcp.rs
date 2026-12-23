@@ -34,7 +34,7 @@ struct LookInput {
     clip: PathBuf,
     /// Path to an earlier version of the clip. It is drawn as a blue shape behind.
     before: Option<PathBuf>,
-    /// Side of the character to look from, besides the front: "right", the default, or "left".
+    /// Side of the character to look from, besides the front: "right", the default, "left", or "top" for the view from above.
     /// Choose the one where nothing hides the limb that matters.
     side: Option<String>,
     /// Show only these frames, twice as large. Up to four.
@@ -130,7 +130,7 @@ impl Server {
         work::guide().to_owned()
     }
 
-    #[tool(description = "Show the bones and sizes of a character.", annotations(read_only_hint = true))]
+    #[tool(description = "Show the parts, sizes and channels of a character or an object.", annotations(read_only_hint = true))]
     async fn rig(&self, Parameters(input): Parameters<RigInput>) -> CallToolResult {
         run(move || Ok(vec![ContentBlock::text(work::Figure::load(&input.character)?.describe())])).await
     }

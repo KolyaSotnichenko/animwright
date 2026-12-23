@@ -77,6 +77,7 @@ On Linux it needs WebKitGTK: `apt install libwebkit2gtk-4.1-dev`.
 - `crates/cli`: the `aviato` command. Run it without arguments for help.
 - `examples/knight`: the KayKit Knight (CC0) and its clips: the five from the first trial and a jump.
 - `examples/wolf`, `eagle`, `spider`, `piranha`, `dragon`, `snake`: creatures (CC0) and their clips.
+- `examples/turret`, `fridge`, `digger`: objects (CC0) and their clips.
 - `examples/knight-2d`: the same knight cut into parts, with two clips.
 
 ## Creatures
@@ -88,6 +89,10 @@ cargo run --release -- look examples/wolf/character.toml examples/wolf/gallop.to
 ```
 
 The engine finds the legs, spine, neck, tail and wings from the skeleton and the skin, whatever the joints are called. `aviato rig` prints what it found. If that is wrong, `[[part]]` sections say it by hand. The guide explains the channels.
+
+## Objects
+
+`kind = "object"` animates what is not a body: doors, turrets, vehicles, weapons, pickups. Nothing in the engine is about any one of them. `character.toml` names the stiff parts, their axes and limits, and what follows what, so wheels and treads roll by themselves and pistons keep pointing at each other. `examples/digger`, `examples/fridge` and `examples/turret` show how.
 
 ## Clip format
 
