@@ -38,7 +38,7 @@ pub fn show(list: &Path) -> Vec<Value> {
             json!({
                 "root": seen.root,
                 "name": seen.root.file_name().map(|n| n.to_string_lossy()),
-                "clips": Project::open(&seen.root).and_then(|p| p.clips()).map_or(0, |c| c.len()),
+                "clips": Project::glance(&seen.root).and_then(|p| p.clips()).map_or(0, |c| c.len()),
                 "picture": seen.picture,
             })
         })
