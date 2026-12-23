@@ -82,7 +82,7 @@ pub fn overview(
         y += graph;
     }
     y += 6;
-    if issues.is_empty() {
+    if issues.is_empty() && !report.checks.is_empty() {
         text(&mut sheet, 8, y, 2, GOOD, "all checks passed");
     }
     for issue in issues {

@@ -4,6 +4,7 @@ use std::fmt::Write;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
+use aviato_core::own::Player;
 use aviato_core::{Character, Clip, Report, Rig, check, search, solve};
 use aviato_project::VariantFile;
 use aviato_sprites::parts::is_puppet;
@@ -220,6 +221,51 @@ pub fn look(rig: &Rig, path: &Path, before: Option<&Path>, side: View, frames: &
         some => closeup(&renderer, &clip, &motion, &report, before.as_ref(), side, some),
     };
     Ok(Look { sheet, report: describe_report(&clip, rig, &report) })
+}
+
+/// How `look` is told to show an animation of the model file itself.
+const OWN: &str = "own:";
+
+fn player(character: &Path) -> Result<Player> {
+    let (character, _) = Character::load(character).with_context(|| format!("character {}", character.display()))?;
+    let model =
+        std::fs::read(&character.model).with_context(|| format!("cannot read {}", character.model.display()))?;
+    Ok(Player::new(&model, &character)?)
+}
+
+/// Shows a clip, or with `own:<name>` an animation that the model came with.
+pub fn look_at(character: &Path, clip: &Path, before: Option<&Path>, side: View, frames: &[usize]) -> Result<Look> {
+    let figure = Figure::load(character)?;
+    let (Figure::Solid(rig), Some(name)) = (&figure, clip.to_str().and_then(|c| c.strip_prefix(OWN))) else {
+        return figure.look(clip, before, side, frames);
+    };
+    let (clip, motion) = player(character)?.clip(rig, name)?;
+    // It was not made to our requirements, so there is nothing to fail.
+    let mut report = check(&clip, rig, &motion);
+    report.checks.clear();
+    let renderer = Renderer::new(rig)?;
+    let sheet = match frames {
+        [] => overview(&renderer, &clip, &motion, &report, None, side),
+        some => closeup(&renderer, &clip, &motion, &report, None, side, some),
+    };
+    let text = format!("{name}: an animation of the model itself, {} frames at {} fps", clip.frames, clip.fps);
+    Ok(Look { sheet, report: text })
+}
+
+/// What `rig` says: the bones, and the animations that the model came with.
+pub fn describe(character: &Path) -> Result<String> {
+    let figure = Figure::load(character)?;
+    let mut out = figure.describe();
+    let own = if matches!(figure, Figure::Solid(_)) { player(character)?.list() } else { Vec::new() };
+    if !own.is_empty() {
+        let names: Vec<String> = own.iter().map(|o| format!("{} ({:.1} s)", o.name, o.seconds)).collect();
+        let _ = write!(
+            out,
+            "\nThe model came with its own animations. Look at one with clip = \"{OWN}<name>\": {}",
+            names.join(", ")
+        );
+    }
+    Ok(out)
 }
 
 /// The side from which the second view of a sheet looks.

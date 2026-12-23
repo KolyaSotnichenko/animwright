@@ -12,6 +12,7 @@ pub mod clip;
 pub mod creature;
 pub mod export;
 pub mod math;
+pub mod own;
 pub mod rig;
 mod skeleton;
 pub mod solve;

@@ -151,7 +151,7 @@ impl Server {
 
     #[tool(description = "Show the bones and sizes of a character.", annotations(read_only_hint = true))]
     async fn rig(&self, Parameters(input): Parameters<RigInput>) -> CallToolResult {
-        run(move || Ok(vec![ContentBlock::text(work::Figure::load(&input.character)?.describe())])).await
+        run(move || Ok(vec![ContentBlock::text(work::describe(&input.character)?)])).await
     }
 
     #[tool(
@@ -187,7 +187,8 @@ impl Server {
         run(move || {
             let note = input.note.unwrap_or_default();
             let place = place(&input.character, &input.clip);
-            let look = work::Figure::load(&input.character)?.look(
+            let look = work::look_at(
+                &input.character,
                 &input.clip,
                 input.before.as_deref(),
                 work::side(input.side.as_deref())?,

@@ -87,13 +87,11 @@ fn run() -> Result<bool> {
         (Some("connect"), []) => connect(None)?,
         (Some("connect"), [_]) => connect(Some(&args[1]))?,
         (Some("disconnect"), [_]) => computer()?.disconnect(Kind::named(&args[1])?)?,
-        (Some("rig"), [character]) => println!("{}", Figure::load(character)?.describe()),
+        (Some("rig"), [character]) => println!("{}", work::describe(character)?),
         (Some("check"), [character, clips @ ..]) if !clips.is_empty() => {
             return check_all(&Figure::load(character)?, clips, json);
         }
-        (Some("look"), [character, clip, out]) => {
-            look(&Figure::load(character)?, clip, out, before.as_deref(), side, &frames)?
-        }
+        (Some("look"), [character, clip, out]) => look(character, clip, out, before.as_deref(), side, &frames)?,
         (Some("vary"), [character, clip, out]) => {
             return vary(&load_rig(character)?, clip, out, count as usize, keep as usize, seed);
         }
@@ -168,8 +166,8 @@ fn check_all(figure: &Figure, clips: &[PathBuf], as_json: bool) -> Result<bool> 
     Ok(passed)
 }
 
-fn look(figure: &Figure, clip: &Path, out: &Path, before: Option<&Path>, side: View, frames: &[usize]) -> Result<()> {
-    let look = figure.look(clip, before, side, frames)?;
+fn look(character: &Path, clip: &Path, out: &Path, before: Option<&Path>, side: View, frames: &[usize]) -> Result<()> {
+    let look = work::look_at(character, clip, before, side, frames)?;
     look.sheet.save(out).with_context(|| format!("cannot write {}", out.display()))?;
     println!("{}\n{}", look.report, out.display());
     Ok(())

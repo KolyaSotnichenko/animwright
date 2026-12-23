@@ -93,6 +93,7 @@ aside { flex: none; background: var(--panel); overflow-y: auto; }
 #clips { width: 232px; padding: 8px; }
 #clips .f { margin-bottom: 8px; }
 #clips button { display: flex; align-items: center; gap: 10px; width: 100%; padding: 2px 8px 2px 4px; text-align: left; }
+#clips .grow { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #clips button:hover { background: var(--tile); }
 #clips button.lit { background: var(--picked); }
 .thumb { flex: none; width: 40px; height: 40px; border-radius: 3px; background: var(--thumb) center / cover; }

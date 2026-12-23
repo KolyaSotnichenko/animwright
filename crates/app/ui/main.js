@@ -33,8 +33,10 @@ let dirty = true;
 let skew = 0; // difference between this clock and the one that wrote the times
 let latest = 0;
 
-const item = () => S.data?.clips.find((c) => c.id === S.id);
-const title = (id) => S.data.clips.find((c) => c.id === id)?.name ?? id;
+/** An animation that came with the model looks like a clip, but nobody can change it. */
+const came = (o) => ({ ...o, own: true, current: null, accepted: null, versions: [], checks: [], variants: null });
+const item = () => { const c = S.data?.clips.find((one) => one.id === S.id) ?? S.data?.own.find((one) => one.id === S.id); return c && !c.versions ? came(c) : c; };
+const title = (id) => [...S.data.clips, ...S.data.own].find((c) => c.id === id)?.name ?? id;
 const openMarks = (id) => S.data.marks.filter((m) => m.clip === id && !m.answer);
 const frame = () => Math.round(S.time);
 const shownVersion = () => S.version ?? item()?.current ?? null;
@@ -83,7 +85,7 @@ async function refresh() {
     if (turn !== latest) return;
   }
   if (other || !item()) {
-    Object.assign(S, { id: data.clips[0]?.id ?? null, version: null, clip: null, before: null, grid: false, time: 0, made: null });
+    Object.assign(S, { id: (data.clips[0] ?? data.own[0])?.id ?? null, version: null, clip: null, before: null, grid: false, time: 0, made: null });
   }
   const news = data.activity;
   if (before && !other && news.at !== before.activity.at && news.clip && S.follow && data.clips.some((c) => c.id === news.clip)) {
@@ -187,7 +189,7 @@ const thumb = (c) => c.error ? h('span', { cls: 'thumb' }) : painted(h('span', {
 // ---- Actions ----
 
 function select(id) {
-  Object.assign(S, { tab: 'clip', id, made: null, version: null, time: 0, grid: false, picked: null, rejecting: false, pictures: '' });
+  Object.assign(S, { tab: 'clip', id, tool: 'look', made: null, version: null, time: 0, grid: false, picked: null, rejecting: false, pictures: '' });
   closeNote();
   show();
 }
@@ -361,6 +363,7 @@ function toolbar() {
   const face = (key, name, label, tip) => tool(name, label, tip, () => { S.mode = key; S.grid = false; S.tool = 'look'; closeNote(); render(); makeSprites(); }, { on: S.mode === key });
   const many = c?.variants?.items.length;
   const accepted = c && c.current !== null && c.accepted === c.current;
+  const own = c?.own;
   const viewing = S.version !== null && S.version !== c?.current;
   const bring = async () => {
     const back = S.version;
@@ -370,7 +373,7 @@ function toolbar() {
     await show();
   };
   fill($('toolbar'),
-    main && [mode('look', 'Перегляд', flatly ? 'Тягни й наближай' : 'Крути й розглядай рух'), mode('mark', 'Позначити', 'Клацни по тілу й напиши, що змінити', 'i mark'), h('span', { cls: 'rule' }),
+    main && [!own && mode('look', 'Перегляд', flatly ? 'Тягни й наближай' : 'Крути й розглядай рух'), !own && mode('mark', 'Позначити', 'Клацни по тілу й напиши, що змінити', 'i mark'), !own && h('span', { cls: 'rule' }),
     layer('skeleton', 'skel', 'Скелет', flatly ? 'Точки обертання частин' : 'Кістки поверх моделі'), layer('near', 'near', 'Сусідні кадри', 'Напівпрозорі пози до і після цього кадру'), layer('path', 'arc', 'Траєкторія', 'Шлях зброї чи частини тіла за весь рух'),
     tool('align', 'Вирівняти вигляд', 'Персонаж знову по центру', () => { stage.framed = false; dirty = true; })],
     h('span', { cls: 'grow' }),
@@ -380,7 +383,7 @@ function toolbar() {
     h('span', { cls: 'grow' }),
     main && many > 0 && tool('variants', count(many, 'варіант', 'варіанти', 'варіантів'), 'Порівняти й обрати інший', async () => { if (S.grid) S.grid = false; else await openGrid(); render(); }, { on: S.grid, more: h('span', { cls: 'num' }, many) }),
     main && S.beforeVersion && !S.grid && tool('compare', `Порівняти з v${S.beforeVersion}`, 'Стара версія синім поверх нової', async () => { S.compare = !S.compare; await compareWith(); render(); }, { on: S.compare }),
-    viewing
+    own ? null : viewing
       ? tool('undo', `Повернути v${S.version}`, 'Теперішній стан теж збережеться', bring, { cls: 'b p wide' })
       : tool('ok', accepted ? 'Прийнято' : `Прийняти${c?.current ? ` v${c.current}` : ''}`, !c ? 'Спершу потрібен кліп' : c.error ? 'Файл кліпу не читається' : accepted ? 'Клацни, щоб скасувати' : 'Позначити рух готовим для гри', accept, { cls: `b wide ${accepted ? 'good' : 'p'}`, off: !c || !!c.error }),
   );
@@ -400,7 +403,9 @@ function status(c) {
 
 function clips() {
   const wanted_ = S.query.trim().toLowerCase();
-  const list = S.data.clips.filter((c) => c.name.toLowerCase().includes(wanted_));
+  const found = (c) => c.name.toLowerCase().includes(wanted_);
+  const list = S.data.clips.filter(found);
+  const own = S.data.own.filter(found);
   fill($('clips'),
     h('input', { id: 'query', cls: 'f', value: S.query, placeholder: 'Знайти кліп', 'aria-label': 'Знайти кліп', oninput: (e) => { S.query = e.target.value; clips(); } }),
     list.map((c) => {
@@ -408,6 +413,8 @@ function clips() {
       return h('button', { type: 'button', cls: c.id === S.id ? 'lit' : '', 'aria-pressed': c.id === S.id, onclick: () => select(c.id) }, thumb(c), h('span', { cls: 'grow' }, c.name), sign(name, text, tone, tip));
     }),
     !S.data.clips.length && h('p', { cls: 'm' }, 'Кліпів ще немає.'),
+    own.length > 0 && h('div', { cls: 'head' }, h('h2', {}, 'З моделі'), sign('info', 'Рухи з файлу моделі', 'm', 'Їх можна дивитися й робити з них спрайти. Агент теж їх бачить і може взяти за зразок.')),
+    own.map((o) => h('button', { type: 'button', cls: o.id === S.id ? 'lit' : '', 'aria-pressed': o.id === S.id, onclick: () => select(o.id) }, sign('own', 'Рух із моделі', 'm'), h('span', { cls: 'grow' }, o.name))),
   );
 }
 
@@ -470,6 +477,12 @@ function side() {
   }
   if (S.mode === 'sprites') {
     return fill($('side'), sprites.side({ settings: S.data.sprites.error ? {} : S.data.sprites, made: S.made, error: S.spriteError, flat: S.data.flat, change: changeSprites, save: saveSprites }));
+  }
+  if (c.own) {
+    const phrase = `Подивись на рух моделі «${c.name}» (clip = "${c.id}") і зроби за цим зразком свій кліп.`;
+    return fill($('side'), h('div', { cls: 'head' }, h('h2', {}, c.name), sign('own', 'Рух із моделі', 'm', 'Він лежить у самому файлі, тому тут його не змінити')),
+      S.clip && h('p', { cls: 'm' }, `${(S.clip.frames / S.clip.fps).toLocaleString('uk', { maximumFractionDigits: 1 })} с`),
+      h('p', {}, `Скажи агенту: «${phrase}»`), h('button', { type: 'button', cls: 'b', onclick: () => copy(phrase) }, 'Скопіювати'));
   }
   if (S.grid) return fill($('side'), variantSide(c));
   const tab = (key, name, label, tip) => tool(name, label, tip, () => { S.side = key; side(); }, { cls: '', on: S.side === key });
