@@ -57,3 +57,13 @@ fn names_cannot_leave_the_folder() {
         assert!(project.clip_path(bad).is_err(), "{bad}");
     }
 }
+
+#[test]
+fn work_from_before_the_new_name_is_kept() {
+    let (folder, project) = project();
+    project.record("attack.toml", Author::Agent, "first try").unwrap();
+    fs::rename(folder.path().join(".animwright"), folder.path().join(".aviato")).unwrap();
+    let project = Project::open(folder.path()).unwrap();
+    assert_eq!(project.history("attack.toml").unwrap().versions[0].note, "first try");
+    assert!(!folder.path().join(".aviato").exists());
+}

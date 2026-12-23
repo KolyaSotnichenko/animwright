@@ -12,6 +12,8 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 pub const DATA: &str = ".animwright";
+/// What that folder was called before version 0.2.
+const OLD_DATA: &str = ".aviato";
 pub const CHARACTER: &str = "character.toml";
 
 #[derive(Debug, Clone)]
@@ -105,6 +107,15 @@ impl Project {
         let root = dunce::canonicalize(root).with_context(|| format!("cannot open {}", root.display()))?;
         if !root.join(CHARACTER).is_file() {
             bail!("{} has no {CHARACTER}", root.display());
+        }
+        let (old, new) = (root.join(OLD_DATA), root.join(DATA));
+        if old.is_dir()
+            && !new.exists()
+            && let Err(error) = fs::rename(&old, &new)
+            // The window and an agent may open the folder at the same moment.
+            && !new.exists()
+        {
+            return Err(error).with_context(|| format!("cannot rename {} to {DATA}", old.display()));
         }
         Ok(Self { root })
     }

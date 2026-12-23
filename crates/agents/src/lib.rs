@@ -16,6 +16,8 @@ use files::{read, write};
 
 static SKILL: Dir = include_dir!("$CARGO_MANIFEST_DIR/../../skills/animwright");
 const NAME: &str = "animwright";
+/// What it was called before version 0.2. An agent connected then is moved to the new name.
+const OLD_NAME: &str = "aviato";
 
 #[derive(Debug, thiserror::Error)]
 pub enum Problem {
@@ -146,9 +148,9 @@ impl Computer {
     }
 
     /// The file that says how to start MCP servers.
-    fn servers(&self, kind: Kind) -> PathBuf {
+    fn servers(&self, kind: Kind, name: &str) -> PathBuf {
         match kind {
-            Kind::Claude => self.plugin().join(".mcp.json"),
+            Kind::Claude => self.plugin(name).join(".mcp.json"),
             Kind::Codex => self.codex.join("config.toml"),
             Kind::Cursor | Kind::VsCode => self.settings(kind).join("mcp.json"),
             Kind::Gemini => self.settings(kind).join("settings.json"),
@@ -156,12 +158,12 @@ impl Computer {
     }
 
     /// Claude Code loads a folder here that has a plugin.json as a plugin, without a marketplace.
-    fn plugin(&self) -> PathBuf {
-        self.claude.join("skills").join(NAME)
+    fn plugin(&self, name: &str) -> PathBuf {
+        self.claude.join("skills").join(name)
     }
 
     fn state(&self, kind: Kind) -> State {
-        match self.registered(kind) {
+        match self.registered(kind, NAME) {
             Ok(Some(program)) if program.is_file() => State::On,
             Ok(Some(_)) => State::Broken,
             // A file that cannot be read is explained when the person tries to connect.
@@ -169,16 +171,16 @@ impl Computer {
         }
     }
 
-    /// The program that the agent starts for Animwright now.
-    fn registered(&self, kind: Kind) -> Result<Option<PathBuf>> {
-        let path = self.servers(kind);
+    /// The program that the agent starts for the server of this name now.
+    fn registered(&self, kind: Kind, name: &str) -> Result<Option<PathBuf>> {
+        let path = self.servers(kind, name);
         let Some(text) = read(&path)? else { return Ok(None) };
         let command = if kind == Kind::Codex {
             let all = parse_toml(&path, &text)?;
-            all.get("mcp_servers").and_then(|s| s.get(NAME)?.get("command")?.as_str()).map(PathBuf::from)
+            all.get("mcp_servers").and_then(|s| s.get(name)?.get("command")?.as_str()).map(PathBuf::from)
         } else {
             let all = parse_json(&path, &text)?;
-            all.get(kind.list()).and_then(|s| s.get(NAME)?.get("command")?.as_str()).map(PathBuf::from)
+            all.get(kind.list()).and_then(|s| s.get(name)?.get("command")?.as_str()).map(PathBuf::from)
         };
         Ok(command)
     }
@@ -191,9 +193,11 @@ impl Computer {
             return Err(Problem::Temporary(program.to_owned()));
         }
         if kind == Kind::Claude {
-            return self.write_plugin(&text);
+            self.write_plugin(&text)?;
+            self.forget_old(kind);
+            return Ok(());
         }
-        let path = self.servers(kind);
+        let path = self.servers(kind, NAME);
         let old = read(&path)?.unwrap_or_default();
         let new = if kind == Kind::Codex {
             let mut all = parse_toml(&path, &old)?;
@@ -226,42 +230,59 @@ impl Computer {
         };
         write(&path, new.as_bytes())?;
         if kind == Kind::Codex {
-            self.write_skill(&self.codex_skill())?;
+            self.write_skill(&self.codex_skill(NAME))?;
         }
+        self.forget_old(kind);
         Ok(())
     }
 
     /// Takes away what `connect` wrote.
     pub fn disconnect(&self, kind: Kind) -> Result<()> {
-        if kind == Kind::Claude {
-            return remove_ours(&self.plugin());
+        self.forget_old(kind);
+        self.forget(kind, NAME)
+    }
+
+    /// The new connection works even if something of the old one has to stay, such as a linked folder.
+    fn forget_old(&self, kind: Kind) {
+        if matches!(self.registered(kind, OLD_NAME), Ok(Some(_))) {
+            let _ = self.forget(kind, OLD_NAME);
         }
-        let path = self.servers(kind);
+    }
+
+    fn forget(&self, kind: Kind, name: &str) -> Result<()> {
+        if kind == Kind::Claude {
+            return remove_ours(&self.plugin(name));
+        }
+        let path = self.servers(kind, name);
         if let Some(old) = read(&path)? {
             let new = if kind == Kind::Codex {
                 let mut all = parse_toml(&path, &old)?;
                 if let Some(servers) = all.get_mut("mcp_servers").and_then(Item::as_table_like_mut) {
-                    servers.remove(NAME);
+                    servers.remove(name);
                 }
                 all.to_string()
             } else {
                 let mut all = parse_json(&path, &old)?;
                 if let Some(servers) = all.get_mut(kind.list()).and_then(Value::as_object_mut) {
                     // `remove` would move the last server into the gap.
-                    servers.shift_remove(NAME);
+                    servers.shift_remove(name);
                 }
                 pretty(&all)
             };
             write(&path, new.as_bytes())?;
         }
-        if kind == Kind::Codex { remove_ours(&self.codex_skill()) } else { Ok(()) }
+        if kind == Kind::Codex { remove_ours(&self.codex_skill(name)) } else { Ok(()) }
     }
 
     /// Brings connected agents up to date after Animwright was updated or moved. An agent that starts another
     /// Animwright that still exists keeps it.
     pub fn refresh(&self, program: &Path) {
         for kind in Kind::ALL {
-            let Ok(Some(registered)) = self.registered(kind) else { continue };
+            if matches!(self.registered(kind, OLD_NAME), Ok(Some(_))) {
+                let _ = self.connect(kind, program);
+                continue;
+            }
+            let Ok(Some(registered)) = self.registered(kind, NAME) else { continue };
             if registered == program || !registered.is_file() {
                 // It is only a convenience: the panel shows an agent that is still broken.
                 let _ = self.connect(kind, program);
@@ -279,12 +300,12 @@ impl Computer {
         launch::find(&self.path, command)
     }
 
-    fn codex_skill(&self) -> PathBuf {
-        self.home.join(".agents").join("skills").join(NAME)
+    fn codex_skill(&self, name: &str) -> PathBuf {
+        self.home.join(".agents").join("skills").join(name)
     }
 
     fn write_plugin(&self, program: &str) -> Result<()> {
-        let folder = self.plugin();
+        let folder = self.plugin(NAME);
         self.write_skill(&folder)?;
         let plugin = json!({
             "name": NAME,
@@ -389,7 +410,8 @@ fn remove_ours(folder: &Path) -> Result<()> {
         Ok(_) => {}
     }
     let skill = read(&folder.join("SKILL.md"))?.unwrap_or_default();
-    if !skill.lines().take(10).any(|l| l.trim_end() == "name: animwright") {
+    if !skill.lines().take(10).any(|l| [NAME, OLD_NAME].iter().any(|n| l.trim_end().strip_prefix("name: ") == Some(n)))
+    {
         return Err(Problem::Foreign(folder.to_owned()));
     }
     std::fs::remove_dir_all(folder).map_err(error)

@@ -137,3 +137,27 @@ fn an_app_in_a_temporary_place_is_not_connected() {
     }
     assert_eq!(home.state(Kind::Claude), State::Off);
 }
+
+#[test]
+fn an_agent_connected_under_the_old_name_is_moved_to_the_new_one() {
+    let home = Home::new();
+    let skill = "---\nname: aviato\n---\n";
+    home.put(".claude/skills/aviato/SKILL.md", skill);
+    home.put(".claude/skills/aviato/.mcp.json", r#"{"mcpServers":{"aviato":{"command":"/old","args":["mcp"]}}}"#);
+    home.put(".agents/skills/aviato/SKILL.md", skill);
+    home.put(".codex/config.toml", "model = \"x\"\n\n[mcp_servers.aviato]\ncommand = \"/old\"\nargs = [\"mcp\"]\n");
+    home.put(".cursor/mcp.json", r#"{"mcpServers":{"aviato":{"command":"/old"},"other":{"command":"o"}}}"#);
+    home.computer().refresh(&home.program);
+    for kind in [Kind::Claude, Kind::Codex, Kind::Cursor] {
+        assert_eq!(home.state(kind), State::On);
+    }
+    assert!(!home.folder.path().join(".claude/skills/aviato").exists());
+    assert!(!home.folder.path().join(".agents/skills/aviato").exists());
+    for file in [".codex/config.toml", ".cursor/mcp.json"] {
+        assert!(!home.get(file).contains("aviato"), "{}", home.get(file));
+    }
+    assert!(home.get(".codex/config.toml").contains("model = \"x\""));
+    assert!(home.get(".cursor/mcp.json").contains("\"other\""));
+    // Nothing was connected here, so nothing appears.
+    assert_eq!(home.state(Kind::Gemini), State::Off);
+}

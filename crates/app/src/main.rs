@@ -98,7 +98,15 @@ fn tell_changes<E>(receive: &Receiver<()>, tell: impl Fn() -> std::result::Resul
 }
 
 fn recent_list(app: &AppHandle) -> Result<PathBuf> {
-    Ok(app.path().app_config_dir()?.join("recent.json"))
+    let folder = app.path().app_config_dir()?;
+    let list = folder.join("recent.json");
+    // The app was called Aviato before version 0.2.
+    let old = folder.with_file_name("app.aviato.desktop").join("recent.json");
+    if !list.exists() && old.is_file() {
+        std::fs::create_dir_all(&folder)?;
+        std::fs::copy(old, &list)?;
+    }
+    Ok(list)
 }
 
 #[tauri::command]
