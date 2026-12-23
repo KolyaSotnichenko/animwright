@@ -1,0 +1,140 @@
+//! The five clips of the first trial, solved by the prototype
+//! script. The engine must place every joint where the script did.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+use aviato_core::vary::difference;
+use aviato_core::{Bone, Character, Clip, Rig, Search, check, search, solve};
+use glam::DVec3;
+
+fn example(file: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/knight").join(file)
+}
+
+fn knight() -> Rig {
+    Character::load(&example("character.toml")).unwrap().1
+}
+
+/// The clips as they were in the trial. The ones in `examples` have moved on.
+fn trial(name: &str) -> Clip {
+    Clip::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("tests/trial/{name}.toml"))).unwrap()
+}
+
+#[test]
+fn joints_match_the_trial() {
+    let rig = knight();
+    let expected: HashMap<String, HashMap<usize, HashMap<String, DVec3>>> =
+        serde_json::from_str(include_str!("trial/joints.json")).unwrap();
+    for (name, frames) in expected {
+        let motion = solve(&trial(&name), &rig);
+        for (frame, bones) in frames {
+            for bone in Bone::all() {
+                let got = motion.frames[frame].bones[&bone].position;
+                let off = got.distance(bones[&bone.name()]);
+                assert!(off < 1e-3, "{name} frame {frame} {}: {off} away", bone.name());
+            }
+        }
+    }
+}
+
+#[test]
+fn loops_close() {
+    let rig = knight();
+    for name in ["idle", "run"] {
+        let motion = solve(&Clip::load(&example(&format!("{name}.toml"))).unwrap(), &rig);
+        let (first, last) = (&motion.frames[0], motion.frames.last().unwrap());
+        for bone in Bone::all() {
+            assert!(first.bones[&bone].position.distance(last.bones[&bone].position) < 1e-9);
+        }
+    }
+}
+
+const STANDING: &str = r#"
+name = "test"
+frames = 20
+[pose.stand]
+hips = [0, 0, -0.05]
+"#;
+
+fn issues(keys: &str) -> Vec<(String, usize, usize)> {
+    let rig = knight();
+    let clip = Clip::parse(&format!("{STANDING}{keys}")).unwrap();
+    let report = check(&clip, &rig, &solve(&clip, &rig));
+    report.issues().map(|i| (i.what.clone(), *i.frames.start(), *i.frames.end())).collect()
+}
+
+#[test]
+fn standing_still_has_no_issues() {
+    assert_eq!(issues("[[key]]\nframe = 0\npose = \"stand\""), []);
+}
+
+#[test]
+fn a_sliding_foot_is_found_with_its_frames() {
+    let found = issues(
+        "[[key]]\nframe = 0\npose = \"stand\"\n[key.set]\nfoot_l = [0, 0, 0]\n\
+         [[key]]\nframe = 20\n[key.set]\nfoot_l = [0, 0.1, 0]",
+    );
+    assert_eq!(found, [("foot_l slides on the ground".to_owned(), 0, 20)]);
+}
+
+#[test]
+fn a_target_out_of_reach_is_found() {
+    let found = issues("[[key]]\nframe = 0\npose = \"stand\"\n[key.set]\nfoot_r = [0, 0.6, 0]");
+    assert!(found.iter().any(|i| i.0 == "foot_r target is out of reach"), "{found:?}");
+}
+
+#[test]
+fn hips_in_the_floor_are_found() {
+    let found = issues("[[key]]\nframe = 0\n[key.set]\nhips = [0, 0, -0.4]");
+    assert!(found.iter().any(|i| i.0 == "hips is below the ground"), "{found:?}");
+}
+
+#[test]
+fn a_strike_at_the_wrong_frame_is_found() {
+    let text = std::fs::read_to_string(example("attack.toml")).unwrap().replace("hit_frame = 12", "hit_frame = 16");
+    let (clip, rig) = (Clip::parse(&text).unwrap(), knight());
+    let report = check(&clip, &rig, &solve(&clip, &rig));
+    assert!(report.issues().any(|i| i.what == "the strike is at frame 11, not 16"), "{:?}", report.checks);
+}
+
+#[test]
+fn mistakes_in_a_clip_are_explained() {
+    let error = |keys: &str| Clip::parse(&format!("{STANDING}{keys}")).unwrap_err().to_string();
+    assert!(error("[[key]]\nframe = 0\npose = \"stnd\"").contains("no pose \"stnd\", there are: stand"));
+    assert!(error("[[key]]\nframe = 0\n[key.set]\nelbow = [0, 0, 0]").contains("unknown channel \"elbow\""));
+    assert!(error("[[key]]\nframe = 0\n[key.set]\nhips = [0, 0]").contains("hips needs 3 finite number(s)"));
+    assert!(error("[[key]]\nframe = 25").contains("outside the clip"));
+    assert!(error("[[key]]\nframe = 5\n[[key]]\nframe = 5").contains("must come after"));
+}
+
+#[test]
+fn every_example_passes_its_checks() {
+    let rig = knight();
+    for name in ["idle", "run", "attack", "hit", "death"] {
+        let clip = Clip::load(&example(&format!("{name}.toml"))).unwrap();
+        let report = check(&clip, &rig, &solve(&clip, &rig));
+        assert!(report.passed(), "{name}: {:?}", report.issues().collect::<Vec<_>>());
+    }
+}
+
+#[test]
+fn variants_pass_differ_and_repeat() {
+    let rig = knight();
+    let clip = Clip::load(&example("attack.toml")).unwrap();
+    let run = |seed| search(&clip, &rig, 80, 4, seed).unwrap();
+    let (first, again, other) = (run(1), run(1), run(2));
+    assert_eq!(first.best.len(), 4);
+    assert!(first.best.iter().all(|v| v.report.passed()));
+    let values = |s: &Search| s.best.iter().map(|v| v.values.clone()).collect::<Vec<_>>();
+    assert_eq!(values(&first), values(&again));
+    assert_ne!(values(&first), values(&other));
+    for (i, a) in first.best.iter().enumerate() {
+        for b in &first.best[i + 1..] {
+            assert!(difference(&a.motion, &b.motion) > 0.005);
+        }
+        // What is written to disk is the variant that was measured.
+        let read = Clip::parse(&a.clip.to_toml().unwrap()).unwrap();
+        assert!(difference(&a.motion, &solve(&read, &rig)) < 1e-9);
+    }
+}

@@ -1,0 +1,167 @@
+name = "attack"
+frames = 26
+fps = 24
+
+[require]
+hit_frame = 12
+
+[lag]
+head = 0.0
+arm_l = 1.0
+reach_l = 1.0
+
+[pose.stance]
+hips = [0.0, 0.0, -0.055]
+hips_turn = [4.0, -18.0, 0.0]
+spine = [3.0, 0.0, 0.0]
+chest = [2.0, -6.0, 0.0]
+head = [-6.0, 22.0, 0.0]
+foot_r = [-0.05, -0.1, 0.0]
+foot_l = [0.05, 0.1, 0.0]
+foot_r_turn = [0.0, -32.0]
+foot_l_turn = [0.0, -4.0]
+arm_r = [-0.5, 0.35, -0.75]
+reach_r = 0.8
+elbow_r = [-0.7, -1.0, -0.2]
+weapon = [0.15, 0.85, 0.55]
+arm_l = [0.45, 0.55, -0.7]
+reach_l = 0.72
+elbow_l = [0.9, -0.6, -0.4]
+hand_l = [0.0, 0.0, 0.0]
+
+[[key]]
+frame = 0
+pose = "stance"
+phase = "ready"
+
+[[key]]
+frame = 7
+pose = "stance"
+phase = "wind-up"
+[key.set]
+hips = [-0.03, -0.05, -0.06]
+hips_turn = [-3.0, -41.2, -3.0]
+spine = [-4.75, -16.24, 0.0]
+chest = [-5.7, -23.2, -4.0]
+head = [2.0, 61.68, 0.0]
+foot_r_turn = [0.0, -34.0]
+arm_r = [-0.75, -0.15, 0.75]
+elbow_r = [-1.0, -0.4, -0.4]
+weapon = [-0.25, -0.75, 0.75]
+arm_l = [0.35, 0.9, -0.15]
+reach_l = 0.85
+
+[[key]]
+frame = 9
+pose = "stance"
+[key.set]
+hips = [-0.03, -0.06, -0.065]
+hips_turn = [-3.0, -41.2, -3.0]
+spine = [-4.75, -16.24, 0.0]
+chest = [-6.65, -27.84, -4.0]
+head = [2.0, 61.68, 0.0]
+foot_r_turn = [0.0, -34.0]
+arm_r = [-0.75, -0.15, 0.75]
+elbow_r = [-1.0, -0.4, -0.4]
+weapon = [-0.25, -0.75, 0.75]
+arm_l = [0.35, 0.9, -0.15]
+reach_l = 0.85
+
+[[key]]
+frame = 11
+[key.set]
+foot_l = [0.05, 0.233, 0.07]
+foot_l_turn = [-12.0, -4.0]
+
+[[key]]
+frame = 12
+pose = "stance"
+phase = "hit"
+[key.set]
+hips = [0.01, 0.07, -0.11]
+hips_turn = [9.5, 16.24, 3.0]
+spine = [7.6, 13.92, 0.0]
+chest = [8.55, 18.56, 4.0]
+head = [-10.0, -27.84, 0.0]
+foot_l = [0.05, 0.29, 0.0]
+foot_r_turn = [22.0, -30.0]
+arm_r = [0.0, 1.0, -0.05]
+reach_r = 0.97
+elbow_r = [-0.8, -0.3, -0.7]
+weapon = [-0.1, 1.0, 0.35]
+arm_l = [0.8, -0.2, -0.6]
+reach_l = 0.8
+
+[[key]]
+frame = 14
+pose = "stance"
+phase = "follow-through"
+[key.set]
+hips = [0.02, 0.08, -0.13]
+hips_turn = [12.35, 30.16, 3.0]
+spine = [10.45, 18.56, 0.0]
+chest = [10.45, 25.52, 5.0]
+head = [-12.0, -48.72, 0.0]
+foot_l = [0.05, 0.29, 0.0]
+foot_r_turn = [28.0, -28.0]
+arm_r = [0.8, 0.7, -0.45]
+reach_r = 0.85
+elbow_r = [-0.6, 0.2, -0.8]
+weapon = [1.0, 0.1, 0.12]
+arm_l = [0.75, -0.55, -0.5]
+reach_l = 0.8
+
+[[key]]
+frame = 17
+pose = "stance"
+[key.set]
+hips = [0.02, 0.085, -0.135]
+hips_turn = [12.35, 30.16, 3.0]
+spine = [10.45, 18.56, 0.0]
+chest = [11.4, 30.624, 5.0]
+head = [-12.0, -48.72, 0.0]
+foot_l = [0.05, 0.29, 0.0]
+foot_r_turn = [28.0, -28.0]
+arm_r = [0.8, 0.7, -0.45]
+reach_r = 0.85
+elbow_r = [-0.6, 0.2, -0.8]
+weapon = [1.0, 0.1, 0.12]
+arm_l = [0.75, -0.55, -0.5]
+reach_l = 0.8
+
+[[key]]
+frame = 21
+[key.set]
+foot_l = [0.05, 0.195, 0.05]
+
+[[key]]
+frame = 26
+pose = "stance"
+phase = "ready"
+
+[[vary]]
+name = "twist"
+change = "scale"
+range = [0.7, 1.4]
+keys = [7, 9, 12, 14, 17]
+channels = ["hips_turn.yaw", "spine.yaw", "chest.yaw"]
+
+[[vary]]
+name = "lean"
+change = "add"
+range = [-6, 10]
+keys = [12, 14, 17]
+channels = ["chest.pitch", "spine.pitch"]
+
+[[vary]]
+name = "sink"
+change = "add"
+range = [-0.05, 0.02]
+keys = [12, 14, 17]
+channels = ["hips.up"]
+
+[[vary]]
+name = "wind-up time"
+change = "move"
+range = [-2, 1]
+keys = [7]

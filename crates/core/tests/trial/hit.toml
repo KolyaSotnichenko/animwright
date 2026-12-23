@@ -1,0 +1,84 @@
+name = "hit"
+frames = 18
+fps = 24
+
+[lag]
+arm_r = 1.0
+arm_l = 1.0
+weapon = 1.5
+reach_l = 1.0
+
+[pose.stance]
+hips = [0.0, 0.0, -0.055]
+hips_turn = [4.0, -18.0, 0.0]
+spine = [3.0, 0.0, 0.0]
+chest = [2.0, -6.0, 0.0]
+head = [-6.0, 22.0, 0.0]
+foot_r = [-0.05, -0.1, 0.0]
+foot_l = [0.05, 0.1, 0.0]
+foot_r_turn = [0.0, -32.0]
+foot_l_turn = [0.0, -4.0]
+arm_r = [-0.5, 0.35, -0.75]
+reach_r = 0.8
+elbow_r = [-0.7, -1.0, -0.2]
+weapon = [0.15, 0.85, 0.55]
+arm_l = [0.45, 0.55, -0.7]
+reach_l = 0.72
+elbow_l = [0.9, -0.6, -0.4]
+hand_l = [0.0, 0.0, 0.0]
+
+[[key]]
+frame = 0
+pose = "stance"
+
+[[key]]
+frame = 2
+pose = "stance"
+phase = "impact"
+[key.set]
+hips = [-0.01, -0.108, -0.06]
+hips_turn = [-12.0, -6.0, 4.0]
+spine = [-16.8, 6.0, 3.0]
+chest = [-19.2, 10.0, 4.0]
+head = [19.2, 0.0, 6.0]
+foot_l_turn = [-14.0, -4.0]
+arm_r = [-0.8, 0.45, -0.25]
+weapon = [-0.3, 0.8, 0.6]
+arm_l = [0.85, 0.6, -0.1]
+reach_l = 0.8
+
+[[key]]
+frame = 3
+pose = "stance"
+[key.set]
+hips = [-0.01, -0.108, -0.06]
+hips_turn = [-12.0, -6.0, 4.0]
+spine = [-16.8, 6.0, 3.0]
+chest = [-19.2, 10.0, 4.0]
+head = [26.4, 0.0, 8.0]
+foot_l_turn = [-14.0, -4.0]
+arm_r = [-0.8, 0.45, -0.25]
+weapon = [-0.3, 0.8, 0.6]
+arm_l = [0.85, 0.6, -0.1]
+reach_l = 0.8
+
+[[key]]
+frame = 8
+pose = "stance"
+phase = "recoil"
+[key.set]
+hips = [0.0, -0.12, -0.1]
+hips_turn = [7.2, -12.0, 2.0]
+spine = [9.6, 2.0, 0.0]
+chest = [9.6, 4.0, 0.0]
+head = [4.8, 10.0, 0.0]
+arm_r = [-0.55, 0.4, -0.7]
+reach_r = 0.75
+weapon = [-0.2, 0.9, 0.45]
+arm_l = [0.2, 0.9, -0.35]
+reach_l = 0.55
+
+[[key]]
+frame = 18
+pose = "stance"
+phase = "ready"

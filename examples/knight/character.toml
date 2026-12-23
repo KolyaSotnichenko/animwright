@@ -1,0 +1,5 @@
+# KayKit Adventurers, CC0: https://github.com/KayKit-Game-Assets/KayKit-Character-Pack-Adventures-1.0
+model = "Knight.glb"
+weapon = "1H_Sword"
+hide = ["1H_Sword_Offhand", "2H_Sword", "Badge_Shield", "Rectangle_Shield", "Round_Shield", "Spike_Shield", "Icosphere"]
+loose = ["Knight_Cape"]
