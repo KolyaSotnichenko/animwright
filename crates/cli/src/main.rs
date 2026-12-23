@@ -8,6 +8,7 @@ use aviato_cli::work::{Figure, load_rig};
 use aviato_cli::{body, mcp, work};
 use aviato_core::{Clip, Rig, solve};
 use aviato_project::{CHARACTER, Project};
+use aviato_engines::Engine;
 use aviato_unreal::Options;
 use aviato_view::{View, Zoom};
 use serde_json::json;
@@ -119,6 +120,15 @@ fn run() -> Result<bool> {
         }
         (Some("unreal"), [character, out, clips @ ..]) => {
             println!("{}", aviato_unreal::export(character, clips, out, &for_unreal)?.summary());
+        }
+        (Some("export"), [engine, character, out, clips @ ..]) => {
+            let engine = Engine::named(&engine.to_string_lossy())?;
+            let options = aviato_engines::Options { root_motion: for_unreal.root_motion, drafts: for_unreal.drafts };
+            println!("{}", aviato_engines::export(engine, character, clips, out, &options)?.summary());
+        }
+        (Some("export-sprites"), [engine, folder]) => {
+            let engine = Engine::named(&engine.to_string_lossy())?;
+            println!("{}", aviato_engines::export_sprites(engine, folder)?.summary());
         }
         (Some("unreal-sprites"), [folder]) => {
             println!("{}", work::unreal_sprites(folder, for_unreal.to.as_deref())?);

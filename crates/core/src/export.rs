@@ -40,6 +40,20 @@ struct Joint {
     follows: Option<Bone>,
 }
 
+/// Place, turn and size of a joint beside its parent.
+type Key = (DVec3, DQuat, DVec3);
+
+/// One animation to write.
+pub struct Take<'a> {
+    pub name: &'a str,
+    pub motion: &'a Motion,
+    pub fps: f64,
+    /// Let the root bone carry the character over the ground.
+    pub root_motion: bool,
+    /// Anything else about the clip, for programs that read the file. Null for nothing.
+    pub extras: Value,
+}
+
 impl Exporter {
     pub fn new(model: &[u8], character: &Character) -> Result<Self> {
         let prepared = object::prepare(model, character)?;
@@ -100,6 +114,20 @@ impl Exporter {
         Ok(Self { document: json, blob, joints, faces, added: added.len() })
     }
 
+    /// Gives a mesh that is called like a joint another name. Godot keeps one name for one thing
+    /// and would rename the joint.
+    pub fn set_meshes_apart(&mut self) {
+        let mut taken: BTreeSet<String> = self.joints.iter().map(|j| plain(&j.name)).collect();
+        let joints: BTreeSet<usize> = self.joints.iter().map(|j| j.node).collect();
+        for (i, node) in list(&mut self.document, "nodes").iter_mut().enumerate() {
+            let Some(name) = node["name"].as_str().map(str::to_owned).filter(|_| !joints.contains(&i)) else { continue };
+            if taken.contains(&plain(&name)) {
+                let mut free = std::iter::once(format!("{name}_mesh")).chain((2..).map(|n| format!("{name}_mesh_{n}")));
+                node["name"] = json!(free.find(|n| taken.insert(plain(n))));
+            }
+        }
+    }
+
     /// How many joints the written model has that the source did not, for cloth. A game that already
     /// has the character needs the new one before its clips fit.
     pub fn added_joints(&self) -> usize {
@@ -144,6 +172,11 @@ impl Exporter {
         self.root().is_some()
     }
 
+    /// The joint that carries a character with root motion.
+    pub fn root_name(&self) -> Option<&str> {
+        self.root().map(|i| self.joints[i].name.as_str())
+    }
+
     fn root(&self) -> Option<usize> {
         let hips = self.joints.iter().position(|j| j.bone == Some(Bone::Hips))?;
         std::iter::successors(self.joints[hips].parent, |j| self.joints[*j].parent).last()
@@ -152,10 +185,45 @@ impl Exporter {
     /// The model with one animation, a key in every frame. With `root_motion` the root bone
     /// carries the character over the ground and the hips move only around it.
     pub fn clip(&self, name: &str, motion: &Motion, fps: f64, root_motion: bool) -> Vec<u8> {
+        self.clips(&[Take { name, motion, fps, root_motion, extras: Value::Null }], Value::Null)
+    }
+
+    /// The model with all these animations in one file. `extras` is about the whole file.
+    pub fn clips(&self, takes: &[Take], extras: Value) -> Vec<u8> {
+        let tracks: Vec<_> = takes.iter().map(|t| self.tracks(t.motion, t.root_motion)).collect();
+        // A joint that changes its size in one clip needs its own size back in all the others.
+        let sized: Vec<bool> = (0..self.joints.len())
+            .map(|i| {
+                let own = self.own_size(i);
+                tracks.iter().flat_map(|t| &t[i]).any(|(.., s)| s.distance(own) > 1e-5 * own.length())
+            })
+            .collect();
+        let mut document = self.document.clone();
+        let mut blob = self.blob.clone();
+        let animations: Vec<Value> = takes
+            .iter()
+            .zip(&tracks)
+            .map(|(take, tracks)| self.write(take, tracks, &sized, &mut document, &mut blob))
+            .collect();
+        document["animations"] = json!(animations);
+        if !extras.is_null() {
+            document["asset"]["extras"] = extras;
+        }
+        glb(&document, &blob)
+    }
+
+    /// The size of a joint in the model, beside its parent.
+    fn own_size(&self, joint: usize) -> DVec3 {
+        let joint = &self.joints[joint];
+        let above = joint.parent.map_or(joint.above, |p| self.joints[p].rest);
+        (above.inverse() * joint.rest).to_scale_rotation_translation().0
+    }
+
+    /// Where each joint is in each frame, beside its parent.
+    fn tracks(&self, motion: &Motion, root_motion: bool) -> Vec<Vec<Key>> {
         let root = root_motion.then(|| self.root()).flatten();
         let start = motion.frames[0].bones[&Bone::Hips].position;
-        let mut tracks: Vec<Vec<(DVec3, DQuat, DVec3)>> =
-            vec![Vec::with_capacity(motion.frames.len()); self.joints.len()];
+        let mut tracks: Vec<Vec<Key>> = vec![Vec::with_capacity(motion.frames.len()); self.joints.len()];
         for frame in &motion.frames {
             let moved = |bone: Bone, rest: DMat4, joint: DVec3| {
                 let placed = &frame.bones[&bone];
@@ -191,21 +259,21 @@ impl Exporter {
                 tracks[i].push((position, turn.normalize(), size));
             }
         }
-        self.write(name, &tracks, motion, fps)
+        tracks
     }
 
-    fn write(&self, name: &str, tracks: &[Vec<(DVec3, DQuat, DVec3)>], motion: &Motion, fps: f64) -> Vec<u8> {
-        let mut document = self.document.clone();
-        let mut blob = self.blob.clone();
+    /// Adds one animation's numbers to the file and returns the animation.
+    fn write(&self, take: &Take, tracks: &[Vec<Key>], sized: &[bool], document: &mut Value, blob: &mut Vec<u8>) -> Value {
+        let motion = take.motion;
         let count = tracks.first().map_or(0, Vec::len);
-        let times: Vec<f32> = (0..count).map(|i| (i as f64 / fps) as f32).collect();
+        let times: Vec<f32> = (0..count).map(|i| (i as f64 / take.fps) as f32).collect();
         let last = times.last().copied().unwrap_or(0.0);
         let mut add = |numbers: &[f32], kind: &str, parts: usize| {
-            let views = list(&mut document, "bufferViews");
+            let views = list(document, "bufferViews");
             views.push(json!({"buffer": 0, "byteOffset": blob.len(), "byteLength": numbers.len() * 4}));
             let view = views.len() - 1;
             blob.extend(numbers.iter().flat_map(|n| n.to_le_bytes()));
-            let accessors = list(&mut document, "accessors");
+            let accessors = list(document, "accessors");
             accessors.push(json!({
                 "bufferView": view, "componentType": FLOAT, "count": numbers.len() / parts.max(1), "type": kind,
             }));
@@ -217,16 +285,13 @@ impl Exporter {
         };
         let input = add(&times, "SCALAR", 0);
         let (mut samplers, mut channels) = (Vec::new(), Vec::new());
-        for (joint, track) in self.joints.iter().zip(tracks) {
+        for ((joint, track), sized) in self.joints.iter().zip(tracks).zip(sized) {
             let places: Vec<f32> = track.iter().flat_map(|(p, ..)| p.as_vec3().to_array()).collect();
             let turns: Vec<f32> = track.iter().flat_map(|(_, q, _)| q.as_quat().to_array()).collect();
             // Every joint gets both tracks, so that a game never fills a missing one with another pose.
             let mut outputs = vec![("translation", add(&places, "VEC3", 3)), ("rotation", add(&turns, "VEC4", 4))];
             // The size is written only when it is not that of the model.
-            let own = (joint.parent.map_or(joint.above, |p| self.joints[p].rest).inverse() * joint.rest)
-                .to_scale_rotation_translation()
-                .0;
-            if track.iter().any(|(.., s)| s.distance(own) > 1e-5 * own.length()) {
+            if *sized {
                 let sizes: Vec<f32> = track.iter().flat_map(|(.., s)| s.as_vec3().to_array()).collect();
                 outputs.push(("scale", add(&sizes, "VEC3", 3)));
             }
@@ -244,8 +309,11 @@ impl Exporter {
             channels.push(json!({"sampler": samplers.len(), "target": {"node": node, "path": "weights"}}));
             samplers.push(json!({"input": input, "interpolation": "LINEAR", "output": add(&weights, "SCALAR", 1)}));
         }
-        document["animations"] = json!([{"name": name, "samplers": samplers, "channels": channels}]);
-        glb(&document, &blob)
+        let mut animation = json!({"name": take.name, "samplers": samplers, "channels": channels});
+        if !take.extras.is_null() {
+            animation["extras"] = take.extras.clone();
+        }
+        animation
     }
 }
 

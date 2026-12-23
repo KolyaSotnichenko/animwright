@@ -145,6 +145,7 @@ dependencies = [
  "aviato-agents",
  "aviato-autorig",
  "aviato-core",
+ "aviato-engines",
  "aviato-project",
  "aviato-sprites",
  "aviato-unreal",
@@ -172,6 +173,19 @@ dependencies = [
  "thiserror 2.0.23",
  "toml 0.9.12+spec-1.1.0",
  "toml_edit 0.25.22+spec-1.1.0",
+]
+
+[[package]]
+name = "aviato-engines"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "aviato-core",
+ "aviato-project",
+ "glam",
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -206,6 +220,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "aviato-core",
+ "aviato-engines",
  "aviato-project",
  "glam",
  "serde",
