@@ -2,6 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod adopt;
+mod agents;
 mod flat;
 mod session;
 
@@ -334,12 +335,17 @@ fn main() {
         }
         return;
     }
+    std::thread::spawn(agents::refresh);
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(App::default())
         .invoke_handler(tauri::generate_handler![
             start,
             program,
+            agents::agents,
+            agents::connect_agent,
+            agents::disconnect_agent,
+            agents::launch_agent,
             choose_folder,
             take_knight,
             choose_model,
