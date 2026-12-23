@@ -1,4 +1,5 @@
 import { $, fill, h, icon, sign, tool } from './dom.js';
+import * as agents from './agents.js';
 import * as character from './character.js';
 import { Flat } from './flat.js';
 import * as sprites from './sprites.js';
@@ -20,7 +21,7 @@ const S = {
   version: null, // null shows the file as it is now
   clip: null, before: null, beforeVersion: null, error: '', pictures: '',
   time: 0, playing: false, speed: 1, tool: 'look', side: 'over', follow: true, compare: false,
-  grid: false, cells: [], picked: null, rejecting: false, query: '', pending: null, cell: null, client: 'Claude Code',
+  grid: false, cells: [], picked: null, rejecting: false, query: '', pending: null, cell: null,
   mode: 'main', made: null, spriteError: '',
 };
 const kept = new Map(); // motion and pictures that were read already
@@ -591,32 +592,30 @@ function tests() {
 
 function first() {
   const go = (command) => async () => { if (await ask(command)) await refresh(); };
+  const place = h('div', { cls: 'agents' });
+  agentPanel(place).catch((error) => toast(String(error.text ?? error), true));
   fill($('first'), h('section', {},
     h('h1', {}, 'Перший рух за три кроки'),
-    h('h2', {}, 'Підключи агента'), h('p', {}, 'Aviato працює через твого кодингового агента.'), h('button', { type: 'button', cls: 'b', onclick: dialog }, 'Підключити'),
+    h('h2', {}, 'Підключи агента'), place,
     h('h2', {}, 'Обери персонажа'), h('p', {}, 'Візьми свою модель GLB, VRM чи FBX зі скелетом або готового лицаря.'),
     h('div', { cls: 'buttons' }, h('button', { type: 'button', cls: 'b p', onclick: () => addModel() }, 'Моя модель'), h('button', { type: 'button', cls: 'b', onclick: go('take_knight') }, 'Взяти лицаря'), h('button', { type: 'button', cls: 'b', onclick: go('choose_folder') }, 'Відкрити папку')),
-    h('h2', {}, 'Попроси рух'), h('p', {}, 'Запусти агента в тій самій папці й напиши: «Зроби лицарю удар ногою, влучання на кадрі 8». Тут одразу видно, як він ставить пози.')));
+    h('h2', {}, 'Попроси рух'), h('p', {}, 'Коли персонаж відкриється, натисни вгорі на назву агента, запусти його й напиши: «Зроби лицарю удар ногою, влучання на кадрі 8». Тут одразу видно, як він ставить пози.')));
   footer();
 }
 
+const agentPanel = (place) => agents.panel(place, {
+  open: Boolean(S.data), copy, connected: (name) => { localStorage.setItem('agent', name); header(); },
+});
+
 async function dialog() {
-  const program = await ask('program');
-  const clients = {
-    'Claude Code': ['Виконай у терміналі один раз:', `claude mcp add -s user aviato -- "${program}" mcp`],
-    Codex: ['Виконай у терміналі:', `codex mcp add aviato -- "${program}" mcp`],
-    Інший: ['Додай у налаштування MCP свого агента:', JSON.stringify({ mcpServers: { aviato: { command: program, args: ['mcp'] } } }, null, 2)],
-  };
-  const [text, code] = clients[S.client];
   const { agent, at } = S.data?.activity ?? {};
-  const close = () => { $('dialog').hidden = true; };
-  fill($('dialog'), h('section', { role: 'dialog', 'aria-label': 'Агент', 'aria-modal': true },
-    h('h1', { style: { fontSize: '18px' } }, 'Агент'),
-    at ? h('div', { cls: 'r' }, h('span', { cls: `dot${working() ? ' live' : ''}` }), h('span', { cls: 'grow' }, agent || 'Агент'), h('span', { cls: 'm' }, `останній крок ${ago(Date.now() - skew - at)}`)) : h('p', { cls: 'm' }, 'Жоден агент тут ще не працював.'),
-    h('h2', {}, 'Підключити'),
-    h('div', { cls: 'buttons', style: { marginBottom: '10px' } }, Object.keys(clients).map((name) => h('button', { type: 'button', cls: `b ${S.client === name ? 'lit' : ''}`, 'aria-pressed': S.client === name, onclick: () => { S.client = name; dialog(); } }, name))),
-    h('p', {}, text), h('pre', {}, code),
-    h('div', { cls: 'buttons', style: { justifyContent: 'flex-end', marginTop: '16px' } }, h('button', { type: 'button', cls: 'b', onclick: () => copy(code) }, 'Скопіювати'), h('button', { type: 'button', cls: 'b p', id: 'dialog-close', onclick: close }, 'Готово'))));
+  const place = h('div', { cls: 'agents' });
+  await agentPanel(place);
+  fill($('dialog'), h('section', { role: 'dialog', 'aria-label': 'Агенти', 'aria-modal': true },
+    h('h1', { style: { fontSize: '18px' } }, 'Агенти'),
+    at > 0 && h('p', { cls: 'm' }, `${agent || 'Агент'}: останній крок ${ago(Date.now() - skew - at)}`),
+    place,
+    h('div', { cls: 'buttons', style: { justifyContent: 'flex-end', marginTop: '16px' } }, h('button', { type: 'button', cls: 'b', id: 'dialog-close', onclick: () => { $('dialog').hidden = true; } }, 'Готово'))));
   $('dialog').hidden = false;
   $('dialog-close').focus();
 }

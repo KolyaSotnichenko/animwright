@@ -10,6 +10,7 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow.workspace = true
+aviato-agents = { path = "../agents" }
 aviato-core = { path = "../core" }
 glam.workspace = true
 aviato-project = { path = "../project" }
