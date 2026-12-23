@@ -2,6 +2,7 @@ use std::collections::HashMap;
 
 use glam::{DMat3, DVec3};
 
+use crate::base::{Layer, corrections};
 use crate::biped;
 use crate::clip::Clip;
 use crate::math::Curve;
@@ -56,12 +57,28 @@ pub fn solve(clip: &Clip, rig: &Rig) -> Motion {
             (channel.name.as_str(), (Curve::new(&keys, period), lag))
         })
         .collect();
+    let layer = Layer::of(clip, rig);
+    let fade = clip.base.as_ref().map_or(0.0, |b| b.fade);
+    let changes: HashMap<&str, Curve> = layer
+        .iter()
+        .flat_map(|layer| {
+            rig.channels.iter().filter_map(|channel| {
+                let name = channel.name.as_str();
+                Some((name, corrections(layer, name, &clip.channel_keys(channel), fade, last)?))
+            })
+        })
+        .collect();
     let frames = (0..=clip.frames)
         .map(|f| {
             let pose = |name: &str| {
                 let (curve, lag) = &curves[name];
                 let at = f as f64 - lag;
-                curve.at(if clip.looped { at.rem_euclid(last) } else { at.clamp(0.0, last) })
+                let at = if clip.looped { at.rem_euclid(last) } else { at.clamp(0.0, last) };
+                let Some(mut value) = layer.as_ref().and_then(|l| l.at(name, at)) else { return curve.at(at) };
+                if let Some(change) = changes.get(name) {
+                    value.iter_mut().zip(change.at(at)).for_each(|(v, c)| *v += c);
+                }
+                value
             };
             match rig.kind {
                 Kind::Biped => biped::solve_frame(&pose, rig),

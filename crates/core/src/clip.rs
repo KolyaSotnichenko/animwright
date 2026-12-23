@@ -3,7 +3,8 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use crate::rig::Rig;
+use crate::base::Base;
+use crate::rig::{Kind, Rig};
 use crate::{Error, Result};
 
 /// One thing that a pose can set. Which ones there are depends on the character.
@@ -80,6 +81,9 @@ pub struct Clip {
     /// The character stays in place while the ground moves, as in a run cycle.
     #[serde(default)]
     pub in_place: bool,
+    /// Recorded motion that the keys change.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<Base>,
     #[serde(default)]
     pub require: Require,
     /// Frames by which a channel trails the rest of the body.
@@ -128,10 +132,13 @@ fn default_fps() -> f64 {
 impl Clip {
     /// Reads a clip for a character. The error says what is wrong and in which file.
     pub fn load(path: &Path, rig: &Rig) -> Result<Self> {
-        let text = crate::read_text(path)?;
-        Self::parse(&text)
-            .and_then(|clip| clip.fits(rig).map(|()| clip))
-            .map_err(|e| Error::Invalid(format!("{}: {e}", path.display())))
+        let named = |e: Error| Error::Invalid(format!("{}: {e}", path.display()));
+        let mut clip = Self::parse(&crate::read_text(path)?).map_err(named)?;
+        clip.fits(rig).map_err(named)?;
+        if let Some(base) = &mut clip.base {
+            base.open(path).map_err(named)?;
+        }
+        Ok(clip)
     }
 
     /// Reads a clip without knowing whose it is. Call `fits` before solving it.
@@ -152,6 +159,9 @@ impl Clip {
         }
         if !(self.fps.is_finite() && self.fps > 0.0) {
             return invalid("fps must be above 0".into());
+        }
+        if let Some(base) = &self.base {
+            base.validate()?;
         }
         if self.keys.is_empty() {
             return invalid("the clip has no [[key]]".into());
@@ -206,6 +216,16 @@ impl Clip {
                 known.join(", ")
             )));
         }
+        if let Some(base) = &self.base {
+            if rig.kind != Kind::Biped {
+                return Err(Error::Invalid(
+                    "base: recordings of people only fit characters with two legs and two arms".into(),
+                ));
+            }
+            for name in &base.skip {
+                rig.channel(name).ok_or_else(|| unknown_channel("base: skip", name, rig))?;
+            }
+        }
         for (name, pose) in &self.pose {
             fits(&format!("pose \"{name}\""), pose, rig)?;
         }
@@ -233,6 +253,7 @@ impl Clip {
 
     /// Keys of one channel, with the named pose and its overrides merged. A named pose is a whole
     /// pose: a channel that it leaves out is at its default there, not on the way between other keys.
+    /// Over a recording it is what the pose changes, and the rest stays as recorded.
     pub fn channel_keys(&self, channel: &Channel) -> Vec<(f64, Vec<f64>)> {
         self.keys
             .iter()
@@ -241,8 +262,11 @@ impl Clip {
                     return Some((key.frame, value.to_vec()));
                 }
                 let pose = &self.pose[key.pose.as_ref()?];
-                let value = pose.get(&channel.name).map_or_else(|| channel.default.clone(), Value::to_vec);
-                Some((key.frame, value))
+                match pose.get(&channel.name) {
+                    Some(value) => Some((key.frame, value.to_vec())),
+                    None if self.base.is_some() => None,
+                    None => Some((key.frame, channel.default.clone())),
+                }
             })
             .collect()
     }

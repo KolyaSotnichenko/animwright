@@ -343,7 +343,7 @@ pub(crate) fn solve_frame(pose: &dyn Fn(&str) -> Vec<f64>, rig: &Rig) -> Frame {
         let target = root + chest.turn * direction * pose(&format!("reach_{s}"))[0] * (a + b);
         // The elbow hint is given for a hanging arm and travels with the arm, so
         // the elbow never flips when the arm passes through the hint.
-        let hanging = DVec3::new(side.sign() * 0.5, -0.1, -1.0).normalize();
+        let hanging = hanging(side);
         let hint = authored(&pose(&format!("elbow_{s}")));
         let pole = chest.turn * (swing(hanging, direction) * (hint - hanging * hint.dot(hanging)));
         let limb = two_bone(root, target, a, b, pole);
@@ -370,14 +370,9 @@ pub(crate) fn solve_frame(pose: &dyn Fn(&str) -> Vec<f64>, rig: &Rig) -> Frame {
         let (a, b) = (rig.length(upper, lower), rig.length(lower, foot));
         let foot_turn = pose(&format!("foot_{s}_turn"));
         let yaw = DMat3::from_rotation_z(foot_turn[1].to_radians());
-        let heel_up = DMat3::from_rotation_x(foot_turn[0].max(0.0).to_radians());
-        let toes_up = DMat3::from_rotation_x(foot_turn[0].min(0.0).to_radians());
-        // The foot rolls over the ball or over the heel, both on the ground.
+        let [heel_up, toes_up] = roll(foot_turn[0]);
         let ground = rest(foot) * DVec3::new(1.0, 1.0, 0.0);
-        let ball = rest(toes) - ground;
-        let heel = DVec3::new(0.0, (rest(foot).y - rest(toes).y) * 0.78, 0.0);
-        let ankle = ball + heel_up * (DVec3::Z * rest(foot).z - ball);
-        let ankle = heel + toes_up * (ankle - heel);
+        let ankle = ankle(rig, side, foot_turn[0]);
         let target = ground + authored(&pose(&format!("foot_{s}"))) + yaw * ankle;
         let half_yaw = DMat3::from_rotation_z(((pose("hips_turn")[1] + foot_turn[1]) / 2.0).to_radians());
         let hint = half_yaw * authored(&pose(&format!("knee_{s}"))) * DVec3::new(1.0, 1.0, 0.0);
@@ -393,6 +388,27 @@ pub(crate) fn solve_frame(pose: &dyn Fn(&str) -> Vec<f64>, rig: &Rig) -> Frame {
         bones.insert(toes, Placed { position: attach(&foot_placed, foot, toes), turn: yaw * toes_up });
     }
     Frame { bones, weapon_tip, foot_missed_by }
+}
+
+/// Direction of an arm that hangs down. Elbow directions are given for it.
+pub(crate) fn hanging(side: Side) -> DVec3 {
+    DVec3::new(side.sign() * 0.5, -0.1, -1.0).normalize()
+}
+
+/// Turns of a foot for a lifted heel and for lifted toes, of which one is always none.
+fn roll(pitch: f64) -> [DMat3; 2] {
+    [pitch.max(0.0), pitch.min(0.0)].map(|angle| DMat3::from_rotation_x(angle.to_radians()))
+}
+
+/// Place of the ankle above the point under it at rest, when the foot rolls over the ball or over
+/// the heel, both on the ground.
+pub(crate) fn ankle(rig: &Rig, side: Side, pitch: f64) -> DVec3 {
+    let (foot, toes) = (rig.joints[&Bone::Foot(side)], rig.joints[&Bone::Toes(side)]);
+    let [heel_up, toes_up] = roll(pitch);
+    let ball = toes - foot * DVec3::new(1.0, 1.0, 0.0);
+    let heel = DVec3::new(0.0, (foot.y - toes.y) * 0.78, 0.0);
+    let ankle = ball + heel_up * (DVec3::Z * foot.z - ball);
+    heel + toes_up * (ankle - heel)
 }
 
 /// Turns of both limb bones, sharing one hinge so neither twists on its own.
