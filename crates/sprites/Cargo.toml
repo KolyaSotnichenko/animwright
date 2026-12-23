@@ -1,0 +1,19 @@
+[package]
+name = "aviato-sprites"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+aviato-core = { path = "../core" }
+aviato-view = { path = "../view" }
+glam.workspace = true
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+rayon.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+
+[dev-dependencies]
+tempfile = "3"
