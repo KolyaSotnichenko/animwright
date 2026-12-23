@@ -28,7 +28,7 @@ const app = {
   offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
   isAccessibleForFree: true, license: 'https://www.gnu.org/licenses/gpl-3.0.html',
   downloadUrl: `${url}/#download`, image: `${url}/social.jpg`, sameAs: [REPO],
-  featureList: ['3D character animation', 'Creature and object animation', 'Sprite sheets from 3D clips', 'Skeletons for models without one', 'Export to Unreal Engine 5.8', 'MCP server for coding agents'],
+  featureList: ['3D character animation', 'Creature and object animation', 'Sprite sheets from 3D clips', 'Skeletons for models without one', 'Export to Unreal Engine 5.8', 'Export to Godot 4', 'MCP server for coding agents'],
 };
 
 const questions = (html) => [...html.matchAll(/<summary>(.*?)<\/summary>\s*<p>([^]*?)<\/p>/g)].map(([, q, a]) => ({

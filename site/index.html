@@ -119,8 +119,8 @@ weapon is fastest at frame 11</pre>
     <dl>
       <div><dt>Unreal Engine 5.8</dt><dd>An import script makes the skeletal mesh, the sequences and montages, and notifies for hits and steps.</dd><dd class="state">Tested</dd></div>
       <div><dt>Sprite sheets</dt><dd>PNG and JSON for any engine that reads TexturePacker sheets.</dd><dd class="state">Works now</dd></div>
-      <div class="later"><dt>Godot</dt><dd>Export is being built.</dd><dd class="state">In progress</dd></div>
-      <div class="later"><dt>Unity</dt><dd>Export is being built.</dd><dd class="state">In progress</dd></div>
+      <div><dt>Godot 4</dt><dd>One GLB with every clip, and a signal for hits and steps.</dd><dd class="state">Tested in 4.7</dd></div>
+      <div class="later"><dt>Unity 6</dt><dd>The same GLB, and a script that makes an Animator Controller and a prefab.</dd><dd class="state">Untested</dd></div>
     </dl>
   </section>
 
@@ -149,7 +149,7 @@ weapon is fastest at frame 11</pre>
     <h2>Questions</h2>
     <div>
       <details><summary>Can Claude Code make game animations?</summary><p>Yes, if it has a tool that shows it the result. %VITE_NAME% gives Claude Code a text format for poses, pictures of the motion and measurements such as sliding feet or a late hit. The agent writes a clip, looks at it and corrects it. Codex, Cursor, Gemini CLI and VS Code can do the same.</p></details>
-      <details><summary>Does it work with Unreal Engine, Unity and Godot?</summary><p>Export to Unreal Engine 5.8 works and has been tested. Exports for Unity and Godot are being built. Sprite sheets with a JSON in TexturePacker's format work in any engine that reads them.</p></details>
+      <details><summary>Does it work with Unreal Engine, Unity and Godot?</summary><p>Export to Unreal Engine 5.8 works and has been tested. Export to Godot 4 has been tested in 4.7. There is an export for Unity 6 too, but it has not been run in the editor yet. Sprite sheets with a JSON in TexturePacker's format work in any engine that reads them.</p></details>
       <details><summary>How is this different from text-to-motion AI?</summary><p>A text-to-motion model gives you a finished recording. Here the agent writes a short file of named poses on frames, so you can read it, compare two versions and change one pose without touching the rest. The hit lands on the frame you asked for, because the file says so and the tool checks it.</p></details>
       <details><summary>Do I need a graphics card?</summary><p>No. There is no motion model inside, and the engine solves the joints on the processor. Your agent does the thinking, so you need access to one.</p></details>
       <details><summary>Which models can I use?</summary><p>GLB, VRM and FBX files with a skeleton. A GLB without a skeleton can be given one. People, animals and other creatures, vehicles, weapons and other objects with moving parts all work.</p></details>
@@ -162,7 +162,6 @@ weapon is fastest at frame 11</pre>
     <div class="wrap">
       <h2>Download %VITE_NAME%</h2>
       <p class="fine" data-release>For Mac, Windows and Linux. Free, GPL-3.0.</p>
-      <p class="fine" data-old-name>The app was called Aviato until now, and version 0.1.0 still has that name.</p>
       <ul class="systems">
         <li data-system="mac">
           <h3>Mac</h3>
