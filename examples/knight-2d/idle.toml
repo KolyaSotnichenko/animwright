@@ -1,0 +1,40 @@
+name = "idle"
+frames = 32
+fps = 24
+loop = true
+
+[lag]
+head = 2
+lower_arm_r = 2
+lower_arm_l = 2
+hand_r = 3
+
+[pose.low]
+body = { turn = 3, move = [0, -5] }
+head = -2
+upper_arm_r = 12
+lower_arm_r = -30
+hand_r = 6
+upper_arm_l = -14
+lower_arm_l = -34
+leg_r = [-14, 0]
+leg_l = [14, 0]
+
+[pose.high]
+body = { turn = 1, move = [0, -1] }
+head = 0
+upper_arm_r = 8
+lower_arm_r = -26
+hand_r = 2
+upper_arm_l = -10
+lower_arm_l = -30
+leg_r = [-14, 0]
+leg_l = [14, 0]
+
+[[key]]
+frame = 0
+pose = "low"
+
+[[key]]
+frame = 16
+pose = "high"

@@ -87,6 +87,34 @@ struct VaryInput {
     seed: Option<u64>,
 }
 
+#[derive(Deserialize, schemars::JsonSchema)]
+struct SpritesInput {
+    /// Path to the character.toml.
+    character: PathBuf,
+    /// Path to the clip.
+    clip: PathBuf,
+    /// Folder for the PNG and the JSON. The folder `sprites` beside the character if left out.
+    out: Option<PathBuf>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct AlignInput {
+    /// Path to the TOML file that says which pictures to put in line.
+    job: PathBuf,
+    /// Folder for the PNG and the JSON. The folder `sprites` beside the job if left out.
+    out: Option<PathBuf>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct CutInput {
+    /// Path to the character.toml beside the 3D model.
+    character: PathBuf,
+    /// New folder for the 2D character.
+    out: PathBuf,
+    /// Height of the standing character in pixels. 256 if left out.
+    height: Option<u32>,
+}
+
 #[derive(Clone)]
 struct Server {
     tool_router: ToolRouter<Self>,
@@ -104,7 +132,7 @@ impl Server {
 
     #[tool(description = "Show the bones and sizes of a character.", annotations(read_only_hint = true))]
     async fn rig(&self, Parameters(input): Parameters<RigInput>) -> CallToolResult {
-        run(move || Ok(vec![ContentBlock::text(work::describe_rig(&work::load_rig(&input.character)?))])).await
+        run(move || Ok(vec![ContentBlock::text(work::Figure::load(&input.character)?.describe())])).await
     }
 
     #[tool(
@@ -120,9 +148,7 @@ impl Server {
         run(move || {
             let note = input.note.unwrap_or_default();
             let place = place(&input.character, &input.clip);
-            let rig = work::load_rig(&input.character)?;
-            let look = work::look(
-                &rig,
+            let look = work::Figure::load(&input.character)?.look(
                 &input.clip,
                 input.before.as_deref(),
                 work::side(input.side.as_deref())?,
@@ -152,12 +178,8 @@ impl Server {
     )]
     async fn check(&self, Parameters(input): Parameters<CheckInput>) -> CallToolResult {
         run(move || {
-            let rig = work::load_rig(&input.character)?;
-            let mut reports = Vec::new();
-            for path in &input.clips {
-                let (clip, report) = work::check_clip(&rig, path)?;
-                reports.push(work::describe_report(&clip, &rig, &report));
-            }
+            let figure = work::Figure::load(&input.character)?;
+            let reports = input.clips.iter().map(|path| Ok(figure.check(path)?.text)).collect::<Result<Vec<_>>>()?;
             Ok(vec![ContentBlock::text(reports.join("\n"))])
         })
         .await
@@ -230,6 +252,52 @@ impl Server {
             project.report_activity(&agent, "close_mark", Some(mark.clip), &input.answer)?;
             let left = project.marks()?.iter().filter(|m| m.answer.is_none()).count();
             Ok(vec![ContentBlock::text(format!("closed, {left} left"))])
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Turn a finished clip into sprites for a 2D game: a 3D clip from up to 8 directions, or a clip of a character made of parts. Writes a PNG atlas and a JSON, and shows every frame. Size, frames, directions, tilt and pixel style are in sprites.toml beside the character, see `guide`.",
+        annotations(read_only_hint = false, destructive_hint = false)
+    )]
+    async fn sprites(
+        &self,
+        Parameters(input): Parameters<SpritesInput>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        let agent = agent(&context);
+        run(move || {
+            let made = work::sprites(&input.character, &input.clip, input.out.as_deref())?;
+            let mut text = made.report;
+            if let Some((project, clip)) = place(&input.character, &input.clip) {
+                project.report_activity(&agent, "sprites", Some(clip.clone()), "")?;
+                text.push_str(&reminder(&project, &clip)?);
+            }
+            Ok(vec![picture(&made.sheet)?, ContentBlock::text(text)])
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Put ready-made sprites in line, so that the character does not tremble: drawn or generated frames, or a sheet of them. Needs a small job file, see `guide`. Writes a PNG atlas and a JSON, and shows all frames over each other before and after.",
+        annotations(read_only_hint = false, destructive_hint = false)
+    )]
+    async fn align(&self, Parameters(input): Parameters<AlignInput>) -> CallToolResult {
+        run(move || {
+            let made = work::align_sprites(&input.job, input.out.as_deref())?;
+            Ok(vec![picture(&made.sheet)?, ContentBlock::text(made.report)])
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Make a 2D character of separate parts from a two-legged 3D model: a PNG for each part and a character.toml, ready for `look`.",
+        annotations(read_only_hint = false, destructive_hint = false)
+    )]
+    async fn cut(&self, Parameters(input): Parameters<CutInput>) -> CallToolResult {
+        run(move || {
+            let made = work::cut_parts(&input.character, &input.out, input.height.unwrap_or(256))?;
+            Ok(vec![ContentBlock::text(made)])
         })
         .await
     }
