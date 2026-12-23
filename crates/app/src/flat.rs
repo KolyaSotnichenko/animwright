@@ -3,13 +3,10 @@
 use aviato_sprites::parts::{Measured, PuppetFrame};
 use aviato_sprites::{Puppet, PuppetClip, PuppetReport};
 use glam::DVec2;
-use image::{Rgb, RgbImage};
+use image::RgbaImage;
 use serde_json::{Map, Value, json};
 
 use crate::session::picture;
-
-/// Behind the figure in small pictures, the same as behind a 3D model.
-const PAPER: [u8; 3] = [204, 212, 222];
 
 /// Everything that does not move: the pictures and what hangs on what.
 pub fn model(puppet: &Puppet) -> anyhow::Result<Value> {
@@ -100,22 +97,15 @@ pub fn checks(clip: &PuppetClip, report: &PuppetReport) -> Vec<Value> {
 }
 
 /// Draws some frames side by side.
-pub fn strip(puppet: &Puppet, clip: &PuppetClip, frames: &[usize], size: u32, strip: &mut RgbImage) {
+pub fn strip(puppet: &Puppet, clip: &PuppetClip, frames: &[usize], size: u32, strip: &mut RgbaImage) {
     let motion = puppet.solve(clip);
     let [left, right, up, down] = puppet.reach_of(&motion.iter().collect::<Vec<_>>());
     let room = f64::from(size) * 0.92;
     let scale = (room / (left + right).max(1.0)).min(room / (up + down).max(1.0));
     let middle = f64::from(size) / 2.0;
     let pivot = DVec2::new(middle + (left - right) / 2.0 * scale, middle + (up - down) / 2.0 * scale);
-    strip.pixels_mut().for_each(|p| *p = Rgb(PAPER));
     for (i, frame) in frames.iter().enumerate() {
         let cell = puppet.draw(&motion[(*frame).min(motion.len() - 1)], size, pivot, scale, false);
-        for (x, y, pixel) in cell.enumerate_pixels() {
-            let alpha = f64::from(pixel[3]) / 255.0;
-            let under = strip.get_pixel_mut(i as u32 * size + x, y);
-            for c in 0..3 {
-                under[c] = (f64::from(pixel[c]) * alpha + f64::from(under[c]) * (1.0 - alpha)).round() as u8;
-            }
-        }
+        image::imageops::replace(strip, &cell, i64::from(i as u32 * size), 0);
     }
 }

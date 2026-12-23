@@ -8,9 +8,10 @@ use std::time::SystemTime;
 use anyhow::{Context, Result};
 use aviato_cli::work::Figure;
 use aviato_core::check::{Kind, strike_path};
-use aviato_core::{Bone, Clip, Motion, Report, Rig, check, solve};
+use aviato_core::own::Player;
+use aviato_core::{Bone, Character, Clip, Motion, Report, Rig, check, solve};
 use aviato_project::{Author, Project, Version};
-use aviato_sprites::Settings;
+use aviato_sprites::{Atlas, Settings, bake};
 use aviato_view::{Renderer, View};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -23,7 +24,18 @@ use crate::flat;
 pub struct Session {
     pub project: Project,
     figure: Figure,
+    /// Plays the animations that the model came with.
+    player: Option<Player>,
     character: SystemTime,
+}
+
+/// Clips with such names are animations of the model file.
+const OWN: &str = "own:";
+
+/// None for a character of parts, whose file has another form.
+fn player(project: &Project) -> Option<Player> {
+    let character = Character::read(&project.character()).ok()?;
+    Player::new(&std::fs::read(project.root().join(&character.model)).ok()?, &character).ok()
 }
 
 impl Session {
@@ -31,7 +43,8 @@ impl Session {
         let project = Project::open(root)?;
         let figure = Figure::load(&project.character())?;
         let character = changed(&project.character());
-        Ok(Self { project, figure, character })
+        let player = player(&project);
+        Ok(Self { project, figure, player, character })
     }
 
     /// Reads the model again if `character.toml` changed. Returns whether it did.
@@ -42,6 +55,7 @@ impl Session {
         }
         self.character = now;
         self.figure = Figure::load(&self.project.character())?;
+        self.player = player(&self.project);
         Ok(true)
     }
 
@@ -71,8 +85,11 @@ impl Session {
             "root": project.root(),
             "name": project.root().file_name().map(|n| n.to_string_lossy()),
             "flat": matches!(self.figure, Figure::Flat(_)),
+            // A character of parts has a file of another form.
+            "kind": Character::read(&project.character()).ok().map(|c| c.kind),
             "sprites": Settings::load(project.root()).map_or_else(|e| json!({ "error": format!("{e:#}") }), |s| json!(s)),
             "clips": clips,
+            "own": self.player.iter().flat_map(Player::list).map(|o| json!({ "id": format!("{OWN}{}", o.name), "name": o.name })).collect::<Vec<_>>(),
             "marks": marks,
             "taste": project.taste()?,
             "activity": project.activity()?,
@@ -100,7 +117,30 @@ impl Session {
 
     /// One clip with its motion. Without a version it is the file as it is now.
     pub fn clip(&self, id: &str, version: Option<u32>) -> Result<Value> {
+        if let Some((rig, clip, motion)) = self.own(id)? {
+            return Ok(json!({
+                "name": clip.name, "frames": clip.frames, "fps": clip.fps, "loop": clip.looped, "keys": [], "rows": [],
+                "contacts": {}, "checks": [], "fastest": null, "motion": placements(rig, &motion), "striker": "weapon",
+                "tip": motion.frames.iter().filter_map(|f| f.weapon_tip).map(|p| p.as_vec3().to_array()).collect::<Vec<_>>(),
+            }));
+        }
         self.clip_at(&self.file(id, version)?)
+    }
+
+    /// An animation of the model file, if `id` names one.
+    fn own(&self, id: &str) -> Result<Option<(&Rig, Clip, Motion)>> {
+        let (Some(name), Figure::Solid(rig), Some(player)) = (id.strip_prefix(OWN), &self.figure, &self.player) else {
+            return Ok(None);
+        };
+        let (clip, motion) = player.clip(rig, name)?;
+        Ok(Some((rig, clip, motion)))
+    }
+
+    fn atlas(&self, id: &str, version: Option<u32>, settings: &Settings) -> Result<Atlas> {
+        match self.own(id)? {
+            Some((rig, clip, motion)) => bake(rig, &clip, &motion, settings),
+            None => self.figure.sprites(&self.file(id, version)?, settings),
+        }
     }
 
     fn file(&self, id: &str, version: Option<u32>) -> Result<PathBuf> {
@@ -112,7 +152,7 @@ impl Session {
 
     /// The clip as sprites: the atlas as a picture, and where everything is in it.
     pub fn sprites(&self, id: &str, version: Option<u32>, settings: &Settings) -> Result<Value> {
-        let atlas = self.figure.sprites(&self.file(id, version)?, settings)?;
+        let atlas = self.atlas(id, version, settings)?;
         Ok(json!({
             "image": picture(&atlas.image()?)?,
             "data": atlas.data("")?,
@@ -124,7 +164,7 @@ impl Session {
     /// Writes the atlas beside the character. Returns the picture's place.
     pub fn save_sprites(&self, id: &str, version: Option<u32>) -> Result<PathBuf> {
         let root = self.project.root();
-        let atlas = self.figure.sprites(&self.file(id, version)?, &Settings::load(root)?)?;
+        let atlas = self.atlas(id, version, &Settings::load(root)?)?;
         Ok(atlas.save(&root.join("sprites"))?.image)
     }
 
@@ -237,26 +277,48 @@ impl Session {
         Ok(block(&header, &numbers))
     }
 
-    /// Small pictures of some frames, side by side in one JPEG.
+    /// Small pictures of some frames, side by side.
     pub fn strip(&self, id: &str, version: Option<u32>, frames: &[usize], size: usize) -> Result<String> {
-        let path = self.file(id, version)?;
-        let mut strip = image::RgbImage::new((size * frames.len().max(1)) as u32, size as u32);
-        let rig = match &self.figure {
-            Figure::Solid(rig) => rig,
-            Figure::Flat(puppet) => {
-                flat::strip(puppet, &puppet.clip(&path)?, frames, size as u32, &mut strip);
-                return jpeg(&strip);
+        let mut strip = image::RgbaImage::new((size * frames.len().max(1)) as u32, size as u32);
+        let (rig, mut motion) = match (self.own(id)?, &self.figure) {
+            (Some((rig, _, motion)), _) => (rig, motion),
+            (None, Figure::Solid(rig)) => (&**rig, solve(&Clip::load(&self.file(id, version)?, rig)?, rig)),
+            (None, Figure::Flat(puppet)) => {
+                let clip = puppet.clip(&self.file(id, version)?)?;
+                flat::strip(puppet, &clip, frames, size as u32, &mut strip);
+                return picture(&strip);
             }
         };
-        let motion = solve(&Clip::load(&path, rig)?, rig);
+        // Only what is shown decides the size, so that small pictures stay readable.
+        motion.frames = frames.iter().map(|i| motion.frames[(*i).min(motion.frames.len() - 1)].clone()).collect();
         let renderer = Renderer::new(rig)?;
         let framing = renderer.framing(View::ThreeQuarter, &[&motion]);
-        for (i, frame) in frames.iter().enumerate() {
-            let frame = &motion.frames[(*frame).min(motion.frames.len() - 1)];
-            let cell = renderer.draw(&framing, frame, None, size);
+        for (i, frame) in motion.frames.iter().enumerate() {
+            let cell = renderer.cutout(&framing, frame, size as u32, false, None);
             image::imageops::replace(&mut strip, &cell, (i * size) as i64, 0);
         }
-        jpeg(&strip)
+        picture(&strip)
+    }
+
+    /// A small picture for the list of characters.
+    pub fn portrait(&self) -> Result<String> {
+        const SIZE: usize = 80;
+        let first = self.project.clips()?.into_iter().find_map(|id| self.strip(&id, None, &[0], SIZE).ok());
+        match (&self.figure, first) {
+            (_, Some(picture)) => Ok(picture),
+            (Figure::Solid(rig), None) => {
+                let motion = Motion::at_rest(rig);
+                let renderer = Renderer::new(rig)?;
+                picture(&renderer.cutout(
+                    &renderer.framing(View::ThreeQuarter, &[&motion]),
+                    &motion.frames[0],
+                    SIZE as u32,
+                    false,
+                    None,
+                ))
+            }
+            (Figure::Flat(_), None) => Ok(String::new()),
+        }
     }
 
     pub fn use_variant(&self, id: &str, index: usize) -> Result<u32> {
@@ -299,7 +361,7 @@ fn block(header: &Value, numbers: &[f32]) -> Vec<u8> {
     out
 }
 
-fn jpeg(image: &image::RgbImage) -> Result<String> {
+pub fn jpeg(image: &image::RgbImage) -> Result<String> {
     let mut bytes = Cursor::new(Vec::new());
     JpegEncoder::new_with_quality(&mut bytes, 88).encode_image(image)?;
     Ok(format!("data:image/jpeg;base64,{}", STANDARD.encode(bytes.into_inner())))
@@ -421,7 +483,7 @@ mod tests {
         let clip = session.clip("attack.toml", None).unwrap();
         assert_eq!(clip["motion"].as_array().unwrap().len(), clip["frames"].as_u64().unwrap() as usize + 1);
         assert!(session.model().unwrap().len() > 1000);
-        assert!(session.strip("attack.toml", None, &[0, 11], 80).unwrap().starts_with("data:image/jpeg"));
+        assert!(session.strip("attack.toml", None, &[0, 11], 80).unwrap().starts_with("data:image/png"));
         let sprites = session.sprites("attack.toml", None, &Settings::default()).unwrap();
         assert_eq!(sprites["data"]["animations"].as_array().unwrap().len(), 1);
         assert!(session.save_sprites("attack.toml", None).unwrap().is_file());

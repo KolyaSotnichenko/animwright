@@ -37,7 +37,7 @@ aviato: check game animations written as text
                                                    make a 2D character of parts from a 3D model
   aviato carry <character.toml> <other/character.toml>
                                                    take all clips to another character and check them there
-  aviato guide                                     how to write a clip, for agents
+  aviato guide [<topic>]                           how to write a clip, for agents; it lists its topics
   aviato connect [claude|codex|cursor|gemini|vscode]
                                                    make agents start this program and know the guide; all that are
                                                    found on this computer, or only the one named
@@ -102,18 +102,17 @@ fn run() -> Result<bool> {
     let paths: Vec<PathBuf> = args.iter().skip(1).map(PathBuf::from).collect();
     match (args.first().map(String::as_str), paths.as_slice()) {
         (None | Some("help" | "--help" | "-h"), _) => println!("{HELP}"),
-        (Some("guide"), []) => println!("{}", work::guide()),
+        (Some("guide"), []) => println!("{}", work::guide(None)?),
+        (Some("guide"), [topic]) => println!("{}", work::guide(topic.to_str())?),
         (Some("mcp"), []) => mcp::serve()?,
         (Some("connect"), []) => connect(None)?,
         (Some("connect"), [_]) => connect(Some(&args[1]))?,
         (Some("disconnect"), [_]) => computer()?.disconnect(Kind::named(&args[1])?)?,
-        (Some("rig"), [character]) => println!("{}", Figure::load(character)?.describe()),
+        (Some("rig"), [character]) => println!("{}", work::describe(character)?),
         (Some("check"), [character, clips @ ..]) if !clips.is_empty() => {
             return check_all(&Figure::load(character)?, clips, json);
         }
-        (Some("look"), [character, clip, out]) => {
-            look(&Figure::load(character)?, clip, out, before.as_deref(), side, zoom, &frames)?
-        }
+        (Some("look"), [character, clip, out]) => look(character, clip, out, before.as_deref(), side, zoom, &frames)?,
         (Some("vary"), [character, clip, out]) => {
             return vary(&Figure::load(character)?, clip, out, count as usize, keep as usize, seed);
         }
@@ -200,7 +199,7 @@ fn check_all(figure: &Figure, clips: &[PathBuf], as_json: bool) -> Result<bool> 
 }
 
 fn look(
-    figure: &Figure,
+    character: &Path,
     clip: &Path,
     out: &Path,
     before: Option<&Path>,
@@ -208,7 +207,7 @@ fn look(
     zoom: Option<Zoom>,
     frames: &[usize],
 ) -> Result<()> {
-    let look = figure.look(clip, before, side, zoom, frames)?;
+    let look = work::look_at(character, clip, before, side, zoom, frames)?;
     look.sheet.save(out).with_context(|| format!("cannot write {}", out.display()))?;
     println!("{}\n{}", look.report, out.display());
     Ok(())

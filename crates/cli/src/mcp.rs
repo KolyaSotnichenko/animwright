@@ -18,9 +18,15 @@ use crate::{body, work};
 
 const INSTRUCTIONS: &str = "Aviato turns poses written in a TOML file into a game animation. \
 Edit the clip file yourself, then call `look` after every change: it returns pictures of the motion and its problems. \
-Call `guide` before writing or changing a clip, and `feedback` to read what the person wants. \
+Before writing or changing a clip, call `guide`, unless you have already read the skill named aviato: it is the same text. Call `feedback` to read what the person wants. \
 A model without a skeleton needs `joints` and `bind` first. \
 The person may be watching in the Aviato window, so say in `note` what you saw and changed. Paths may be relative to the folder the server was started in.";
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct GuideInput {
+    /// Part of the guide: "moves", "creatures", "objects", "details", "autorig", "unreal", "sprites", "parts" or "align". The main part, which says when to read the others, if left out.
+    topic: Option<String>,
+}
 
 #[derive(Deserialize, schemars::JsonSchema)]
 struct RigInput {
@@ -179,11 +185,11 @@ struct Server {
 #[tool_router]
 impl Server {
     #[tool(
-        description = "How to make a good clip: order of work, file format, all channels, common mistakes. Read it first.",
+        description = "How to make a good clip: order of work, file format, all channels, common mistakes. Read it first, unless you have read the aviato skill. With `topic`, one part in detail, such as recipes for moves.",
         annotations(read_only_hint = true)
     )]
-    async fn guide(&self) -> String {
-        work::guide().to_owned()
+    async fn guide(&self, Parameters(input): Parameters<GuideInput>) -> CallToolResult {
+        run(move || Ok(vec![ContentBlock::text(work::guide(input.topic.as_deref())?)])).await
     }
 
     #[tool(
@@ -191,7 +197,7 @@ impl Server {
         annotations(read_only_hint = true)
     )]
     async fn rig(&self, Parameters(input): Parameters<RigInput>) -> CallToolResult {
-        run(move || Ok(vec![ContentBlock::text(work::Figure::load(&input.character)?.describe())])).await
+        run(move || Ok(vec![ContentBlock::text(work::describe(&input.character)?)])).await
     }
 
     #[tool(
@@ -227,7 +233,8 @@ impl Server {
         run(move || {
             let note = input.note.unwrap_or_default();
             let place = place(&input.character, &input.clip);
-            let look = work::Figure::load(&input.character)?.look(
+            let look = work::look_at(
+                &input.character,
                 &input.clip,
                 input.before.as_deref(),
                 work::side(input.side.as_deref())?,

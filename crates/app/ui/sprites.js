@@ -47,8 +47,10 @@ export function draw(canvas, made, time, fps) {
     // Whole steps keep every pixel the same size.
     const scale = crisp && room >= 1 ? Math.floor(room) : room;
     const [dw, dh] = [fw * scale, fh * scale];
+    // The outer ones touch the edge, so that no feet are cut off.
+    const across = (i, count, all, own) => Math.round(count > 1 && own * count > all ? (i * (all - own)) / (count - 1) : (i + 0.5) * (all / count) - own / 2);
     pen.imageSmoothingEnabled = !crisp;
-    pen.drawImage(made.sheet, x, y, fw, fh, Math.round((column + 0.5) * cw - dw / 2), Math.round((row + 0.5) * ch - dh / 2), dw, dh);
+    pen.drawImage(made.sheet, x, y, fw, fh, across(column, columns, canvas.width, dw), across(row, rows, canvas.height, dh), dw, dh);
   });
 }
 

@@ -55,6 +55,8 @@ cargo run --release -- align walk.align.toml
 
 Download the app from [the latest release](https://github.com/KolyaSotnichenko/aviato/releases/latest). It opens with the coding agents found on the computer and a button to connect each: Claude Code, Codex, Cursor, Gemini CLI and VS Code. When a character is open, agents that live in a terminal can be started from the same list.
 
+When a new version is released, a button appears in the header. One click downloads it, checks its signature, installs it and starts the app again. Connected agents get the new guide by themselves. An app built from source is not updated.
+
 ## Connect an agent
 
 The button writes only what belongs to Aviato and leaves the rest of the agent's settings as they are:
@@ -65,7 +67,7 @@ The button writes only what belongs to Aviato and leaves the rest of the agent's
 
 Without the window, install the command with `cargo install --path crates/cli` and run `aviato connect`, or `aviato connect codex` for only one. `aviato disconnect codex` undoes it. For any other agent, the server is started with `aviato mcp`; give it the full path of the program.
 
-The agent gets fifteen tools: `guide`, `rig`, `joints`, `bind`, `look`, `check`, `vary`, `sprites`, `align`, `cut`, `feedback`, `close_mark`, `unreal`, `unreal_sprites` and `imported`. `joints`, `bind`, `look`, `vary`, `sprites` and `align` return pictures in the answer. `skills/aviato` holds the same guide as a skill, for agents that work through the command line; `aviato guide` prints it.
+The agent gets fifteen tools: `guide`, `rig`, `joints`, `bind`, `look`, `check`, `vary`, `sprites`, `align`, `cut`, `feedback`, `close_mark`, `unreal`, `unreal_sprites` and `imported`. `joints`, `bind`, `look`, `vary`, `sprites` and `align` return pictures in the answer. `skills/aviato` holds the same guide as a skill, with details in `references`; `aviato guide` and `aviato guide <topic>` print them.
 
 ## The window
 
@@ -133,6 +135,10 @@ The body, the fingers and the face are posed. Capes, skirts and hair are not: `[
 A clip is a TOML file: named poses, and keys that place them in time. A key can change some channels of its pose under `[key.set]`. Directions are `[left, forward, up]`, turns are `[pitch forward, yaw left, roll left]` in degrees. `aviato guide` explains every channel. `[require]` holds what must stay true after every edit, such as `hit_frame`.
 
 `cargo test` compares the engine with the joints of the trial clips.
+
+## Releasing
+
+Set the version in `Cargo.toml`, merge it, and run the Release workflow on `main`. It signs the updates with the key in the repository secret `TAURI_SIGNING_PRIVATE_KEY`. Its public half is in `crates/app/tauri.conf.json`; an installed app refuses updates signed with any other key, so the key must not be lost.
 
 ## License
 

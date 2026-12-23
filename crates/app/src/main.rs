@@ -4,7 +4,10 @@
 mod adopt;
 mod agents;
 mod flat;
+mod recent;
+mod rigging;
 mod session;
+mod update;
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -16,6 +19,7 @@ use aviato_core::Character;
 use aviato_project::{Mark, Taste};
 use aviato_sprites::Settings;
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
+use rigging::Rigging;
 use serde_json::Value;
 use session::Session;
 use tauri::ipc::Response;
@@ -37,6 +41,8 @@ const KNIGHT: [(&str, &[u8]); 9] = [
 
 #[derive(Default)]
 struct App {
+    /// The model that gets a skeleton now.
+    rigging: Mutex<Option<Rigging>>,
     session: Mutex<Option<Session>>,
     watcher: Mutex<Option<RecommendedWatcher>>,
 }
@@ -52,11 +58,18 @@ impl App {
         let mut session = self.session.lock().map_err(|e| e.to_string())?;
         answer(session.as_mut().context("no project is open").and_then(work))
     }
+
+    fn rigging<T>(&self, work: impl FnOnce(&mut Rigging) -> Result<T>) -> Answer<T> {
+        let mut rigging = self.rigging.lock().map_err(|e| e.to_string())?;
+        answer(rigging.as_mut().context("no model is being given a skeleton").and_then(work))
+    }
 }
 
 fn open(app: &AppHandle, root: &Path) -> Result<()> {
     let session = Session::open(root)?;
     let root = session.project.root().to_owned();
+    // The list is a convenience, so it never keeps a character from opening.
+    let _ = recent_list(app).and_then(|list| recent::add(&list, &root, session.portrait().unwrap_or_default()));
     let (send, receive) = channel();
     let mut watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
         // Reading a file is an event too on Linux, and must not cause another read.
@@ -70,10 +83,6 @@ fn open(app: &AppHandle, root: &Path) -> Result<()> {
     let state = app.state::<App>();
     *state.session.lock().unwrap() = Some(session);
     *state.watcher.lock().unwrap() = Some(watcher);
-    if let Ok(path) = last_project(app) {
-        let _ = std::fs::create_dir_all(path.parent().unwrap_or(Path::new("")))
-            .and_then(|()| std::fs::write(path, root.to_string_lossy().as_bytes()));
-    }
     Ok(())
 }
 
@@ -88,22 +97,28 @@ fn tell_changes<E>(receive: &Receiver<()>, tell: impl Fn() -> std::result::Resul
     }
 }
 
-fn last_project(app: &AppHandle) -> Result<PathBuf> {
-    Ok(app.path().app_config_dir()?.join("last-project"))
+fn recent_list(app: &AppHandle) -> Result<PathBuf> {
+    Ok(app.path().app_config_dir()?.join("recent.json"))
 }
 
-/// Opens the folder given on the command line, or the last one. False when there is none.
+#[tauri::command]
+async fn recent_characters(app: AppHandle) -> Answer<Vec<Value>> {
+    answer(recent_list(&app).map(|list| recent::show(&list)))
+}
+
+#[tauri::command]
+async fn open_folder(app: AppHandle, root: PathBuf) -> Answer<()> {
+    answer(open(&app, &root))
+}
+
+/// Opens the folder given on the command line. False when the person has to choose.
 #[tauri::command]
 async fn start(app: AppHandle) -> Answer<bool> {
     if app.state::<App>().session.lock().unwrap().is_some() {
         return Ok(true);
     }
-    if let Some(folder) = std::env::args_os().nth(1) {
-        return answer(open(&app, Path::new(&folder)).map(|()| true));
-    }
-    let last = last_project(&app).ok().and_then(|p| std::fs::read_to_string(p).ok());
-    // A folder that was moved or deleted is no reason to fail at the start.
-    Ok(last.is_some_and(|folder| open(&app, Path::new(&folder)).is_ok()))
+    let Some(folder) = std::env::args_os().nth(1) else { return Ok(false) };
+    answer(open(&app, Path::new(&folder)).map(|()| true))
 }
 
 #[tauri::command]
@@ -171,13 +186,60 @@ async fn adopt_model(
     name: String,
     character: Character,
     carry: bool,
+    rigged: bool,
 ) -> Answer<Vec<String>> {
     let from = if carry { Some(app.state::<App>().with(|s| Ok(s.project.clone()))?) } else { None };
     answer(adopt::create(&folder, &model, &name, character).and_then(|()| {
+        if rigged {
+            app.state::<App>().rigging(|r| r.keep(&folder, &name)).map_err(anyhow::Error::msg)?;
+        }
         let left = from.map_or(Ok(Vec::new()), |from| adopt::carry(&from, &folder))?;
         open(&app, &folder)?;
         Ok(left)
     }))
+}
+
+/// Starts giving a skeleton to a model that has none.
+#[tauri::command]
+async fn rig_open(app: AppHandle, model: PathBuf) -> Answer<Value> {
+    answer((|| {
+        let folder = app.path().app_cache_dir()?.join("rigging");
+        let rigging = Rigging::open(&model, &folder)?;
+        let view = rigging.view()?;
+        *app.state::<App>().rigging.lock().unwrap() = Some(rigging);
+        Ok(view)
+    })())
+}
+
+#[tauri::command]
+async fn rig_move(
+    app: State<'_, App>,
+    name: String,
+    left: Option<f64>,
+    forward: Option<f64>,
+    up: Option<f64>,
+) -> Answer<Value> {
+    app.rigging(|r| r.move_joint(&name, left, forward, up))
+}
+
+#[tauri::command]
+async fn rig_turn(app: State<'_, App>) -> Answer<Value> {
+    app.rigging(Rigging::turn)
+}
+
+/// Takes some seconds, and tells how far it is with `rigging` events.
+#[tauri::command]
+async fn rig_bind(app: AppHandle) -> Answer<Value> {
+    app.state::<App>().rigging(|r| {
+        r.bind(&|done| {
+            let _ = app.emit("rigging", done);
+        })
+    })
+}
+
+#[tauri::command]
+async fn rig_save(app: State<'_, App>) -> Answer<PathBuf> {
+    app.rigging(|r| r.save())
 }
 
 /// The open character: where its model is and what its file says.
@@ -338,15 +400,21 @@ fn main() {
     std::thread::spawn(agents::refresh);
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(App::default())
+        .manage(update::Waiting::default())
         .invoke_handler(tauri::generate_handler![
             start,
             program,
+            update::find_update,
+            update::install_update,
             agents::agents,
             agents::connect_agent,
             agents::disconnect_agent,
             agents::launch_agent,
             choose_folder,
+            recent_characters,
+            open_folder,
             take_knight,
             choose_model,
             choose_place,
@@ -355,6 +423,11 @@ fn main() {
             new_place,
             examine,
             adopt_model,
+            rig_open,
+            rig_move,
+            rig_turn,
+            rig_bind,
+            rig_save,
             character,
             change_character,
             rest,

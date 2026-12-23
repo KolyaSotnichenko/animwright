@@ -15,6 +15,7 @@ pub mod detail;
 pub mod export;
 pub mod math;
 pub mod object;
+pub mod own;
 mod path;
 pub mod rig;
 mod skeleton;

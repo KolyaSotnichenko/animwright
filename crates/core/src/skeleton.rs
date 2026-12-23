@@ -14,6 +14,8 @@ pub(crate) struct Skeleton {
     pub parents: Vec<Option<usize>>,
     /// Where each node is in the scene.
     pub rest: Vec<DMat4>,
+    /// Turns, moves and sizes the file's scene into the space of `rest`.
+    pub world: DMat4,
     /// Nodes that move the skin.
     pub joints: BTreeSet<usize>,
     /// Places the vertices of each skin when every joint is at rest.
@@ -170,7 +172,8 @@ impl Skeleton {
         bind.values_mut().for_each(|m| *m = fix * *m);
         let rest = (0..nodes.len()).map(|i| place(&bind, i)).collect();
         let height = if soles.is_finite() { top - off } else { 0.0 };
-        Ok(Self { rest, joints, skins, bones, missing, anatomy, object, height, parents, found })
+        let world = fix * DMat4::from_scale(DVec3::splat(character.scale.unwrap_or(1.0)));
+        Ok(Self { rest, world, joints, skins, bones, missing, anatomy, object, height, parents, found })
     }
 
     /// The bone that moves a node: its own, or that of the closest node above it.

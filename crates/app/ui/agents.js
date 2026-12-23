@@ -13,11 +13,17 @@ const PROBLEMS = {
   missing: () => 'Цього агента не знайдено на комп’ютері.',
 };
 
+const on = (agent) => agent.state === 'on';
+
+/** Names of the agents that know Aviato. */
+export const connected = async () => (await invoke('agents')).filter(on).map((a) => a.name);
+
 /**
  * Lists the agents of this computer with a button for each.
  * `open` says whether a character is open, so that an agent can start in its folder.
+ * `changed` gets the names of the connected ones whenever they may have changed.
  */
-export async function panel(place, { open, copy, connected }) {
+export async function panel(place, { open, copy, changed }) {
   const problem = h('p', { cls: 'warn', role: 'alert', hidden: true });
   const act = (work) => async (event) => {
     const button = event.currentTarget;
@@ -34,15 +40,16 @@ export async function panel(place, { open, copy, connected }) {
   };
   const again = async () => {
     const all = await invoke('agents');
+    changed(all.filter(on).map((a) => a.name));
     const row = (agent) => {
-      const on = agent.state === 'on';
-      const connect = act(async () => { await invoke('connect_agent', { id: agent.id }); connected(agent.name); await again(); });
+      const ready = on(agent);
+      const connect = act(async () => { await invoke('connect_agent', { id: agent.id }); await again(); });
       return h('div', { cls: 'r' },
-        on ? sign('ok', 'Підключено', 'good', 'Якщо агент уже був відкритий, запусти його ще раз') : sign(agent.state === 'broken' ? 'bad' : 'agent', agent.state === 'broken' ? 'Треба підключити ще раз' : 'Не підключено', agent.state === 'broken' ? 'warn' : 'm', agent.state === 'broken' ? 'Aviato переїхав у іншу папку' : ''),
+        ready ? sign('ok', 'Підключено', 'good', 'Якщо агент уже був відкритий, запусти його ще раз') : sign(agent.state === 'broken' ? 'bad' : 'agent', agent.state === 'broken' ? 'Треба підключити ще раз' : 'Не підключено', agent.state === 'broken' ? 'warn' : 'm', agent.state === 'broken' ? 'Aviato переїхав у іншу папку' : ''),
         h('span', { cls: 'grow' }, agent.name),
-        on && tool('close', 'Відключити', `Прибрати Aviato з ${agent.name}`, act(async () => { await invoke('disconnect_agent', { id: agent.id }); await again(); })),
-        on && open && agent.launches && h('button', { type: 'button', cls: 'b p', 'data-tip': 'Відкриє термінал у папці цього персонажа', onclick: act(() => invoke('launch_agent', { id: agent.id })) }, 'Запустити'),
-        !on && h('button', { type: 'button', cls: 'b p', onclick: connect }, 'Підключити'));
+        ready && tool('close', 'Відключити', `Прибрати Aviato з ${agent.name}`, act(async () => { await invoke('disconnect_agent', { id: agent.id }); await again(); })),
+        ready && open && agent.launches && h('button', { type: 'button', cls: 'b p', 'data-tip': 'Відкриє термінал у папці цього персонажа. Якщо агент спитає, чи довіряти папці, погодься.', onclick: act(() => invoke('launch_agent', { id: agent.id })) }, 'Запустити'),
+        !ready && h('button', { type: 'button', cls: 'b p', onclick: connect }, 'Підключити'));
     };
     const found = all.filter((a) => a.found || a.state !== 'off');
     fill(place, found.length ? found.map(row) : h('p', {}, 'На цьому комп’ютері не знайдено Claude Code, Codex, Cursor, Gemini CLI чи VS Code. Встанови будь-який із них і відкрий це вікно знову.'), problem, manual);

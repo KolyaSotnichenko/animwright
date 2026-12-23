@@ -521,6 +521,12 @@ impl Rig {
     }
 }
 
+/// What a blend shape of a node is called in the engine.
+pub(crate) fn shape_name(node: &gltf::Node, index: usize) -> String {
+    let named = node.mesh().and_then(|m| shape_names(&m).into_iter().nth(index));
+    named.unwrap_or_else(|| format!("{}_{index}", node.name().unwrap_or_default()))
+}
+
 /// Exporters write the names of blend shapes beside the mesh, because the format has no place for them.
 fn shape_names(mesh: &gltf::Mesh) -> Vec<String> {
     #[derive(Deserialize)]
