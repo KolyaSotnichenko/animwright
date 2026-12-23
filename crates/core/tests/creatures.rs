@@ -196,7 +196,7 @@ fn a_walk_goes_along_to_a_smaller_animal() {
     let wolf = rig("wolf");
     let path = folder("wolf").join("character.toml");
     let mut character = Character::load(&path).unwrap().0;
-    character.scale = Some(0.25);
+    character.scale = character.scale.map(|s| s * 0.25);
     let cub = Rig::from_glb(&std::fs::read(&character.model).unwrap(), &character).unwrap();
     let text = std::fs::read_to_string(folder("wolf").join("walk.toml")).unwrap();
     let clip = Clip::parse(&aviato_core::carry::carry(&text, &wolf, &cub).unwrap()).unwrap();
@@ -226,5 +226,13 @@ fn a_foot_with_toes_stays_flat_and_knees_bend_forward() {
         let knee = bone(&format!("lowerleg.{side}"));
         let moved = motion.frames[0].bones[&knee].position - rest.frames[0].bones[&knee].position;
         assert!(moved.y < -0.05 && moved.x.abs() < 0.01, "{moved}");
+    }
+}
+
+#[test]
+fn examples_have_the_size_of_what_they_show() {
+    for (name, least, most) in [("wolf", 0.7, 1.1), ("eagle", 0.8, 1.3), ("spider", 0.6, 1.0), ("piranha", 0.1, 0.4)] {
+        let height = rig(name).height;
+        assert!((least..most).contains(&height), "{name}: {height}");
     }
 }

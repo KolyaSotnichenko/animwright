@@ -105,6 +105,7 @@ struct Body<'a> {
 }
 
 const HEAD_WORDS: [&str; 10] = ["head", "neck", "face", "nose", "jaw", "mouth", "skull", "snout", "beak", "antenna"];
+const JAW_WORDS: [&str; 3] = ["jaw", "mouth", "beak"];
 const TAIL_WORDS: [&str; 3] = ["tail", "abdomen", "stinger"];
 /// Small parts that are posed as details of a face or a hand, not as limbs.
 const DETAIL_WORDS: [&str; 10] = ["eye", "brow", "lid", "lip", "cheek", "finger", "thumb", "index", "pinky", "tongue"];
@@ -782,7 +783,12 @@ impl Body<'_> {
                     .map_or(0, |i| i + 1);
                 let parent = add("spine", &path[..trunk], *from);
                 let parent = add("neck", &path[trunk..last], parent);
-                add("head", &path[last..=last], parent);
+                let parent = add("head", &path[last..=last], parent);
+                // The line may go on through the mouth.
+                let is_jaw = |j: &usize| says(self.name(*j), &JAW_WORDS) && self.has_skin(*j);
+                if let Some(start) = path[last + 1..].iter().position(is_jaw) {
+                    add("jaw", &path[last + 1 + start..], parent);
+                }
                 continue;
             }
             if Some(i) == tail {
@@ -952,6 +958,7 @@ mod tests {
             ("Neck.04", "Neck.03", [0.07, 1.55, 0.67]),
             ("Neck.05", "Neck.04", [0.05, 1.7, 0.68]),
             ("Head", "Neck.05", [0.02, 1.85, 0.7]),
+            ("Jaw", "Head", [0.02, 1.8, 0.78]),
             ("Tail", "Hips", [0.0, 1.05, -0.4]),
             ("Wing.L", "Chest", [0.2, 1.1, 0.2]),
             ("Wing.R", "Chest", [-0.2, 1.1, 0.2]),
@@ -966,6 +973,7 @@ mod tests {
         ]);
         assert_eq!(part(&bird, "neck"), "Neck.01 Neck.02 Neck.03 Neck.04 Neck.05", "{bird:?}");
         assert_eq!(part(&bird, "head"), "Head", "{bird:?}");
+        assert_eq!(part(&bird, "jaw"), "Jaw", "{bird:?}");
         assert_eq!(part(&bird, "leg_l"), "Thigh.L Shin.L Foot.L", "{bird:?}");
     }
 
