@@ -1,5 +1,6 @@
 // The lower panel: poses, keys of each limb, ground contacts and the current frame.
 import { $, fill, h } from './dom.js';
+import { t } from './language.js';
 
 const LEFT = 24;
 const RIGHT = 36;
@@ -27,10 +28,10 @@ export function drawPoses({ clip, pictures, marked, now, go }) {
     const end = left(key) < start;
     const room = (next ? Math.max(left(next), start + 17) : width) - start - 3;
     const wide = end ? 120 : Math.max(14, Math.min(150, room));
-    const name = key.phase ?? key.pose ?? 'уточнення';
+    const name = key.phase ?? key.pose ?? t('in-between');
     const state = marked.has(key.frame) ? ' marked' : now === key.frame ? ' now' : '';
     return h('button', {
-      type: 'button', cls: state.trim(), 'aria-label': name, 'data-tip': `Кадр ${key.frame}`, onclick: () => go(key.frame),
+      type: 'button', cls: state.trim(), 'aria-label': name, 'data-tip': t('Frame {n}', { n: key.frame }), onclick: () => go(key.frame),
       style: {
         left: `${end ? start - wide : start}px`, width: `${wide}px`,
       },

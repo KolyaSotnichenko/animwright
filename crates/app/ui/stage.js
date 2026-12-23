@@ -1,5 +1,6 @@
 // The 3D view. Engine space is Z-up: +X is the character's left, -Y is forward.
 import * as T from './vendor/three.js';
+import { t } from './language.js';
 
 const FLOAT = 16; // numbers per triangle corner, see Session::model
 const GHOST = '#5b9dff';
@@ -353,7 +354,7 @@ function picture(url) {
       texture.needsUpdate = true;
       done(texture);
     };
-    image.onerror = () => fail(new Error('Не вдалося прочитати текстуру моделі'));
+    image.onerror = () => fail(new Error(t('The texture of the model could not be read')));
     image.src = url;
   });
 }

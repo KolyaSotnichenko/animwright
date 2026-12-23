@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="uk">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <title>Aviato</title>
@@ -8,21 +8,22 @@
 </head>
 <body>
 <header>
-  <button type="button" id="home" aria-label="Aviato" data-tip="Екран запуску: інші персонажі й агенти">Aviato</button>
-  <nav id="tabs" aria-label="Розділи"></nav>
+  <button type="button" id="home" aria-label="Aviato" data-tip="Launch screen: other characters and agents">Aviato</button>
+  <nav id="tabs" aria-label="Sections"></nav>
   <span id="title"></span>
   <span id="update"></span>
-  <button type="button" class="i" id="add" aria-label="Додати модель" data-tip="Створити персонажа з GLB, VRM чи FBX"></button>
-  <button type="button" class="i" id="open" aria-label="Відкрити папку" data-tip="Інший персонаж, з яким уже працювали"></button>
+  <button type="button" class="i" id="add" aria-label="Add a model" data-tip="Make a character from a GLB, VRM or FBX"></button>
+  <button type="button" class="i" id="open" aria-label="Open a folder" data-tip="A character you have worked with before"></button>
+  <button type="button" class="i" id="language" aria-label="Language"></button>
   <button type="button" class="i" id="agent"></button>
 </header>
 <div id="work" hidden>
-  <div id="toolbar" role="toolbar" aria-label="Інструменти"></div>
+  <div id="toolbar" role="toolbar" aria-label="Tools"></div>
   <div class="row">
-    <aside id="clips" aria-label="Кліпи"></aside>
+    <aside id="clips" aria-label="Clips"></aside>
     <main id="view">
-      <canvas id="stage" aria-label="Перегляд кліпу"></canvas>
-      <canvas id="flat" aria-label="Перегляд кліпу" hidden></canvas>
+      <canvas id="stage" aria-label="Clip view"></canvas>
+      <canvas id="flat" aria-label="Clip view" hidden></canvas>
       <canvas id="over" aria-hidden="true"></canvas>
       <span id="corner"></span>
       <span id="counter"></span>
@@ -30,15 +31,15 @@
       <div id="bar"></div>
       <form id="note" hidden>
         <label for="note-text" id="note-where"></label>
-        <textarea id="note-text" class="f" rows="2" placeholder="Що змінити?"></textarea>
-        <div class="buttons"><button class="b w">Додати</button><button type="button" class="b" id="note-cancel">Скасувати</button></div>
+        <textarea id="note-text" class="f" rows="2" placeholder="What should change?"></textarea>
+        <div class="buttons"><button class="b w" data-text="Add">Add</button><button type="button" class="b" id="note-cancel" data-text="Cancel">Cancel</button></div>
       </form>
     </main>
-    <aside id="side" aria-label="Властивості"></aside>
+    <aside id="side" aria-label="Properties"></aside>
   </div>
-  <section id="timeline" aria-label="Лінійка часу">
+  <section id="timeline" aria-label="Timeline">
     <div id="controls"></div>
-    <div id="track"><canvas id="lines" aria-hidden="true"></canvas><input id="scrub" type="range" min="0" value="0" aria-label="Кадр"><div id="poses"></div></div>
+    <div id="track"><canvas id="lines" aria-hidden="true"></canvas><input id="scrub" type="range" min="0" value="0" aria-label="Frame"><div id="poses"></div></div>
   </section>
 </div>
 <div id="tests" hidden></div>

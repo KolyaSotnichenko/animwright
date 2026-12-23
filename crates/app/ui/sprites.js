@@ -1,5 +1,6 @@
 // The clip as sprites: every direction plays at once, as in a game, and the settings of the atlas.
 import { h, load, sign } from './dom.js';
+import { t } from './language.js';
 
 const { invoke } = window.__TAURI__.core;
 
@@ -61,18 +62,18 @@ export function side({ settings, made, error, flat, change, save }) {
   const numbers = (list) => list.map((n) => [n, n]);
   const many = settings.directions.length;
   return [
-    h('h2', {}, 'Спрайти'),
-    row('Кадр, пікселі', numbers([64, 96, 128]), settings.size, (size) => ({ size }), 'Коли рух ширший за кадр, кадр росте, а персонаж лишається того самого розміру'),
-    row('Кадрів на рух', numbers([6, 8, 12]), settings.frames, (frames) => ({ frames })),
-    !flat && row('Напрямки', numbers([2, 4, 8]), many, (n) => ({ directions: SETS[n] })),
-    !flat && row('Камера', [[ASIDE, 'збоку'], [ABOVE, 'згори']], settings.tilt, (tilt) => ({ tilt })),
-    h('label', { cls: 'r', for: 'crisp' }, h('input', { type: 'checkbox', id: 'crisp', checked: settings.pixel, onchange: (e) => change({ ...settings, pixel: e.target.checked }) }), 'Чіткі пікселі'),
+    h('h2', {}, t('Sprites')),
+    row(t('Frame, pixels'), numbers([64, 96, 128]), settings.size, (size) => ({ size }), t('When the motion is wider than the frame, the frame grows and the character keeps its size')),
+    row(t('Frames per clip'), numbers([6, 8, 12]), settings.frames, (frames) => ({ frames })),
+    !flat && row(t('Directions'), numbers([2, 4, 8]), many, (n) => ({ directions: SETS[n] })),
+    !flat && row(t('Camera'), [[ASIDE, t('from the side')], [ABOVE, t('from above')]], settings.tilt, (tilt) => ({ tilt })),
+    h('label', { cls: 'r', for: 'crisp' }, h('input', { type: 'checkbox', id: 'crisp', checked: settings.pixel, onchange: (e) => change({ ...settings, pixel: e.target.checked }) }), t('Crisp pixels')),
     error && h('p', { cls: 'warn', role: 'alert' }, error),
     made && [
-      h('img', { cls: `atlas ${settings.pixel ? 'crisp' : ''}`, src: made.image, alt: 'Готовий атлас' }),
-      h('p', { cls: 'm num' }, `Атлас ${made.size[0]} × ${made.size[1]}`),
+      h('img', { cls: `atlas ${settings.pixel ? 'crisp' : ''}`, src: made.image, alt: t('The finished atlas') }),
+      h('p', { cls: 'm num' }, t('Atlas {w} × {h}', { w: made.size[0], h: made.size[1] })),
     ],
-    h('button', { type: 'button', cls: 'b', style: { width: '100%' }, disabled: !made, onclick: save }, 'Зберегти PNG і JSON'),
+    h('button', { type: 'button', cls: 'b', style: { width: '100%' }, disabled: !made, onclick: save }, t('Save PNG and JSON')),
   ];
 }
 

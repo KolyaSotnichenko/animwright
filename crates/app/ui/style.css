@@ -256,3 +256,5 @@ header nav [aria-current=true] { background: var(--on); }
 #first .logo { font-size: 20px; font-weight: 700; margin: 0 0 24px; padding-left: 8px; }
 #first .start > .logo { position: absolute; left: 20px; top: 20px; margin: 0; padding: 0; }
 body.dropping::after { content: ""; position: fixed; inset: 6px; z-index: 5; border: 2px solid var(--main); border-radius: 8px; pointer-events: none; }
+#first .language { position: absolute; top: 16px; right: 16px; width: auto; padding: 0 10px; color: var(--soft); }
+#language { font-size: 12px; font-weight: 600; }
