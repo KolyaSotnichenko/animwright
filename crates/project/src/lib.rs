@@ -102,7 +102,7 @@ pub struct Taste {
 impl Project {
     /// `root` is the folder that holds `character.toml`.
     pub fn open(root: &Path) -> Result<Self> {
-        let root = root.canonicalize().with_context(|| format!("cannot open {}", root.display()))?;
+        let root = dunce::canonicalize(root).with_context(|| format!("cannot open {}", root.display()))?;
         if !root.join(CHARACTER).is_file() {
             bail!("{} has no {CHARACTER}", root.display());
         }
@@ -111,7 +111,7 @@ impl Project {
 
     /// The project of a character file, unless that file has another name.
     pub fn of_character(character: &Path) -> Option<Self> {
-        let path = character.canonicalize().ok()?;
+        let path = dunce::canonicalize(character).ok()?;
         (path.file_name()? == CHARACTER).then(|| Self { root: path.parent().unwrap_or(Path::new("")).to_owned() })
     }
 
@@ -144,7 +144,7 @@ impl Project {
 
     /// Name of a clip file inside the project, as used in all the calls below.
     pub fn clip_name(&self, path: &Path) -> Option<String> {
-        let path = path.canonicalize().ok()?;
+        let path = dunce::canonicalize(path).ok()?;
         let inside = path.strip_prefix(&self.root).ok()?;
         let parts: Vec<_> = inside.components().map(|c| c.as_os_str().to_str()).collect::<Option<_>>()?;
         (parts.len() == 1 || (parts.len() == 2 && parts[0] == "clips")).then(|| parts.join("/"))

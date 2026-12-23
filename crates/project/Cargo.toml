@@ -6,6 +6,8 @@ license.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+# Without the \\?\ that Windows puts before a full path: people see these paths.
+dunce = "1"
 serde.workspace = true
 serde_json.workspace = true
 

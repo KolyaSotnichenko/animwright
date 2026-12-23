@@ -5,6 +5,7 @@ mod adopt;
 mod agents;
 mod flat;
 mod session;
+mod update;
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -338,10 +339,14 @@ fn main() {
     std::thread::spawn(agents::refresh);
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(App::default())
+        .manage(update::Waiting::default())
         .invoke_handler(tauri::generate_handler![
             start,
             program,
+            update::find_update,
+            update::install_update,
             agents::agents,
             agents::connect_agent,
             agents::disconnect_agent,
