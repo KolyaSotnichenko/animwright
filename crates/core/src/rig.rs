@@ -1,10 +1,12 @@
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
-use glam::{DMat4, DVec3};
-use serde::Deserialize;
+use glam::DVec3;
+use serde::{Deserialize, Serialize};
 
-use crate::{Error, Result};
+use crate::clip::Channel;
+use crate::skeleton::Skeleton;
+use crate::{Error, Result, biped};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Side {
@@ -39,10 +41,13 @@ pub enum Bone {
     LowerLeg(Side),
     Foot(Side),
     Toes(Side),
+    /// Any bone of another kind of body: its place in `Rig::bones`.
+    Part(u16),
 }
 
 impl Bone {
-    pub fn all() -> Vec<Bone> {
+    /// The bones of a body with two legs, every one after its parent.
+    pub fn biped() -> Vec<Bone> {
         let mut bones = vec![Bone::Hips, Bone::Spine, Bone::Chest, Bone::Head];
         for side in Side::BOTH {
             bones.extend([
@@ -59,9 +64,10 @@ impl Bone {
     }
 
     pub fn named(name: &str) -> Option<Bone> {
-        Self::all().into_iter().find(|b| b.name() == name)
+        Self::biped().into_iter().find(|b| b.name() == name)
     }
 
+    /// `Rig::name` also knows the bones of other bodies.
     pub fn name(self) -> String {
         let (base, side) = match self {
             Bone::Hips => return "hips".into(),
@@ -75,28 +81,9 @@ impl Bone {
             Bone::LowerLeg(s) => ("lower_leg", s),
             Bone::Foot(s) => ("foot", s),
             Bone::Toes(s) => ("toes", s),
+            Bone::Part(i) => return format!("part_{i}"),
         };
         format!("{base}_{}", side.suffix())
-    }
-
-    /// Names used by KayKit and by Unreal's mannequin, in that order. Names are
-    /// compared without case, dots and underscores.
-    fn known_names(self) -> Vec<String> {
-        let sided = |names: &[&str], s: Side| names.iter().map(|n| format!("{n}{}", s.suffix())).collect();
-        match self {
-            Bone::Hips => vec!["hips".into(), "pelvis".into()],
-            Bone::Spine => vec!["spine".into(), "spine02".into()],
-            Bone::Chest => vec!["chest".into(), "spine05".into(), "spine03".into()],
-            Bone::Head => vec!["head".into()],
-            Bone::UpperArm(s) => sided(&["upperarm"], s),
-            Bone::LowerArm(s) => sided(&["lowerarm"], s),
-            // The bone at the wrist joint. KayKit puts a second one, "hand", after it.
-            Bone::Hand(s) => sided(&["wrist", "hand"], s),
-            Bone::UpperLeg(s) => sided(&["upperleg", "thigh"], s),
-            Bone::LowerLeg(s) => sided(&["lowerleg", "calf"], s),
-            Bone::Foot(s) => sided(&["foot"], s),
-            Bone::Toes(s) => sided(&["toes", "ball"], s),
-        }
     }
 }
 
@@ -104,12 +91,24 @@ pub(crate) fn plain(name: &str) -> String {
     name.chars().filter(|c| c.is_alphanumeric()).collect::<String>().to_lowercase()
 }
 
+/// What kind of body it is. Each kind has its own bones, channels and solver.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    #[default]
+    Biped,
+}
+
 /// The `character.toml` beside a model.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Character {
+    #[serde(default)]
+    pub kind: Kind,
     /// Path to a GLB, relative to this file.
     pub model: PathBuf,
+    /// Makes the model larger or smaller, e.g. 0.01 when it was made in centimetres.
+    pub scale: Option<f64>,
     /// Node that holds the weapon in the right hand.
     pub weapon: Option<String>,
     /// Nodes to ignore, such as spare weapons.
@@ -119,6 +118,7 @@ pub struct Character {
     #[serde(default)]
     pub loose: Vec<String>,
     /// Bone names for models the engine does not recognise, e.g. `hips = "Bip01"`.
+    /// An empty name says that the model does not have this bone.
     #[serde(default)]
     pub bones: BTreeMap<String, String>,
 }
@@ -162,12 +162,36 @@ pub struct Triangle {
     pub texture: Option<usize>,
 }
 
+#[derive(Debug, Clone)]
+pub struct RigBone {
+    pub bone: Bone,
+    /// What clips and checks call it.
+    pub name: String,
+    /// What the model calls it. None when the model does not have it and the engine only imagines it.
+    pub node: Option<String>,
+    pub parent: Option<Bone>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Foot {
+    pub name: String,
+    /// The bone whose joint touches the ground.
+    pub bone: Bone,
+}
+
 /// The model at rest, in engine space.
 #[derive(Debug, Clone)]
 pub struct Rig {
+    pub kind: Kind,
+    /// Every bone that moves, after its parent.
+    pub bones: Vec<RigBone>,
+    pub feet: Vec<Foot>,
+    /// Everything that a pose of this character can set.
+    pub channels: Vec<Channel>,
+    pub height: f64,
+    /// Size compared with the knight of the examples. The default limits of the checks grow with it.
+    pub scale: f64,
     pub joints: HashMap<Bone, DVec3>,
-    /// The model's own name of each bone.
-    pub names: HashMap<Bone, String>,
     /// Surface points that follow each bone, for ground checks.
     pub surface: HashMap<Bone, Vec<DVec3>>,
     pub weapon: Option<Weapon>,
@@ -175,91 +199,12 @@ pub struct Rig {
     pub mesh: Mesh,
 }
 
+/// Height of the example that the default limits were chosen on.
+const KNIGHT: f64 = 2.3145;
+
 pub(crate) fn engine(v: DVec3) -> DVec3 {
     // glTF is Y-up and faces +Z.
     DVec3::new(v.x, -v.z, v.y)
-}
-
-/// The model's own nodes at rest, in glTF's space.
-pub(crate) struct Skeleton {
-    pub parents: Vec<Option<usize>>,
-    /// Where each node is in the scene.
-    pub rest: Vec<DMat4>,
-    /// Nodes that move the skin.
-    pub joints: BTreeSet<usize>,
-    pub bones: HashMap<Bone, usize>,
-}
-
-impl Skeleton {
-    pub fn read(document: &gltf::Document, blob: &[u8], character: &Character) -> Result<Self> {
-        let nodes: Vec<_> = document.nodes().collect();
-        let mut parents = vec![None; nodes.len()];
-        for node in &nodes {
-            for child in node.children() {
-                parents[child.index()] = Some(node.index());
-            }
-        }
-        // Joints take their place from the bind pose, because the nodes may be
-        // saved in the middle of an animation.
-        let mut bind: HashMap<usize, DMat4> = HashMap::new();
-        for skin in document.skins() {
-            let reader = skin.reader(|buffer| (buffer.index() == 0).then_some(blob));
-            let Some(inverse) = reader.read_inverse_bind_matrices() else { continue };
-            for (joint, m) in skin.joints().zip(inverse) {
-                bind.insert(joint.index(), glam::Mat4::from_cols_array_2d(&m).as_dmat4().inverse());
-            }
-        }
-        if bind.is_empty() {
-            return Err(Error::Invalid("the model has no skeleton".into()));
-        }
-        let global = |index: usize| {
-            let mut m = DMat4::IDENTITY;
-            let mut at = Some(index);
-            while let Some(i) = at {
-                if let Some(b) = bind.get(&i) {
-                    return *b * m;
-                }
-                m = glam::Mat4::from_cols_array_2d(&nodes[i].transform().matrix()).as_dmat4() * m;
-                at = parents[i];
-            }
-            m
-        };
-
-        let by_name: HashMap<String, usize> =
-            bind.keys().filter_map(|i| nodes[*i].name().map(|n| (plain(n), *i))).collect();
-        for role in character.bones.keys() {
-            if !Bone::all().iter().any(|b| b.name() == *role) {
-                let known: Vec<_> = Bone::all().iter().map(|b| b.name()).collect();
-                return Err(Error::Invalid(format!("unknown bone \"{role}\", there are: {}", known.join(", "))));
-            }
-        }
-        let mut index_of = HashMap::new();
-        let mut missing = Vec::new();
-        for bone in Bone::all() {
-            let found = match character.bones.get(&bone.name()) {
-                Some(name) => by_name.get(&plain(name)),
-                None => bone.known_names().iter().find_map(|n| by_name.get(n)),
-            };
-            match found {
-                Some(i) => {
-                    index_of.insert(bone, *i);
-                }
-                None => missing.push(bone.name()),
-            }
-        }
-        if !missing.is_empty() {
-            return Err(Error::Invalid(format!(
-                "cannot find these bones in the model: {}. Name them in [bones] of character.toml",
-                missing.join(", ")
-            )));
-        }
-        let rest = (0..nodes.len()).map(global).collect();
-        Ok(Self { parents, rest, joints: bind.into_keys().collect(), bones: index_of })
-    }
-
-    pub fn role(&self, node: usize) -> Option<Bone> {
-        self.bones.iter().find(|(_, i)| **i == node).map(|(b, _)| *b)
-    }
 }
 
 impl Rig {
@@ -272,11 +217,18 @@ impl Rig {
         };
         let nodes: Vec<_> = document.nodes().collect();
         let skeleton = Skeleton::read(&document, &blob, character)?;
+        if !skeleton.missing.is_empty() {
+            let missing: Vec<_> = skeleton.missing.iter().map(|b| b.name()).collect();
+            return Err(Error::Invalid(format!(
+                "cannot find these bones in the model: {}. Name them in [bones] of character.toml",
+                missing.join(", ")
+            )));
+        }
         let global = |index: usize| skeleton.rest[index];
         let nearest: Vec<_> = (0..nodes.len())
             .map(|i| std::iter::successors(Some(i), |i| skeleton.parents[*i]).find_map(|i| skeleton.role(i)))
             .collect();
-        let joints: HashMap<Bone, DVec3> =
+        let mut joints: HashMap<Bone, DVec3> =
             skeleton.bones.iter().map(|(b, i)| (*b, engine(global(*i).w_axis.truncate()))).collect();
 
         let mut mesh_out = Mesh::default();
@@ -293,7 +245,7 @@ impl Rig {
             let is_loose = character.loose.iter().any(|h| h == name);
             let is_weapon = character.weapon.as_deref() == Some(name);
             // A skinned mesh is placed by its skeleton, not by its node.
-            let place = if node.skin().is_some() { DMat4::IDENTITY } else { global(node.index()) };
+            let place = node.skin().map_or_else(|| global(node.index()), |s| skeleton.skins[s.index()]);
             let skin_joints: Vec<usize> =
                 node.skin().map(|s| s.joints().map(|j| j.index()).collect()).unwrap_or_default();
             for primitive in mesh.primitives() {
@@ -377,11 +329,42 @@ impl Rig {
         if let (Some(name), None) = (&character.weapon, &weapon) {
             return Err(Error::Invalid(format!("the model has no mesh node \"{name}\" for the weapon")));
         }
+        biped::fill(&mut joints, &surface);
         for points in surface.values_mut() {
             *points = outline(points);
         }
         let names = skeleton.bones.iter().map(|(b, i)| (*b, nodes[*i].name().unwrap_or_default().to_owned())).collect();
-        Ok(Self { joints, names, surface, weapon, weapon_surface: outline(&weapon_surface), mesh: mesh_out })
+        let height = surface.values().flatten().map(|p| p.z).fold(joints[&Bone::Head].z, f64::max);
+        Ok(Self {
+            kind: character.kind,
+            bones: biped::bones(&names),
+            feet: biped::feet(),
+            channels: biped::channels(),
+            height,
+            scale: height / KNIGHT,
+            joints,
+            surface,
+            weapon,
+            weapon_surface: outline(&weapon_surface),
+            mesh: mesh_out,
+        })
+    }
+
+    /// The bone that clips call by this name.
+    pub fn find(&self, name: &str) -> Option<Bone> {
+        self.bones.iter().find(|b| b.name == name).map(|b| b.bone)
+    }
+
+    pub fn channel(&self, name: &str) -> Option<&Channel> {
+        self.channels.iter().find(|c| c.name == name)
+    }
+
+    /// Finds `"hips_turn.yaw"`: the channel and the index of its component.
+    pub fn component<'a>(&self, path: &'a str) -> Option<(&'a str, usize)> {
+        let Some((name, part)) = path.split_once('.') else {
+            return self.channel(path)?.parts.is_empty().then_some((path, 0));
+        };
+        Some((name, self.channel(name)?.parts.iter().position(|p| *p == part)?))
     }
 
     pub fn length(&self, from: Bone, to: Bone) -> f64 {

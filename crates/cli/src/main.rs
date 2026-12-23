@@ -4,7 +4,7 @@ use std::process::ExitCode;
 use anyhow::{Context, Result, bail};
 use aviato_cli::work::load_rig;
 use aviato_cli::{mcp, work};
-use aviato_core::{Bone, Clip, Rig, solve};
+use aviato_core::{Clip, Rig, solve};
 use aviato_view::View;
 use serde_json::json;
 
@@ -101,7 +101,7 @@ fn check_all(rig: &Rig, clips: &[PathBuf], as_json: bool) -> Result<bool> {
         if as_json {
             out.push(work::report_json(&clip, &report));
         } else {
-            println!("{}", work::describe_report(&clip, &report));
+            println!("{}", work::describe_report(&clip, rig, &report));
         }
     }
     if as_json {
@@ -128,14 +128,14 @@ fn vary(rig: &Rig, clip: &Path, out: &Path, count: usize, keep: usize, seed: u64
 }
 
 fn print_motion(rig: &Rig, path: &Path) -> Result<()> {
-    let clip = Clip::load(path)?;
+    let clip = Clip::load(path, rig)?;
     let motion = solve(&clip, rig);
     let frames: Vec<_> = motion
         .frames
         .iter()
         .map(|f| {
             let bones: serde_json::Map<_, _> =
-                Bone::all().into_iter().map(|b| (b.name(), json!(f.bones[&b].position.to_array()))).collect();
+                rig.bones.iter().map(|b| (b.name.clone(), json!(f.bones[&b.bone].position.to_array()))).collect();
             json!({"bones": bones, "weapon_tip": f.weapon_tip.map(|t| t.to_array())})
         })
         .collect();

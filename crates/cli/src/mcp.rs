@@ -156,7 +156,7 @@ impl Server {
             let mut reports = Vec::new();
             for path in &input.clips {
                 let (clip, report) = work::check_clip(&rig, path)?;
-                reports.push(work::describe_report(&clip, &report));
+                reports.push(work::describe_report(&clip, &rig, &report));
             }
             Ok(vec![ContentBlock::text(reports.join("\n"))])
         })

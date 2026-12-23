@@ -1,5 +1,6 @@
 //! An opened project and everything the window shows about it.
 
+use std::collections::HashMap;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -14,15 +15,6 @@ use base64::engine::general_purpose::STANDARD;
 use glam::DQuat;
 use image::codecs::jpeg::JpegEncoder;
 use serde_json::{Value, json};
-
-/// Rows of the timeline, with the channels whose keys they show.
-const ROWS: [(&str, &[&str]); 5] = [
-    ("arm_r", &["arm_r", "reach_r", "elbow_r"]),
-    ("weapon", &["weapon"]),
-    ("arm_l", &["arm_l", "reach_l", "elbow_l", "hand_l"]),
-    ("foot_r", &["foot_r", "foot_r_turn", "knee_r"]),
-    ("foot_l", &["foot_l", "foot_l_turn", "knee_l"]),
-];
 
 pub struct Session {
     pub project: Project,
@@ -65,7 +57,7 @@ impl Session {
                 "stamp": format!("{:?}", changed(&project.clip_path(&id)?)),
                 "variants": project.variants(&id)?,
             });
-            let extra = match Clip::load(&project.clip_path(&id)?) {
+            let extra = match Clip::load(&project.clip_path(&id)?, &self.rig) {
                 Ok(clip) => {
                     let report = check(&clip, &self.rig, &solve(&clip, &self.rig));
                     json!({ "name": clip.name, "checks": checks(&clip, &report), "passed": report.passed() })
@@ -101,43 +93,48 @@ impl Session {
     }
 
     fn clip_at(&self, path: &Path) -> Result<Value> {
-        let clip = Clip::load(path)?;
+        let clip = Clip::load(path, &self.rig)?;
         let motion = solve(&clip, &self.rig);
         let report = check(&clip, &self.rig, &motion);
-        let rows: Vec<Value> = ROWS
-            .iter()
-            .filter(|(name, _)| *name != "weapon" || self.rig.weapon.is_some())
-            .map(|(name, channels)| {
-                let mut frames: Vec<f64> =
-                    channels.iter().flat_map(|c| clip.channel_keys(c)).map(|(frame, _)| frame).collect();
-                frames.sort_by(f64::total_cmp);
-                frames.dedup();
-                json!({ "name": name, "keys": frames })
-            })
-            .collect();
+        let mut rows: Vec<(&str, Vec<f64>)> = Vec::new();
+        for channel in &self.rig.channels {
+            let Some(name) = channel.row.as_deref().filter(|r| *r != "weapon" || self.rig.weapon.is_some()) else {
+                continue;
+            };
+            let keys = clip.channel_keys(channel).into_iter().map(|(frame, _)| frame);
+            match rows.iter_mut().find(|(row, _)| *row == name) {
+                Some((_, frames)) => frames.extend(keys),
+                None => rows.push((name, keys.collect())),
+            }
+        }
+        for (_, frames) in &mut rows {
+            frames.sort_by(f64::total_cmp);
+            frames.dedup();
+        }
         let contacts: serde_json::Map<_, _> =
-            report.contacts.iter().map(|(side, on)| (format!("foot_{}", side.suffix()), json!(on))).collect();
+            self.rig.feet.iter().zip(&report.contacts).map(|(foot, on)| (foot.name.clone(), json!(on))).collect();
         Ok(json!({
             "name": clip.name,
             "frames": clip.frames,
             "fps": clip.fps,
             "loop": clip.looped,
             "keys": clip.keys.iter().map(|k| json!({"frame": k.frame, "phase": k.phase, "pose": k.pose})).collect::<Vec<_>>(),
-            "rows": rows,
+            "rows": rows.iter().map(|(name, keys)| json!({"name": name, "keys": keys})).collect::<Vec<_>>(),
             "contacts": contacts,
             "checks": checks(&clip, &report),
             "fastest": report.fastest.map(|f| f.0),
-            "motion": placements(&motion),
+            "motion": placements(&self.rig, &motion),
             "striker": clip.striker(),
-            "tip": strike_path(&clip, &motion).iter().map(|p| p.as_vec3().to_array()).collect::<Vec<_>>(),
+            "tip": strike_path(&clip, &self.rig, &motion).iter().map(|p| p.as_vec3().to_array()).collect::<Vec<_>>(),
         }))
     }
 
     /// The model as one block: the length of a JSON header, the header, then 16 numbers per
     /// triangle corner (position, texture place, colour, four bones, four weights).
     pub fn model(&self) -> Result<Vec<u8>> {
-        let bones = Bone::all();
-        let index = |bone: &Bone| bones.iter().position(|b| b == bone).unwrap_or(0) as f32;
+        let bones = &self.rig.bones;
+        let places: HashMap<Bone, usize> = bones.iter().enumerate().map(|(i, b)| (b.bone, i)).collect();
+        let index = |bone: &Bone| places[bone] as f32;
         let mesh = &self.rig.mesh;
         let mut order: Vec<_> = mesh.triangles.iter().collect();
         order.sort_by_key(|t| t.texture);
@@ -171,9 +168,9 @@ impl Session {
             })
             .collect();
         let mut header = serde_json::to_vec(&json!({
-            "bones": bones.iter().map(|b| b.name()).collect::<Vec<_>>(),
-            "parents": bones.iter().map(|b| parent(*b).map(|p| index(&p) as usize)).collect::<Vec<_>>(),
-            "joints": bones.iter().map(|b| self.rig.joints[b].as_vec3().to_array()).collect::<Vec<_>>(),
+            "bones": bones.iter().map(|b| b.name.as_str()).collect::<Vec<_>>(),
+            "parents": bones.iter().map(|b| b.parent.map(|p| places[&p])).collect::<Vec<_>>(),
+            "joints": bones.iter().map(|b| self.rig.joints[&b.bone].as_vec3().to_array()).collect::<Vec<_>>(),
             "weapon": self.rig.weapon.as_ref().map(|w| [w.grip.as_vec3().to_array(), w.tip.as_vec3().to_array()]),
             "groups": groups,
             "textures": textures,
@@ -191,7 +188,7 @@ impl Session {
             Some(number) => self.project.version_path(id, number)?,
             None => self.project.clip_path(id)?,
         };
-        let motion = solve(&Clip::load(&path)?, &self.rig);
+        let motion = solve(&Clip::load(&path, &self.rig)?, &self.rig);
         let renderer = Renderer::new(&self.rig)?;
         let framing = renderer.framing(View::ThreeQuarter, &[&motion]);
         let mut strip = image::RgbImage::new((size * frames.len().max(1)) as u32, size as u32);
@@ -235,22 +232,8 @@ impl Session {
     }
 }
 
-fn parent(bone: Bone) -> Option<Bone> {
-    Some(match bone {
-        Bone::Hips => return None,
-        Bone::Spine | Bone::UpperLeg(_) => Bone::Hips,
-        Bone::Chest => Bone::Spine,
-        Bone::Head | Bone::UpperArm(_) => Bone::Chest,
-        Bone::LowerArm(side) => Bone::UpperArm(side),
-        Bone::Hand(side) => Bone::LowerArm(side),
-        Bone::LowerLeg(side) => Bone::UpperLeg(side),
-        Bone::Foot(side) => Bone::LowerLeg(side),
-        Bone::Toes(side) => Bone::Foot(side),
-    })
-}
-
-fn placements(motion: &Motion) -> Vec<Vec<f32>> {
-    let bones = Bone::all();
+fn placements(rig: &Rig, motion: &Motion) -> Vec<Vec<f32>> {
+    let bones = &rig.bones;
     let mut before = vec![DQuat::IDENTITY; bones.len()];
     motion
         .frames
@@ -258,7 +241,7 @@ fn placements(motion: &Motion) -> Vec<Vec<f32>> {
         .map(|frame| {
             let mut numbers = Vec::with_capacity(bones.len() * 7);
             for (bone, before) in bones.iter().zip(&mut before) {
-                let placed = &frame.bones[bone];
+                let placed = &frame.bones[&bone.bone];
                 let mut turn = DQuat::from_mat3(&placed.turn);
                 // The same turn has two spellings. Keep to one, so that blending takes the short way.
                 if turn.dot(*before) < 0.0 {

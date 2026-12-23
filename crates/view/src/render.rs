@@ -66,7 +66,7 @@ const GHOST: [f64; 3] = [0.20, 0.40, 0.95];
 const SMOOTH: usize = 2;
 
 pub struct Renderer<'a> {
-    rig: &'a Rig,
+    pub(crate) rig: &'a Rig,
     textures: Vec<RgbImage>,
 }
 
@@ -149,7 +149,7 @@ impl<'a> Renderer<'a> {
     fn ground(&self, framing: &Framing, size: usize) -> Canvas {
         let [right, up, back] = framing.axes;
         let mut color = vec![BACKGROUND; size * size];
-        let grid = self.rig.joints[&aviato_core::Bone::Head].z / 4.0;
+        let grid = self.rig.height / 4.0;
         for y in 0..size {
             for x in 0..size {
                 let at = |v: usize| (v as f64 + 0.5) / size as f64 - 0.5;

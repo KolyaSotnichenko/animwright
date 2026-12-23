@@ -3,7 +3,7 @@ use std::ops::RangeInclusive;
 use glam::DVec3;
 
 use crate::clip::Clip;
-use crate::rig::{Bone, Rig, Side};
+use crate::rig::{Bone, Foot, Rig, RigBone, Side};
 use crate::solve::{Frame, Motion};
 
 /// Which requirement a measurement belongs to.
@@ -48,8 +48,8 @@ pub struct Report {
     pub checks: Vec<Check>,
     /// Fastest moment of the striking part: frame and speed in units per second.
     pub fastest: Option<(usize, f64)>,
-    /// Frames in which each foot is on the ground.
-    pub contacts: Vec<(Side, Vec<bool>)>,
+    /// Frames in which each foot is on the ground, in the order of `Rig::feet`.
+    pub contacts: Vec<Vec<bool>>,
 }
 
 impl Check {
@@ -79,7 +79,7 @@ impl Report {
     }
 }
 
-/// How high the ball of the foot may be and still count as standing.
+/// How high the ball of the knight's foot may be and still count as standing.
 const CONTACT_HEIGHT: f64 = 0.012;
 
 pub fn check(clip: &Clip, rig: &Rig, motion: &Motion) -> Report {
@@ -88,23 +88,25 @@ pub fn check(clip: &Clip, rig: &Rig, motion: &Motion) -> Report {
     let mut checks = Vec::new();
 
     let mut contacts = Vec::new();
-    for side in Side::BOTH {
-        let toes = Bone::Toes(side);
-        let on: Vec<bool> =
-            frames.iter().map(|f| f.bones[&toes].position.z < rig.joints[&toes].z + CONTACT_HEIGHT).collect();
-        foot_slide(clip, side, frames, &on, &mut checks);
+    for (i, foot) in rig.feet.iter().enumerate() {
+        let toes = foot.bone;
+        let on: Vec<bool> = frames
+            .iter()
+            .map(|f| f.bones[&toes].position.z < rig.joints[&toes].z + CONTACT_HEIGHT * rig.scale)
+            .collect();
+        foot_slide(clip, rig, foot, frames, &on, &mut checks);
 
-        let limit = require.max_reach_miss.unwrap_or(0.03);
-        let missed: Vec<f64> = frames.iter().map(|f| f.foot_missed_by[&side]).collect();
-        worst(Kind::Reach, &missed, limit, format!("foot_{} target is out of reach", side.suffix()), &mut checks);
-        contacts.push((side, on));
+        let limit = require.max_reach_miss.unwrap_or(0.03 * rig.scale);
+        let missed: Vec<f64> = frames.iter().map(|f| f.foot_missed_by[i]).collect();
+        worst(Kind::Reach, &missed, limit, format!("{} target is out of reach", foot.name), &mut checks);
+        contacts.push(on);
     }
 
-    let limit = require.max_below_ground.unwrap_or(0.02);
-    for bone in Bone::all() {
-        let Some(points) = rig.surface.get(&bone) else { continue };
-        let depth: Vec<f64> = frames.iter().map(|f| depth(f, bone, rig.joints[&bone], points)).collect();
-        worst(Kind::Ground, &depth, limit, format!("{} is below the ground", bone.name()), &mut checks);
+    let limit = require.max_below_ground.unwrap_or(0.02 * rig.scale);
+    for RigBone { bone, name, .. } in &rig.bones {
+        let Some(points) = rig.surface.get(bone) else { continue };
+        let depth: Vec<f64> = frames.iter().map(|f| depth(f, *bone, rig.joints[bone], points)).collect();
+        worst(Kind::Ground, &depth, limit, format!("{name} is below the ground"), &mut checks);
     }
     if rig.weapon.is_some() {
         let hand = Bone::Hand(Side::Right);
@@ -113,18 +115,18 @@ pub fn check(clip: &Clip, rig: &Rig, motion: &Motion) -> Report {
     }
 
     let limit = require.max_limb_turn.unwrap_or(150.0);
-    for bone in Bone::all() {
+    for RigBone { bone, name, .. } in &rig.bones {
         let turns: Vec<f64> = std::iter::once(0.0)
             .chain(frames.windows(2).map(|w| {
-                let step = w[0].bones[&bone].turn.transpose() * w[1].bones[&bone].turn;
+                let step = w[0].bones[bone].turn.transpose() * w[1].bones[bone].turn;
                 let trace = step.x_axis.x + step.y_axis.y + step.z_axis.z;
                 ((trace - 1.0) / 2.0).clamp(-1.0, 1.0).acos().to_degrees()
             }))
             .collect();
-        worst(Kind::Turn, &turns, limit, format!("{} snaps round in one frame", bone.name()), &mut checks);
+        worst(Kind::Turn, &turns, limit, format!("{name} snaps round in one frame"), &mut checks);
     }
 
-    let speeds = strike_speeds(clip, motion);
+    let speeds = strike_speeds(clip, rig, motion);
     let fastest = (0..speeds.len()).max_by(|a, b| speeds[*a].total_cmp(&speeds[*b])).map(|i| (i + 1, speeds[i]));
     if let (Some(wanted), Some((frame, _))) = (require.hit_frame, fastest) {
         let off = frame.abs_diff(wanted);
@@ -149,14 +151,14 @@ pub fn check(clip: &Clip, rig: &Rig, motion: &Motion) -> Report {
 }
 
 /// Where the striking part is in every frame. Empty when the clip strikes with a weapon and there is none.
-pub fn strike_path(clip: &Clip, motion: &Motion) -> Vec<DVec3> {
-    let bone = Bone::named(clip.striker());
+pub fn strike_path(clip: &Clip, rig: &Rig, motion: &Motion) -> Vec<DVec3> {
+    let bone = rig.find(clip.striker());
     motion.frames.iter().filter_map(|f| bone.map_or(f.weapon_tip, |b| Some(f.bones[&b].position))).collect()
 }
 
 /// Units per second between each frame and the next.
-pub fn strike_speeds(clip: &Clip, motion: &Motion) -> Vec<f64> {
-    strike_path(clip, motion).windows(2).map(|w| w[0].distance(w[1]) * clip.fps).collect()
+pub fn strike_speeds(clip: &Clip, rig: &Rig, motion: &Motion) -> Vec<f64> {
+    strike_path(clip, rig, motion).windows(2).map(|w| w[0].distance(w[1]) * clip.fps).collect()
 }
 
 /// The fastest moment that belongs to another movement than the peak: speed must drop to half in between.
@@ -185,9 +187,9 @@ fn worst(kind: Kind, values: &[f64], limit: f64, what: String, checks: &mut Vec<
 
 /// Measures every stretch of contact separately and records the worst. When the character runs in
 /// place the ground moves, so only uneven foot speed counts as sliding.
-fn foot_slide(clip: &Clip, side: Side, frames: &[Frame], on: &[bool], checks: &mut Vec<Check>) {
-    let limit = clip.require.max_foot_slide.unwrap_or(0.03);
-    let toes = Bone::Toes(side);
+fn foot_slide(clip: &Clip, rig: &Rig, foot: &Foot, frames: &[Frame], on: &[bool], checks: &mut Vec<Check>) {
+    let limit = clip.require.max_foot_slide.unwrap_or(0.03 * rig.scale);
+    let toes = foot.bone;
     let mut worst: Option<Check> = None;
     let mut start = 0;
     while start < on.len() {
@@ -209,7 +211,7 @@ fn foot_slide(clip: &Clip, side: Side, frames: &[Frame], on: &[bool], checks: &m
         if worst.as_ref().is_none_or(|w| slide > w.value) {
             worst = Some(Check {
                 kind: Kind::Slide,
-                what: format!("foot_{} slides on the ground", side.suffix()),
+                what: format!("{} slides on the ground", foot.name),
                 frames: start..=end,
                 value: slide,
                 limit,

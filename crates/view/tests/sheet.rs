@@ -7,7 +7,7 @@ use aviato_view::{Renderer, View, closeup, overview};
 fn the_knight_is_visible_and_moves() {
     let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/knight");
     let (_, rig) = Character::load(&folder.join("character.toml")).unwrap();
-    let clip = Clip::load(&folder.join("attack.toml")).unwrap();
+    let clip = Clip::load(&folder.join("attack.toml"), &rig).unwrap();
     let motion = solve(&clip, &rig);
     let renderer = Renderer::new(&rig).unwrap();
     let framing = renderer.framing(View::Front, &[&motion]);

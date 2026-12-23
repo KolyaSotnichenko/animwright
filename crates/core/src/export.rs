@@ -5,7 +5,8 @@ use std::collections::BTreeMap;
 use glam::{DMat3, DMat4, DQuat, DVec3};
 use serde_json::{Map, Value, json};
 
-use crate::rig::{Bone, Character, Side, Skeleton, plain};
+use crate::rig::{Bone, Character, Side, plain};
+use crate::skeleton::Skeleton;
 use crate::solve::Motion;
 use crate::{Error, Result};
 
@@ -380,7 +381,8 @@ mod tests {
     }
 
     fn clip(name: &str) -> Clip {
-        Clip::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/knight").join(name)).unwrap()
+        Clip::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/knight").join(name), &knight().1)
+            .unwrap()
     }
 
     /// Where the file itself puts each joint in one frame, in engine space.
@@ -424,9 +426,10 @@ mod tests {
             let file = exporter.clip(&clip.name, &motion, clip.fps, root_motion);
             for (i, frame) in motion.frames.iter().enumerate() {
                 let written = joints(&file, i);
-                for bone in Bone::all() {
-                    let off = written[&rig.names[&bone]].distance(frame.bones[&bone].position);
-                    assert!(off < 1e-4, "{name}, frame {i}: {} is off by {off}", bone.name());
+                for bone in &rig.bones {
+                    let node = bone.node.as_ref().unwrap();
+                    let off = written[node].distance(frame.bones[&bone.bone].position);
+                    assert!(off < 1e-4, "{name}, frame {i}: {} is off by {off}", bone.name);
                 }
             }
         }

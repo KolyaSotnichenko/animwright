@@ -4,7 +4,7 @@ use std::fmt::Write;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
-use aviato_core::{Bone, Character, Clip, Report, Rig, check, search, solve};
+use aviato_core::{Character, Clip, Report, Rig, check, search, solve};
 use aviato_project::VariantFile;
 use aviato_view::{Renderer, View, closeup, overview, variants};
 use image::RgbImage;
@@ -24,13 +24,13 @@ pub fn load_rig(path: &Path) -> Result<Rig> {
 
 pub fn describe_rig(rig: &Rig) -> String {
     let mut out = String::new();
-    for bone in Bone::all() {
-        let p = rig.joints[&bone];
+    for bone in &rig.bones {
+        let p = rig.joints[&bone.bone];
         let _ = writeln!(
             out,
             "{:<12} {:<14} left {:>6.3}  forward {:>6.3}  up {:>6.3}",
-            bone.name(),
-            rig.names[&bone],
+            bone.name,
+            bone.node.as_deref().unwrap_or("(imagined)"),
             p.x,
             -p.y,
             p.z
@@ -44,19 +44,19 @@ pub fn describe_rig(rig: &Rig) -> String {
 }
 
 pub fn check_clip(rig: &Rig, path: &Path) -> Result<(Clip, Report)> {
-    let clip = Clip::load(path)?;
+    let clip = Clip::load(path, rig)?;
     let report = check(&clip, rig, &solve(&clip, rig));
     Ok((clip, report))
 }
 
-pub fn describe_report(clip: &Clip, report: &Report) -> String {
+pub fn describe_report(clip: &Clip, rig: &Rig, report: &Report) -> String {
     let mut out = format!("{} {}", if report.passed() { "ok  " } else { "FAIL" }, clip.name);
     if let Some((frame, speed)) = report.fastest {
         let _ = write!(out, "\n     {} is fastest at frame {frame}: {speed:.1} units/s", clip.striker());
     }
-    for (side, on) in &report.contacts {
+    for (foot, on) in rig.feet.iter().zip(&report.contacts) {
         let line: String = on.iter().map(|c| if *c { '#' } else { '.' }).collect();
-        let _ = write!(out, "\n     foot_{} {line}", side.suffix());
+        let _ = write!(out, "\n     {} {line}", foot.name);
     }
     for i in report.issues() {
         let (from, to) = (i.frames.start(), i.frames.end());
@@ -83,16 +83,16 @@ pub struct Look {
 }
 
 pub fn look(rig: &Rig, path: &Path, before: Option<&Path>, side: View, frames: &[usize]) -> Result<Look> {
-    let clip = Clip::load(path)?;
+    let clip = Clip::load(path, rig)?;
     let motion = solve(&clip, rig);
     let report = check(&clip, rig, &motion);
-    let before = before.map(Clip::load).transpose()?.map(|old| solve(&old, rig));
+    let before = before.map(|path| Clip::load(path, rig)).transpose()?.map(|old| solve(&old, rig));
     let renderer = Renderer::new(rig)?;
     let sheet = match frames {
         [] => overview(&renderer, &clip, &motion, &report, before.as_ref(), side),
         some => closeup(&renderer, &clip, &motion, &report, before.as_ref(), side, some),
     };
-    Ok(Look { sheet, report: describe_report(&clip, &report) })
+    Ok(Look { sheet, report: describe_report(&clip, rig, &report) })
 }
 
 /// The side from which the second view of a sheet looks.
@@ -115,7 +115,7 @@ pub struct Varied {
 
 /// Writes the kept variants as `1.toml`, `2.toml`... in `out`.
 pub fn vary(rig: &Rig, path: &Path, out: &Path, count: usize, keep: usize, seed: u64) -> Result<Varied> {
-    let clip = Clip::load(path)?;
+    let clip = Clip::load(path, rig)?;
     let found = search(&clip, rig, count, keep, seed)?;
     let mut summary = format!("tried {}, {} met every requirement", found.tried, found.passed);
     for (what, times) in &found.discarded {
