@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use glam::Vec3;
 use rayon::prelude::*;
 
-use crate::file::RigFile;
+use crate::file::{Kind, RigFile};
 use crate::joints::Bone;
 use crate::model::Model;
 use crate::volume::Volume;
@@ -20,6 +20,8 @@ pub type Weights = [(u16, f32); 4];
 const ROUNDS: usize = 220;
 /// How far the borders between bones are evened out, in parts of the height.
 const BLUR: f32 = 0.014;
+/// How far above the hip sockets the legs still move the skin, in parts of the height.
+const BELT: f32 = 0.05;
 const NOBODY: u16 = u16::MAX;
 
 /// Weights for every point of every surface of the model, in order.
@@ -122,6 +124,9 @@ pub fn bind(
         let bone = nearest(bones, points[i]);
         names.iter().zip(&mut heat).filter(|(b, _)| **b == bone).for_each(|(_, h)| h[i] = 1.0);
     }
+    if file.kind == Kind::Biped {
+        free_the_belt(model.height, bones, &points, &names, &mut heat);
+    }
     let skin = Skin::new(model);
     let mut weights: Vec<Weights> = (0..points.len())
         .into_par_iter()
@@ -213,6 +218,22 @@ fn around(volume: &Volume, reached: &[bool], p: Vec3) -> Vec<(usize, f32)> {
     let sum: f32 = out.iter().map(|o| o.1).sum();
     out.iter_mut().for_each(|o| o.1 /= sum);
     out
+}
+
+/// What is above the hip sockets belongs to the pelvis. The heat of the legs reaches the belt too,
+/// and in a squat they would pull its two sides down and leave a notch in the middle.
+fn free_the_belt(height: f32, bones: &[Bone], points: &[Vec3], names: &[u16], heat: &mut [Vec<f32>]) {
+    let of = |name: &str| names.iter().position(|b| bones[*b as usize].name == name);
+    let Some(pelvis) = of("pelvis") else { return };
+    for thigh in [of("thigh_l"), of("thigh_r")].into_iter().flatten() {
+        let socket = bones[names[thigh] as usize].at.y;
+        for (i, p) in points.iter().enumerate() {
+            let above = ((p.y - socket) / (height * BELT)).clamp(0.0, 1.0);
+            let moved = heat[thigh][i] * above * above * (3.0 - 2.0 * above);
+            heat[thigh][i] -= moved;
+            heat[pelvis][i] += moved;
+        }
+    }
 }
 
 /// The surface as one skin, whatever pieces the file cuts it into.
