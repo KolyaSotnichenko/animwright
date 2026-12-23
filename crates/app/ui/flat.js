@@ -147,8 +147,8 @@ export class Flat {
     if (shown.before) this.ghost(this.at(shown.before, shown.beforeTime), view, 0.5, GHOST);
     this.paint(pen, frame, view);
     if (this.layers.path) {
-      if (shown.before) this.path(shown.before.tip, view, '#8fc1ff');
-      this.path(shown.clip.tip, view, '#ffb02e', shown.time);
+      if (shown.before) this.path(shown.before.tip, view, GHOST);
+      this.path(shown.clip.tip, view, '#ff6a3d', shown.time);
     }
     if (this.layers.skeleton) this.skeleton(frame, view);
     if (this.chosen) this.outline(frame, view, this.chosen);
@@ -177,7 +177,7 @@ export class Flat {
       this.pen.clip();
       this.ground(view, x, w);
       this.paint(this.pen, this.at(clip, time), view);
-      this.path(clip.tip, view, '#ffb02e', time);
+      this.path(clip.tip, view, '#ff6a3d', time);
       this.pen.restore();
     });
   }
@@ -218,7 +218,7 @@ export class Flat {
   skeleton(frame, view) {
     const pen = this.pen;
     const places = this.pivots(frame).map((p) => this.screen(p, view));
-    pen.strokeStyle = '#8fc1ff';
+    pen.strokeStyle = '#f2f2f3';
     pen.lineWidth = 2.5;
     this.model.parts.forEach(({ parent }, i) => {
       if (parent === null || parent === undefined) return;
@@ -228,7 +228,7 @@ export class Flat {
       pen.stroke();
     });
     pen.lineWidth = 1.5;
-    pen.strokeStyle = '#1e5fb8';
+    pen.strokeStyle = '#0c0c0d';
     pen.fillStyle = '#fff';
     for (const [x, y] of places) {
       pen.beginPath();
@@ -245,7 +245,7 @@ export class Flat {
     const part = this.model.parts[index];
     const { width, height } = part.images[name];
     const pen = this.pen;
-    pen.strokeStyle = '#8fc1ff';
+    pen.strokeStyle = '#f2f2f3';
     pen.lineWidth = 1.5;
     pen.beginPath();
     for (const [x, y] of [[0, 0], [width, 0], [width, height], [0, height]]) {
@@ -258,7 +258,7 @@ export class Flat {
 
   ring([x, y]) {
     const pen = this.pen;
-    pen.strokeStyle = '#ffc35c';
+    pen.strokeStyle = '#ff7a50';
     pen.lineWidth = 3;
     pen.beginPath();
     pen.arc(x, y, 17, 0, 7);

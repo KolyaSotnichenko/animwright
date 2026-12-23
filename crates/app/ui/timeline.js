@@ -57,21 +57,21 @@ export function drawLines({ clip, time, marks }) {
   const x = (frame) => place(frame, last, w);
   g.font = '12px Inter, sans-serif';
   g.textAlign = 'center';
-  g.fillStyle = '#b4b9c1';
+  g.fillStyle = '#96969c';
   const step = [1, 2, 5, 10, 20, 50, 100].find((s) => x(s) - x(0) >= 26) ?? 200;
   for (let i = 0; i <= last; i += step) g.fillText(i, x(i), 23);
-  g.fillStyle = '#141516';
+  g.fillStyle = '#242427';
   g.fillRect(0, 37, w, 1);
-  g.fillStyle = '#1f2022';
+  g.fillStyle = '#0c0c0d';
   g.fillRect(0, 38, w, 61);
   clip.rows.forEach((row, i) => {
     const y = TOP + i * ROW;
-    g.fillStyle = i % 2 ? '#2b2d30' : '#28292c';
+    g.fillStyle = i % 2 ? '#111113' : '#0e0e10';
     g.fillRect(0, y, w, ROW - 1);
     const middle = y + 13;
     const contact = clip.contacts[row.name];
     if (contact) {
-      g.fillStyle = '#4f9e7c';
+      g.fillStyle = '#5c5c62';
       for (let a = 0; a <= last; a++) {
         if (!contact[a]) continue;
         let b = a;
@@ -80,7 +80,7 @@ export function drawLines({ clip, time, marks }) {
         a = b;
       }
     } else {
-      g.fillStyle = '#5a5f67';
+      g.fillStyle = '#3a3a3f';
       g.fillRect(x(0), middle - 1, x(last) - x(0), 2);
     }
     for (const frame of row.keys) {
@@ -88,13 +88,13 @@ export function drawLines({ clip, time, marks }) {
       g.save();
       g.translate(x(frame), middle);
       g.rotate(Math.PI / 4);
-      g.fillStyle = hot ? '#ffb02e' : '#e6e8eb';
+      g.fillStyle = hot ? '#ff6a3d' : '#f2f2f3';
       g.fillRect(-4.5, -4.5, 9, 9);
       g.restore();
     }
   });
   for (const frame of marks) {
-    g.fillStyle = '#ffc35c';
+    g.fillStyle = '#ff7a50';
     g.beginPath();
     g.moveTo(x(frame) - 6, 28);
     g.lineTo(x(frame) + 6, 28);
@@ -102,13 +102,13 @@ export function drawLines({ clip, time, marks }) {
     g.fill();
   }
   const now = x(time);
-  g.fillStyle = '#fff';
-  g.fillRect(now - 1, 24, 2, tall);
-  g.fillStyle = '#3d8bfd';
+  g.fillStyle = '#ff6a3d';
+  g.fillRect(now - 0.5, 24, 1, tall);
+  g.fillStyle = '#ff6a3d';
   g.beginPath();
   g.roundRect(now - 14, 7, 28, 20, 4);
   g.fill();
-  g.fillStyle = '#06162e';
+  g.fillStyle = '#1c0a03';
   g.font = '600 12px Inter, sans-serif';
   g.fillText(Math.round(time), now, 21);
 }

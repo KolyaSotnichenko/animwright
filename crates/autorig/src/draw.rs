@@ -12,6 +12,10 @@ use crate::model::{Model, bounds};
 use crate::pose::TestPose;
 
 const PAPER: Color = [24, 26, 29];
+/// Behind the model, for the agent.
+const LIGHT: Color = [205, 212, 222];
+/// Behind the model in the window, which is dark.
+const DARK: Color = [41, 41, 44];
 const INK: Color = [226, 229, 233];
 const FAINT: Color = [150, 156, 164];
 const SURE: Color = [40, 230, 120];
@@ -63,6 +67,16 @@ impl Frame {
     }
 }
 
+/// The model alone, for a window that draws the joints over it.
+pub struct Plain {
+    /// Squares from the front, where left is to the right, and from the side, where forward is to the right.
+    pub pictures: [RgbImage; 2],
+    /// What is in the middle of the squares: left, forward and up in percent of the height.
+    pub center: [f64; 3],
+    /// Width of the squares in the same percent.
+    pub size: f64,
+}
+
 pub struct Painter<'a> {
     model: &'a Model,
     textures: Vec<RgbImage>,
@@ -96,7 +110,7 @@ impl<'a> Painter<'a> {
             .par_iter()
             .map(|(view, ..)| {
                 let frame = Frame { axes: view.axes(), center, size };
-                let mut picture = self.solid(&rest, &frame, SIDE);
+                let mut picture = self.solid(&rest, &frame, SIDE, LIGHT);
                 self.rulers(&mut picture, &frame);
                 let pixel = |p: Vec3| {
                     let [x, y, _] = frame.at(p);
@@ -162,6 +176,31 @@ impl<'a> Painter<'a> {
         sheet
     }
 
+    pub fn plain(&self, pixels: u32) -> Plain {
+        let rest: Vec<Vec<Vec3>> = self.model.parts.iter().map(|p| p.points.clone()).collect();
+        let (low, high) = bounds(rest.iter().flatten());
+        let (center, size) = ((low + high) / 2.0, (high - low).max_element() * 1.06);
+        let draw = |view: View| self.solid(&rest, &Frame { axes: view.axes(), center, size }, pixels, DARK);
+        let (front, side) = rayon::join(|| draw(View::Front), || draw(View::Side));
+        Plain {
+            pictures: [front, side],
+            center: self.model.percent(center),
+            size: f64::from(size / self.model.height) * 100.0,
+        }
+    }
+
+    /// One test pose from the front, from the side and from between them.
+    pub fn pose(&self, pose: &TestPose, pixels: u32) -> Vec<RgbImage> {
+        let (low, high) = bounds(pose.points.iter().flatten());
+        let size = (high - low).max_element() * 1.06;
+        [View::Front, View::Side, View::ThreeQuarter]
+            .par_iter()
+            .map(|v| {
+                self.solid(&pose.points, &Frame { axes: v.axes(), center: (low + high) / 2.0, size }, pixels, DARK)
+            })
+            .collect()
+    }
+
     /// Each test pose from the front, the side and the back.
     pub fn poses(&self, poses: &[TestPose]) -> RgbImage {
         const CELL: u32 = 380;
@@ -174,7 +213,9 @@ impl<'a> Painter<'a> {
             let size = (high - low).max_element() * 1.06;
             let cells: Vec<RgbImage> = views
                 .par_iter()
-                .map(|v| self.solid(&pose.points, &Frame { axes: v.axes(), center: (low + high) / 2.0, size }, CELL))
+                .map(|v| {
+                    self.solid(&pose.points, &Frame { axes: v.axes(), center: (low + high) / 2.0, size }, CELL, LIGHT)
+                })
                 .collect();
             let y = GAP + row as u32 * (CELL + label);
             let worst: Vec<String> = pose.torn.iter().take(4).map(|t| format!("{} x{:.1}", t.bone, t.worst)).collect();
@@ -215,9 +256,9 @@ impl<'a> Painter<'a> {
         }
     }
 
-    fn solid(&self, points: &[Vec<Vec3>], frame: &Frame, pixels: u32) -> RgbImage {
+    fn solid(&self, points: &[Vec<Vec3>], frame: &Frame, pixels: u32, behind: Color) -> RgbImage {
         let size = pixels as usize * 2;
-        let mut color = vec![[205u8, 212, 222]; size * size];
+        let mut color = vec![behind; size * size];
         let mut depth = vec![f64::NEG_INFINITY; size * size];
         let light = (frame.axes[0] * -0.4 + frame.axes[1] * 0.7 + frame.axes[2]).normalize();
         for (part, points) in self.model.parts.iter().zip(points) {
