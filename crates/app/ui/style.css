@@ -154,8 +154,9 @@ aside { flex: none; background: var(--panel); overflow-y: auto; }
 #lines { position: absolute; inset: 0; width: 100%; height: 100%; }
 #scrub { position: absolute; left: 16px; top: 0; width: calc(100% - 44px); height: 100%; margin: 0; opacity: 0; cursor: ew-resize; }
 #track:has(#scrub:focus-visible) { outline: 2px solid var(--ink); outline-offset: -2px; }
-#poses button { position: absolute; top: 41px; height: 56px; padding: 0 6px 0 50px; overflow: hidden; text-align: left; white-space: nowrap; border: 1px solid transparent; background: var(--card); border-radius: 0 6px 6px 0; }
-#poses .picture { position: absolute; left: 0; top: 0; width: 42px; height: 56px; background-repeat: no-repeat; }
+#poses button { position: absolute; top: 41px; height: 56px; padding: 37px 5px 0; overflow: hidden; text-align: left; font-size: 12px; line-height: 16px; border: 1px solid transparent; background: var(--card); border-radius: 0 6px 6px 0; }
+#poses .picture { position: absolute; left: 0; top: 0; width: 38px; height: 38px; background-repeat: no-repeat; }
+#poses b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #poses button.now { border: 2px solid var(--ink); }
 #poses button.marked { border: 2px solid var(--hot); }
 
