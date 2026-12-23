@@ -12,6 +12,14 @@ export const PARTS = {
 export const ROWS = { arm_r: 'Права рука', weapon: 'Зброя', arm_l: 'Ліва рука', foot_r: 'Права стопа', foot_l: 'Ліва стопа',
   hand_r: 'Пальці правої', hand_l: 'Пальці лівої', face: 'Обличчя', cloth: 'Тканина' };
 
+// Creatures are built in many ways, so their parts are named by the engine: leg_front_l, wing_r_2, tail.
+const GROUPS = {
+  body: ['Тулуб', 0], spine: ['Спина', 1], neck: ['Шия', 1], head: ['Голова', 1], tail: ['Хвіст', 0], jaw: ['Щелепа', 1],
+  leg: ['Лапа', 1], wing: ['Крило', 2], fin: ['Плавець', 0], arm: ['Рука', 1], ear: ['Вухо', 2], horn: ['Ріг', 0],
+  antenna: ['Вусик', 0], fang: ['Ікло', 2], abdomen: ['Черевце', 2], torso: ['Живіт', 0],
+};
+const ENDS = { front: ['передній', 'передня', 'переднє'], back: ['задній', 'задня', 'заднє'], l: ['лівий', 'ліва', 'ліве'], r: ['правий', 'права', 'праве'] };
+
 export const CHECKS = {
   hit: ['Влучання', 'Кадр, на якому зброя чи частина тіла, що б’є, рухається найшвидше. Допускається різниця в один кадр.', 'hit'],
   force: ['Сила удару', 'Швидкість найшвидшого іншого руху тієї ж частини, у відсотках від удару. Якщо вона майже така сама, удар слабкий.', 'power'],
@@ -19,6 +27,8 @@ export const CHECKS = {
   ground: ['Нижче підлоги', 'Наскільки тіло чи зброя провалюється під підлогу.', 'floor'],
   turn: ['Ривки', 'Найбільший поворот кістки за один кадр.', 'jerk'],
   reach: ['Крок у межах ноги', 'Наскільки ціль стопи далі, ніж дістає нога.', 'reach'],
+  limit: ['Межі руху', 'Наскільки деталь предмета виходить за межі, задані для неї: у градусах для повороту, у метрах для зсуву.', 'limit'],
+  through: ['Крізь деталь', 'Наскільки глибоко одна деталь предмета заходить в іншу.', 'through'],
 };
 
 const number = (value, digits) => value.toLocaleString('uk', { maximumFractionDigits: digits });
@@ -29,17 +39,26 @@ const distance = (check, value) => check.pixels ? `${number(value, 1)} пкс` :
 export function measured(check) {
   if (check.kind === 'hit') return `кадр ${check.value}`;
   if (check.kind === 'force') return `${number(check.value * 100, 0)}%`;
+  if (check.kind === 'limit') return number(check.value, 2);
   return check.kind === 'turn' ? `${number(check.value, 0)}°` : distance(check, check.value);
 }
 
 export function wanted(check) {
   if (check.kind === 'hit') return `кадр ${check.limit}`;
   if (check.kind === 'force') return `до ${number(check.limit * 100, 0)}%`;
+  if (check.kind === 'limit') return `до ${number(check.limit, 2)}`;
   return `до ${check.kind === 'turn' ? `${number(check.limit, 0)}°` : distance(check, check.limit)}`;
 }
 
 /** A body part or a row. A character may have parts of its own, and those keep their names. */
-export const part = (name) => ROWS[name] ?? PARTS[name] ?? name;
+export function part(name) {
+  const known = ROWS[name] ?? PARTS[name];
+  if (known) return known;
+  const [first, ...rest] = name.split('_');
+  if (!GROUPS[first]) return name;
+  const [word, gender] = GROUPS[first];
+  return [word, ...rest.map((end) => ENDS[end]?.[gender] ?? end)].join(' ');
+}
 
 /** 1 кліп, 2 кліпи, 5 кліпів. */
 export function count(n, one, few, many) {

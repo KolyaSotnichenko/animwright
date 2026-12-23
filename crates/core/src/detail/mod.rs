@@ -149,5 +149,5 @@ pub(crate) fn check(clip: &Clip, rig: &Rig, frames: &[Frame], checks: &mut Vec<C
 /// Where a bone would be if it were fixed to its parent.
 pub(crate) fn carried(rig: &Rig, frame: &Frame, parent: Bone, bone: Bone) -> Placed {
     let above = frame.bones[&parent];
-    Placed { position: above.position + above.turn * (rig.joints[&bone] - rig.joints[&parent]), turn: above.turn }
+    Placed { position: above.carry(rig.joints[&bone] - rig.joints[&parent]), ..above }
 }

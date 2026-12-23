@@ -17,7 +17,7 @@ aviato: check game animations written as text
 
   aviato rig <character.toml>                      show the bones found in a model
   aviato check <character.toml> <clip.toml>...     solve the clips and check them
-  aviato look <character.toml> <clip.toml> <out.png> [--before <old-clip.toml>] [--side left] [--frames 7,12]
+  aviato look <character.toml> <clip.toml> <out.png> [--before <old-clip.toml>] [--side left|top] [--frames 7,12]
                                                    [--zoom face|hand_r|hand_l|cloth]
                                                    draw what the motion looks like
   aviato vary <character.toml> <clip.toml> <out-folder> [--count 300] [--keep 6] [--seed 1]

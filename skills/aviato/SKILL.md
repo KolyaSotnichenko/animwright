@@ -1,6 +1,6 @@
 ---
 name: aviato
-description: Make or fix a game character animation with Aviato, in 3D or 2D. Use when asked to create, change or check a clip such as an idle, run, attack, hit or death, to turn a clip into sprites, or to align a sprite sheet.
+description: Make or fix a game animation of a person, an animal, any other creature or an object with Aviato, in 3D or 2D. Use when asked to create, change or check a clip such as an idle, walk, run, flight, attack, hit or death, or a door, turret, vehicle, reload or pickup, to turn a clip into sprites, or to align a sprite sheet.
 ---
 
 # Making an animation with Aviato
@@ -66,9 +66,11 @@ phase = "hit"
 chest = [10, 20, 4]
 ```
 
+Start with `rig`: it lists the bones and channels of this model. If its first bone is `body`, it is a creature or an object: read "Creatures" or "Objects" below for its channels.
+
 A pose is the whole body: a channel that it leaves out is at rest there (arms down, feet on the ground). A key without `pose` sets only the channels under `[key.set]`; the others keep moving between their own keys.
 
-## Channels
+## Channels of a two-legged character
 
 Vectors are `[left, forward, up]`, so the character's right is negative. Turns are `[pitch, yaw, roll]` in degrees: positive bends forward, turns left, leans left.
 
@@ -143,6 +145,121 @@ stiffness = 0.35               # 0 is silk, 1 is a board; 0.3 without this line
 ```
 
 The channel `wind` blows on it: `[left, forward, up]` in model units per second.
+
+## Creatures
+
+Any body that is not a person on two legs: four legs, eight, wings, none. `kind = "creature"` in `character.toml`. The engine finds the parts by itself, and `rig` lists them with the joints of each. `[left, forward, up]` and `[pitch, yaw, roll]` mean the same as above. Positive pitch lowers what points forward, such as a neck or a head, and lifts what points back, such as a tail.
+
+| Channel | Meaning |
+| --- | --- |
+| `body`, `body_turn` | Offset and turn of the trunk. Standing paws stay where they are |
+| `leg_front_l`, `leg_2_r`, ... | Offset of the paw from its rest place on the ground, in model units |
+| `<leg>_turn` | `[pitch, yaw]` of the paw: positive pitch lifts the heel, negative lifts the toes. Legs that end in a tip, like a spider's, have none |
+| `<leg>_knee` | Swings the middle of the leg outward, in degrees |
+| `legs_hang` | 0: paws belong to the ground. 1: legs move with the body, for flight |
+| `spine`, `neck`, `head`, `tail`, `jaw`, ... | Turn of the whole part, shared by its bones. They add up along the body, so turn the head back when the neck turns |
+| `<part>_curl` | Bends a part of several bones into an S and keeps the direction of its tip |
+| `wing_l`, `fin_r`, `ear_l`, ... | `[up, forward, twist]`. The same numbers on both sides are mirrored |
+| `wing_l_1`, `wing_l_2`, ... | An extra turn of one bone of the wing, for example to fold it |
+
+`[lag]` works for every channel. `[trail]` makes a wave run along a part of several bones: each bone comes so many frames after the one before it.
+
+```toml
+[trail]
+tail = 1.5           # negative: the tip leads
+```
+
+**Walk and run cycles** (`loop = true`, `in_place = true`): a standing paw must go back at an even speed, the same for all paws, or it slides. Key it four times: where it lands (`up` 0), where it leaves (`up` 0), and, because the curve rounds its corners, one frame before landing a little further forward and in the air, and one frame after leaving a little further back and in the air. Add one key in the middle of the swing for the height. The orders of a four-legged animal:
+
+- walk: hind left, front left, hind right, front right, a quarter of the cycle apart; each paw stands for 60 to 70 % of it;
+- trot: diagonal pairs together, half a cycle apart;
+- gallop: both hind paws almost together, a stretch, both front paws, then all four gathered in the air. The spine bends down as they gather and straightens as they stretch.
+
+Eight legs: move 1 and 3 on one side with 2 and 4 on the other, half a cycle apart, or run a wave from the back to the front. Keep the body almost still.
+
+**Other bodies:**
+
+- Flight: `legs_hang = 1`, `body` up. The down stroke is stretched and slower at its end, on the up stroke the wing folds (`_curl`). Give wings a `[trail]` of about 0.7, and let the body rise on the down stroke.
+- Fish and snakes: swing `tail` left and right with a `[trail]`, so that the wave runs backwards. The head turns against it by a little. If the model has bones both before and after `body`, the front part needs the opposite sign and a negative trail.
+- Bites: `hit_with = "head"`. The body and the neck draw back and down, then the body leads and the head follows.
+
+**When the build is found wrong** (see `rig` and `look`), say it in `character.toml`:
+
+```toml
+kind = "creature"
+model = "Beast.glb"
+forward = "-z"       # where the front is in the file: +x, -x, +z or -z
+root = "Pelvis"      # the bone that carries the body
+
+[[part]]             # if there is any, list all of them, each after the part that carries it
+name = "leg_front_l" # mirrored parts end in _l and _r
+kind = "leg"         # leg stands on the ground, chain bends, wing is a mirrored chain
+bones = ["Shoulder_L", "Elbow_L", "Wrist_L", "Paw_L"]
+# foot = true        # leg only: the last bone is a paw that lies on the ground
+# toes = "Toes_L"    # leg only: stays on the ground when the heel lifts
+```
+
+Clips to start from are in the repository under `examples`: wolf (walk, gallop, bite), eagle (fly), spider (walk), piranha (swim), dragon (roar), snake (slither, strike).
+
+## Objects: doors, turrets, vehicles, weapons, pickups
+
+Anything that is not a body: `kind = "object"` in `character.toml`. The engine knows only stiff parts, what carries them and how they move, so describe the object yourself. A model may have a skeleton or be made of separate nodes. One solid mesh moves only as a whole.
+
+1. Write only `kind` and `model`, call `rig`, and `look` at any clip with one empty key. `rig` lists every part with its pivot and its box, all as `[left, forward, up]`. If the front shows its back, add `forward = "-z"`. If it shows a side, `"+x"` or `"-x"`.
+2. Then list the parts that move, each with an axis and limits:
+
+```toml
+kind = "object"
+model = "Tank.glb"
+
+[[part]]
+name = "door"
+bones = ["Door_Leaf", "Door_Handle"]  # nodes that move together. Left out: the node called `name`
+turn = { axis = [0, 0, 1], limits = [0, 110] }
+# pivot = [0.4, 0, 0]    # the hinge, if the node's own origin is not there
+# parent = "wall"        # what carries it, if not what the model says
+
+[[part]]
+name = "wheel"
+turn = { axis = [1, 0, 0], follows = "body.forward", ratio = 163.7 }  # 57.3 / radius: rolls by itself
+
+[[part]]
+name = "rod"
+aim = "barrel"           # keeps pointing at another part, as pistons, springs and ropes do
+through = ["barrel"]     # parts that it may pass through
+
+[[part]]
+name = "tread"
+kind = "track"           # links that travel along the line through their own places
+bones = ["Link_*"]       # all nodes that start so, by number; "Wheel#2" is the second of several with one name
+slide = { follows = "body.forward", ratio = -1 }
+# path = [[0, 0, 0], [0, 2, 1]]  # another line, for a conveyor or a sectional door; closed = true makes it a ring
+```
+
+A part without `slide`, `turn`, `size` and `aim` moves freely. If there is any `[[part]]`, nodes that you do not list stay with what carries them.
+
+| Channel | Meaning |
+| --- | --- |
+| `body`, `body_turn`, `body_size` | The whole object: offset, `[pitch, yaw, roll]`, and size (1 is as made) |
+| `<part>`, `<part>_turn`, `<part>_size` | The same for a part that moves freely, relative to what carries it |
+| `<part>_turn` with an axis | One number, in degrees. About up it turns left, about left it pitches forward, about forward it leans right |
+| `<part>_slide` | One number, in model units along the axis or the track |
+
+A part that `follows` has no channel of its own. A follower can follow any channel, such as a second gear with `follows = "gear_turn", ratio = -0.5`.
+
+**Timing of machines.** Between keys the engine speeds up and slows down softly, which suits a body and not always a machine. A key can say how it goes on: `ease = "linear"` (a motor), `"in"` (falls, slams), `"out"` (recoil, running out of speed), `"hold"` (stays, then jumps), or `ease = { door_turn = "in" }` for some channels. In a loop, `[advance]` says how much a channel grows each time:
+
+```toml
+loop = true
+[advance]
+body_turn = [0, 360, 0]  # a coin that keeps turning; one key is enough
+```
+
+What makes it look real: a heavy part starts late and stops with a small overswing, a door bounces once in its frame, recoil takes 1 or 2 frames and the return 8 or more, and what carries the moving part answers with a small movement of its own.
+
+**Checks.** Parts past their limits, parts that pass through each other, and turns of 150 degrees or more in a frame, which a game shows the wrong way round. For fast wheels use a higher `fps`. Parts may go as deep into each other as the model has them at rest. `max_overlap` allows more, for example at hinges. The inside of an open or hollow model is not checked, only its walls if they have thickness, so look as well. The ground is checked only if `max_below_ground` is set: set it for what lands or rolls. A strike needs `hit_with = "<part>"` and is measured at the far end of the part. `hit_frame` may be anywhere from its fastest frame to its full reach.
+
+`side = "top"` in `look` shows the object from above. Examples: turret (fire), fridge (open), digger (dig: treads, wheels and cylinders that follow).
 
 ## Variants
 
@@ -248,7 +365,7 @@ In "all frames before" and "after" what stands still must be sharp. An even back
 - **Foot slides:** its `foot_*` or the yaw in `foot_*_turn` differs between keys while it stands. To step, key the foot in the air (`up` about 0.06) between the two places.
 - **Out of reach:** lower the hips, move them towards the foot, or shorten the step.
 - **Limb snaps round:** two keys are too far apart in too few frames. Add a frame or a key on the way.
-- **Jump or step in the air:** `foot_*` is measured from the ground, not from the hips, so raise the feet together with the hips. On landing, put the feet down first and let the hips sink after them.
+- **Jump or step in the air:** `foot_*` and the legs of a creature are measured from the ground, not from the body, so raise the feet together with the hips, or use `legs_hang` on a creature. On landing, put the feet down first and let the hips sink after them.
 - **Strike has no force:** "the strike is weak" means that the same limb moves almost as fast at another moment, often while it is lifted. Slow that part down or give the strike fewer frames. Then the hips should lead, then the chest, then the arm, and the body must move into the blow.
 - **Body comes through the cloth, or the cloth stretches:** the body moves too far in one frame there. Give it a frame more, or make the cloth stiffer. If it is crushed where nobody sees it, set `max_cloth_overlap`.
 - **Fall looks weightless:** speed up towards the ground, land part by part, and leave the weapon and limbs lying on the ground.

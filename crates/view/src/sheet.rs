@@ -42,7 +42,7 @@ pub fn overview(
     let issues: Vec<String> = report
         .issues()
         .map(|i| {
-            format!("frames {}-{}: {} ({:.3}, limit {})", i.frames.start(), i.frames.end(), i.what, i.value, i.limit)
+            format!("frames {}-{}: {} ({:.3}, limit {:.3})", i.frames.start(), i.frames.end(), i.what, i.value, i.limit)
         })
         .collect();
     let width = 8 + rows.iter().map(|r| r.1.len() as u32).max().unwrap_or(1) * (CELL + GAP);
@@ -272,7 +272,7 @@ fn cell(
     // A foot that stands is underlined, which a small picture does not show.
     for (i, (foot, on)) in renderer.rig.feet.iter().zip(&report.contacts).enumerate() {
         if on[frame] {
-            let foot = at(motion.frames[frame].bones[&foot.bone].position);
+            let foot = at(renderer.rig.sole(foot, &motion.frames[frame]));
             let color = if i % 2 == 0 { GOOD } else { [40, 140, 210] };
             line(&mut image, [foot[0] - 7.0, foot[1] + 7.0], [foot[0] + 7.0, foot[1] + 7.0], 3, color);
         }

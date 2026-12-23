@@ -157,7 +157,7 @@ pub(crate) fn build(rig: &mut Rig, made: &Made, chains: Option<&Vec<Vec<Bone>>>)
         margin,
     };
     let still: HashMap<Bone, Placed> =
-        rig.joints.iter().map(|(b, p)| (*b, Placed { position: *p, turn: DMat3::IDENTITY })).collect();
+        rig.joints.iter().map(|(b, p)| (*b, Placed { position: *p, turn: DMat3::IDENTITY, size: 1.0 })).collect();
     let belongs =
         |v: &crate::rig::Vertex| v.weights.iter().filter(|(b, _)| own.contains(b)).map(|(_, w)| w).sum::<f64>() > 0.6;
     let all: Vec<usize> = (0..rig.mesh.vertices.len()).filter(|i| belongs(&rig.mesh.vertices[*i])).collect();
@@ -568,7 +568,7 @@ impl Cloth {
             .flat_map(|(c, line)| line.iter().enumerate().map(move |(r, p)| (c, r, *p)))
             .collect();
         let still: HashMap<Bone, Placed> =
-            rig.joints.iter().map(|(b, p)| (*b, Placed { position: *p, turn: DMat3::IDENTITY })).collect();
+            rig.joints.iter().map(|(b, p)| (*b, Placed { position: *p, turn: DMat3::IDENTITY, size: 1.0 })).collect();
         // Cloth that lies on the skin at rest may stay as close as it was.
         let rest_gap = |p: DVec3| self.outside(&still, p).map_or(self.margin, |(d, ..)| d.min(self.margin));
         let gap: Vec<f64> = flat.iter().map(|(_, _, p)| rest_gap(*p)).collect();
@@ -847,7 +847,7 @@ impl Cloth {
                     let trust = 0.35 + 0.45 * (1.0 - aside.dot(steady));
                     basis(along, aside * clear + steady * trust) * basis(along_rest, aside_rest).transpose()
                 };
-                frame.bones.insert(*bone, Placed { position: points[here], turn });
+                frame.bones.insert(*bone, Placed { position: points[here], turn, size: 1.0 });
             }
         }
     }
@@ -912,7 +912,14 @@ fn between(
         .map(|bone| {
             let (a, b) = (from[bone], to[bone]);
             let turn = DQuat::from_mat3(&a.turn).slerp(DQuat::from_mat3(&b.turn), share);
-            (*bone, Placed { position: a.position.lerp(b.position, share), turn: DMat3::from_quat(turn) })
+            (
+                *bone,
+                Placed {
+                    position: a.position.lerp(b.position, share),
+                    turn: DMat3::from_quat(turn),
+                    size: a.size + (b.size - a.size) * share,
+                },
+            )
         })
         .collect()
 }

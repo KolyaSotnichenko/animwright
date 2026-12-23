@@ -4,11 +4,13 @@ use std::fmt::Write;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
+use aviato_core::object::Plan;
 use aviato_core::{Character, Clip, Report, Rig, check, search, solve};
 use aviato_project::VariantFile;
 use aviato_sprites::parts::is_puppet;
 use aviato_sprites::{Atlas, Job, Puppet, PuppetClip, PuppetReport, Settings, align, bake, cut};
 use aviato_view::{Renderer, View, Zoom, closeup, overview, variants, zoomed};
+use glam::DVec3;
 use image::RgbImage;
 use serde_json::{Value, json};
 
@@ -169,6 +171,21 @@ pub fn describe_rig(rig: &Rig) -> String {
             p.z
         );
     }
+    if let Some(plan) = &rig.object {
+        return describe_object(rig, plan);
+    }
+    if let Some(plan) = &rig.plan {
+        let name = |bone| rig.name(bone);
+        for part in &plan.parts {
+            let bones: Vec<&str> =
+                part.bones.iter().chain(part.paw.iter().map(|p| &p.bone)).map(|b| name(*b)).collect();
+            let kind = format!("{:?}", part.kind).to_lowercase();
+            let _ = writeln!(out, "{kind:<6} {:<14} on {:<12} {}", part.name, name(part.parent), bones.join(" "));
+        }
+        let channels: Vec<&str> = rig.channels.iter().map(|c| c.name.as_str()).collect();
+        let _ = write!(out, "size         {:.3}\nchannels     {}", rig.height, channels.join(" "));
+        return out;
+    }
     let _ = match &rig.weapon {
         Some(w) => write!(out, "weapon       length {:.3}", w.tip.distance(w.grip)),
         None => write!(out, "weapon       none"),
@@ -190,6 +207,47 @@ pub fn describe_rig(rig: &Rig) -> String {
     out
 }
 
+fn describe_object(rig: &Rig, plan: &Plan) -> String {
+    let show = |p: DVec3| format!("{:.3} {:.3} {:.3}", p.x, -p.y, p.z).replace("-0.000", "0.000");
+    let mut out = format!("size {:.3}. Everything below is [left, forward, up]\n", rig.height);
+    for piece in &plan.pieces {
+        let _ = write!(out, "{}  pivot {}", piece.name, show(piece.pivot));
+        if piece.low != piece.high {
+            // The front has the smallest y.
+            let (low, high) = (piece.low.with_y(piece.high.y), piece.high.with_y(piece.low.y));
+            let _ = write!(out, "  from {} to {}", show(low), show(high));
+        }
+        if let Some(parent) = piece.parent {
+            let _ = write!(out, "  on {}", plan.pieces[parent].name);
+        }
+        if let Some(aim) = piece.aim {
+            let _ = write!(out, "  aims at {}", plan.pieces[aim].name);
+        }
+        if let Some((path, _)) = &piece.track {
+            let _ = write!(out, "  {} links on a way of {:.3}", piece.bones.len(), path.length());
+        }
+        for (motor, what) in [(&piece.slide, "slides"), (&piece.turn, "turns"), (&piece.size, "grows")] {
+            let Some(motor) = motor else { continue };
+            let _ = write!(out, "\n    {what} with {}", motor.source(rig));
+            if let Some([low, high]) = motor.limits {
+                let _ = write!(out, ", {low} to {high}");
+            }
+        }
+        out.push('\n');
+    }
+    if !plan.others.is_empty() {
+        let others: Vec<String> = plan.others.iter().map(|(node, part)| format!("{node} ({part})")).collect();
+        let _ = writeln!(out, "nodes that are no part, and what they move with: {}", others.join(", "));
+    }
+    let channels: Vec<String> = rig
+        .channels
+        .iter()
+        .map(|c| if c.parts.is_empty() { c.name.clone() } else { format!("{} [{}]", c.name, c.parts.join(", ")) })
+        .collect();
+    let _ = write!(out, "channels: {}", channels.join(", "));
+    out
+}
+
 pub fn check_clip(rig: &Rig, path: &Path) -> Result<(Clip, Report)> {
     let clip = Clip::load(path, rig)?;
     let report = check(&clip, rig, &solve(&clip, rig));
@@ -207,7 +265,7 @@ pub fn describe_report(clip: &Clip, rig: &Rig, report: &Report) -> String {
     }
     for i in report.issues() {
         let (from, to) = (i.frames.start(), i.frames.end());
-        let _ = write!(out, "\n     frames {from}-{to}: {} ({:.3}, limit {})", i.what, i.value, i.limit);
+        let _ = write!(out, "\n     frames {from}-{to}: {} ({:.3}, limit {:.3})", i.what, i.value, i.limit);
     }
     out
 }
@@ -256,7 +314,8 @@ pub fn side(name: Option<&str>) -> Result<View> {
     match name {
         None | Some("right") => Ok(View::Right),
         Some("left") => Ok(View::Left),
-        Some(other) => bail!("side must be right or left, not \"{other}\""),
+        Some("top") => Ok(View::Top),
+        Some(other) => bail!("side must be right, left or top, not \"{other}\""),
     }
 }
 

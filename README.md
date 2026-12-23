@@ -64,7 +64,7 @@ The agent gets thirteen tools: `guide`, `rig`, `look`, `check`, `vary`, `sprites
 cargo run --release -p aviato-app
 ```
 
-It opens a folder with a `character.toml`, starts one with the example knight, or adds a model of your own. A model can be a GLB, a VRM or an FBX with a two-legged skeleton: the window finds the bones, asks about those it could not recognise, and writes the `character.toml`. While the agent works in the same folder, the window shows every version it makes, plays it in 3D and measures it. The person can compare versions, choose among variants, and leave marks on an exact frame and body part, which the agent reads with `feedback`. The same clip can be seen as sprites from up to eight directions and saved as an atlas, and a character made of flat parts opens like any other. The interface is in Ukrainian.
+It opens a folder with a `character.toml`, starts one with the example knight, or adds a model of your own. A model can be a GLB, a VRM or an FBX with a skeleton. For a two-legged one the window finds the bones, asks about those it could not recognise, and writes the `character.toml`. While the agent works in the same folder, the window shows every version it makes, plays it in 3D and measures it. The person can compare versions, choose among variants, and leave marks on an exact frame and body part, which the agent reads with `feedback`. The same clip can be seen as sprites from up to eight directions and saved as an atlas, and a character made of flat parts opens like any other. The interface is in Ukrainian.
 
 The window and the agent's server meet in the `.aviato` folder beside the character. The program of the window also serves MCP, as `aviato-app mcp`, so nothing else has to be installed.
 
@@ -98,7 +98,23 @@ For Paper2D, `aviato unreal-sprites folder` adds a similar script to a folder of
 - `crates/cli`: the `aviato` command. Run it without arguments for help.
 - `examples/knight`: the KayKit Knight (CC0) and its clips: the five from the first trial and a jump.
 - `examples/human`: a person with fingers, a face of 52 shapes and a tunic (CC0), and two clips that use them.
+- `examples/wolf`, `eagle`, `spider`, `piranha`, `dragon`, `snake`: creatures (CC0) and their clips.
+- `examples/turret`, `fridge`, `digger`: objects (CC0) and their clips.
 - `examples/knight-2d`: the same knight cut into parts, with two clips.
+
+## Creatures
+
+Animals, insects, birds, fish and monsters use `kind = "creature"` in `character.toml`:
+
+```
+cargo run --release -- look examples/wolf/character.toml examples/wolf/gallop.toml gallop.png
+```
+
+The engine finds the legs, spine, neck, tail and wings from the skeleton and the skin, whatever the joints are called. `aviato rig` prints what it found. If that is wrong, `[[part]]` sections say it by hand. The guide explains the channels.
+
+## Objects
+
+`kind = "object"` animates what is not a body: doors, turrets, vehicles, weapons, pickups. Nothing in the engine is about any one of them. `character.toml` names the stiff parts, their axes and limits, and what follows what, so wheels and treads roll by themselves and pistons keep pointing at each other. `examples/digger`, `examples/fridge` and `examples/turret` show how.
 
 ## Clip format
 
@@ -110,4 +126,4 @@ A clip is a TOML file: named poses, and keys that place them in time. A key can 
 
 ## License
 
-GPL-3.0-only, see `LICENSE`. The Knight model, and the 2D knight cut from it, are CC0, see `examples/knight/KNIGHT-LICENSE.txt`. The person is CC0 as well, see `examples/human/HUMAN-LICENSE.txt`.
+GPL-3.0-only, see `LICENSE`. All example models are CC0. The Knight's licence, which the 2D knight cut from it shares, is in `examples/knight/KNIGHT-LICENSE.txt`; the source of every other model is in the first line of its `character.toml`.

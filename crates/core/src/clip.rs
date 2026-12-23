@@ -3,8 +3,11 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+use crate::anatomy::PartKind;
+use crate::creature::Part;
 use crate::detail::speech::Say;
-use crate::rig::Rig;
+use crate::math::Ease;
+use crate::rig::{Kind, Rig};
 use crate::{Error, Result};
 
 /// One thing that a pose can set. Which ones there are depends on the character.
@@ -45,9 +48,19 @@ pub struct Key {
     pub pose: Option<String>,
     /// Name of the phase that starts here, such as "wind-up" or "hit".
     pub phase: Option<String>,
+    /// How everything keyed here goes on to its next key, or how some of its channels do.
+    pub ease: Option<Eases>,
     /// Channels that differ from the named pose, or the only channels keyed here.
     #[serde(default, skip_serializing_if = "Pose::is_empty")]
     pub set: Pose,
+}
+
+/// `ease = "linear"`, or `ease = { door_turn = "in" }` for some channels only.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(untagged)]
+pub enum Eases {
+    All(Ease),
+    Some(BTreeMap<String, Ease>),
 }
 
 /// What the clip must satisfy. Checked again after every edit.
@@ -72,6 +85,8 @@ pub struct Require {
     pub max_eye_turn: Option<f64>,
     /// How deep the body may stick into cloth, in model units.
     pub max_cloth_overlap: Option<f64>,
+    /// How deep one part of an object may get into another. Model units.
+    pub max_overlap: Option<f64>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -92,6 +107,12 @@ pub struct Clip {
     /// Frames by which a channel trails the rest of the body.
     #[serde(default)]
     pub lag: BTreeMap<String, f64>,
+    /// Creatures only: frames by which each bone of a part trails the bone before it, so that a wave runs along it.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub trail: BTreeMap<String, f64>,
+    /// Loops only: how much a channel grows with every loop, such as 360 for a wheel that keeps turning.
+    #[serde(default, skip_serializing_if = "Pose::is_empty")]
+    pub advance: Pose,
     #[serde(default)]
     pub pose: BTreeMap<String, Pose>,
     #[serde(rename = "key")]
@@ -193,6 +214,9 @@ impl Clip {
         for vary in &self.vary {
             vary.validate(&frames)?;
         }
+        if !self.advance.is_empty() && !self.looped {
+            return invalid("advance is for a clip with loop = true".into());
+        }
         let last = self.frames as f64;
         for say in &self.say {
             if !(say.from >= 0.0 && say.to > say.from && say.to <= last && say.loud.is_finite()) {
@@ -234,17 +258,38 @@ impl Clip {
                 known.join(", ")
             )));
         }
+        let strikes = self.require.hit_frame.is_some() && rig.kind != Kind::Biped;
+        if strikes && self.require.hit_with.is_none() {
+            return Err(Error::Invalid("require: hit_frame needs hit_with, the part that strikes".into()));
+        }
+        fits("advance", &self.advance, rig)?;
         for (name, pose) in &self.pose {
             fits(&format!("pose \"{name}\""), pose, rig)?;
         }
         for key in &self.keys {
             fits(&format!("key at frame {}", key.frame), &key.set, rig)?;
+            if let Some(Eases::Some(some)) = &key.ease
+                && let Some(name) = some.keys().find(|n| rig.channel(n).is_none())
+            {
+                return Err(unknown_channel(&format!("ease at frame {}", key.frame), name, rig));
+            }
         }
         if !self.say.is_empty() && rig.channel("jaw").is_none() && rig.channel("lips").is_none() {
             return Err(Error::Invalid("the clip has [[say]], but this character has no mouth that can move".into()));
         }
         for name in self.lag.keys() {
             rig.channel(name).ok_or_else(|| unknown_channel("lag", name, rig))?;
+        }
+        for (name, step) in &self.trail {
+            let bends = |p: &&Part| p.kind != PartKind::Leg && p.bones.len() > 1;
+            let known: Vec<&str> =
+                rig.plan.iter().flat_map(|p| &p.parts).filter(bends).map(|p| p.name.as_str()).collect();
+            if !known.contains(&name.as_str()) || !step.is_finite() {
+                return Err(Error::Invalid(format!(
+                    "trail: \"{name}\" needs a finite number and must be one of: {}",
+                    known.join(", ")
+                )));
+            }
         }
         for vary in &self.vary {
             if let Some(bad) = vary.channels.iter().find(|c| rig.component(c).is_none()) {
@@ -264,16 +309,21 @@ impl Clip {
 
     /// Keys of one channel, with the named pose and its overrides merged. A named pose is a whole
     /// pose: a channel that it leaves out is at its default there, not on the way between other keys.
-    pub fn channel_keys(&self, channel: &Channel) -> Vec<(f64, Vec<f64>)> {
+    pub fn channel_keys(&self, channel: &Channel) -> Vec<(f64, Vec<f64>, Ease)> {
         self.keys
             .iter()
             .filter_map(|key| {
+                let ease = match &key.ease {
+                    None => Ease::Smooth,
+                    Some(Eases::All(ease)) => *ease,
+                    Some(Eases::Some(some)) => some.get(&channel.name).copied().unwrap_or_default(),
+                };
                 if let Some(value) = key.set.get(&channel.name) {
-                    return Some((key.frame, value.to_vec()));
+                    return Some((key.frame, value.to_vec(), ease));
                 }
                 let pose = &self.pose[key.pose.as_ref()?];
                 let value = pose.get(&channel.name).map_or_else(|| channel.default.clone(), Value::to_vec);
-                Some((key.frame, value))
+                Some((key.frame, value, ease))
             })
             .collect()
     }

@@ -132,6 +132,7 @@ dependencies = [
  "aviato-unreal",
  "aviato-view",
  "base64 0.22.1",
+ "glam",
  "image",
  "rmcp",
  "serde",

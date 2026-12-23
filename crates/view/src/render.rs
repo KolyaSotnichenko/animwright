@@ -12,6 +12,8 @@ pub enum View {
     /// From the character's right, where the weapon is.
     Right,
     Left,
+    /// From above, with the front at the bottom.
+    Top,
     ThreeQuarter,
     Back,
 }
@@ -51,6 +53,7 @@ impl View {
             View::Front => "front",
             View::Right => "from right",
             View::Left => "from left",
+            View::Top => "from above",
             View::ThreeQuarter => "3/4",
             View::Back => "from behind",
         }
@@ -62,6 +65,7 @@ impl View {
             View::Front => axes(0.0, 8.0),
             View::Right => axes(90.0, 8.0),
             View::Left => axes(-90.0, 8.0),
+            View::Top => axes(0.0, 89.0),
             View::ThreeQuarter => axes(38.0, 20.0),
             View::Back => axes(160.0, 8.0),
         }
@@ -143,7 +147,7 @@ impl<'a> Renderer<'a> {
         for frame in motions.iter().flat_map(|m| &m.frames) {
             for (bone, points) in &self.rig.surface {
                 let placed = &frame.bones[bone];
-                points.iter().for_each(|p| include(placed.position + placed.turn * (*p - self.rig.joints[bone])));
+                points.iter().for_each(|p| include(placed.carry(*p - self.rig.joints[bone])));
             }
             frame.weapon_tip.into_iter().for_each(&mut include);
         }
@@ -223,7 +227,7 @@ impl<'a> Renderer<'a> {
                     .iter()
                     .map(|(bone, weight)| {
                         let placed = &frame.bones[bone];
-                        (placed.position + placed.turn * (rest - self.rig.joints[bone])) * *weight
+                        placed.carry(rest - self.rig.joints[bone]) * *weight
                     })
                     .sum()
             })

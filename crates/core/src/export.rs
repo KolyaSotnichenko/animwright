@@ -6,10 +6,10 @@ use glam::{DMat3, DMat4, DQuat, DVec3};
 use serde_json::{Map, Value, json};
 
 use crate::attach::{UNSIGNED_SHORT, add, attach, bytes};
-use crate::rig::{Bone, Character, Rig, Side, plain};
+use crate::rig::{Bone, Character, Kind, Rig, Side, plain};
 use crate::skeleton::Skeleton;
 use crate::solve::Motion;
-use crate::{Error, Result};
+use crate::{Error, Result, object};
 
 pub(crate) const FLOAT: u32 = 5126;
 
@@ -35,12 +35,15 @@ struct Joint {
     above: DMat4,
     rest: DMat4,
     bone: Option<Bone>,
-    /// Helper bones that games use for foot and hand placement go with the real ones.
+    /// Helper bones that games use for foot and hand placement go with the real ones,
+    /// and so do a creature's joints that hang from nothing.
     follows: Option<Bone>,
 }
 
 impl Exporter {
     pub fn new(model: &[u8], character: &Character) -> Result<Self> {
+        let prepared = object::prepare(model, character)?;
+        let model = prepared.as_deref().unwrap_or(model);
         let gltf::Gltf { document, blob } = gltf::Gltf::from_slice(model)?;
         let mut blob = blob.ok_or_else(|| Error::Invalid("the model must be a single .glb file".into()))?;
         let mut skeleton = Skeleton::read(&document, &blob, character)?;
@@ -84,7 +87,10 @@ impl Exporter {
                     above: skeleton.parents[i].map_or(DMat4::IDENTITY, |p| skeleton.rest[p]),
                     rest: skeleton.rest[i],
                     bone: skeleton.role(i),
-                    follows: helper(&plain(&name)),
+                    follows: match character.kind {
+                        Kind::Biped => helper(&plain(&name)),
+                        Kind::Creature | Kind::Object => skeleton.follows(i),
+                    },
                     name,
                 }
             })
@@ -124,7 +130,8 @@ impl Exporter {
     pub fn clip(&self, name: &str, motion: &Motion, fps: f64, root_motion: bool) -> Vec<u8> {
         let root = root_motion.then(|| self.root()).flatten();
         let start = motion.frames[0].bones[&Bone::Hips].position;
-        let mut tracks: Vec<Vec<(DVec3, DQuat)>> = vec![Vec::with_capacity(motion.frames.len()); self.joints.len()];
+        let mut tracks: Vec<Vec<(DVec3, DQuat, DVec3)>> =
+            vec![Vec::with_capacity(motion.frames.len()); self.joints.len()];
         for frame in &motion.frames {
             let moved = |bone: Bone, rest: DMat4, joint: DVec3| {
                 let placed = &frame.bones[&bone];
@@ -132,7 +139,7 @@ impl Exporter {
                 let axes = DMat3::from_cols(DVec3::X, DVec3::Z, DVec3::NEG_Y);
                 let turn = axes.transpose() * placed.turn * axes;
                 DMat4::from_translation(gltf(placed.position))
-                    * DMat4::from_mat3(turn)
+                    * DMat4::from_mat3(turn * placed.size)
                     * DMat4::from_translation(-joint)
                     * rest
             };
@@ -142,28 +149,28 @@ impl Exporter {
                 let at_rest = joint.parent.map_or(joint.above, |p| self.joints[p].rest);
                 let place = if let Some(bone) = joint.bone {
                     moved(bone, joint.rest, joint.rest.w_axis.truncate())
-                } else if let Some(real) = joint.follows.and_then(|b| self.joints.iter().find(|j| j.bone == Some(b))) {
-                    moved(real.bone.unwrap_or(Bone::Hips), joint.rest, real.rest.w_axis.truncate())
                 } else if root == Some(i) {
                     let gone = frame.bones[&Bone::Hips].position - start;
                     DMat4::from_translation(gltf(DVec3::new(gone.x, gone.y, 0.0))) * joint.rest
+                } else if let Some(real) = joint.follows.and_then(|b| self.joints.iter().find(|j| j.bone == Some(b))) {
+                    moved(real.bone.unwrap_or(Bone::Hips), joint.rest, real.rest.w_axis.truncate())
                 } else {
                     above * at_rest.inverse() * joint.rest
                 };
                 now.push(place);
-                let (_, turn, position) = (above.inverse() * place).to_scale_rotation_translation();
+                let (size, turn, position) = (above.inverse() * place).to_scale_rotation_translation();
                 // The same turn has two spellings. Keep to one, so that blending takes the short way.
                 let turn = match tracks[i].last() {
-                    Some((_, before)) if before.dot(turn) < 0.0 => -turn,
+                    Some((_, before, _)) if before.dot(turn) < 0.0 => -turn,
                     _ => turn,
                 };
-                tracks[i].push((position, turn.normalize()));
+                tracks[i].push((position, turn.normalize(), size));
             }
         }
         self.write(name, &tracks, motion, fps)
     }
 
-    fn write(&self, name: &str, tracks: &[Vec<(DVec3, DQuat)>], motion: &Motion, fps: f64) -> Vec<u8> {
+    fn write(&self, name: &str, tracks: &[Vec<(DVec3, DQuat, DVec3)>], motion: &Motion, fps: f64) -> Vec<u8> {
         let mut document = self.document.clone();
         let mut blob = self.blob.clone();
         let count = tracks.first().map_or(0, Vec::len);
@@ -187,10 +194,19 @@ impl Exporter {
         let input = add(&times, "SCALAR", 0);
         let (mut samplers, mut channels) = (Vec::new(), Vec::new());
         for (joint, track) in self.joints.iter().zip(tracks) {
-            let places: Vec<f32> = track.iter().flat_map(|(p, _)| p.as_vec3().to_array()).collect();
-            let turns: Vec<f32> = track.iter().flat_map(|(_, q)| q.as_quat().to_array()).collect();
+            let places: Vec<f32> = track.iter().flat_map(|(p, ..)| p.as_vec3().to_array()).collect();
+            let turns: Vec<f32> = track.iter().flat_map(|(_, q, _)| q.as_quat().to_array()).collect();
             // Every joint gets both tracks, so that a game never fills a missing one with another pose.
-            for (path, output) in [("translation", add(&places, "VEC3", 3)), ("rotation", add(&turns, "VEC4", 4))] {
+            let mut outputs = vec![("translation", add(&places, "VEC3", 3)), ("rotation", add(&turns, "VEC4", 4))];
+            // The size is written only when it is not that of the model.
+            let own = (joint.parent.map_or(joint.above, |p| self.joints[p].rest).inverse() * joint.rest)
+                .to_scale_rotation_translation()
+                .0;
+            if track.iter().any(|(.., s)| s.distance(own) > 1e-5 * own.length()) {
+                let sizes: Vec<f32> = track.iter().flat_map(|(.., s)| s.as_vec3().to_array()).collect();
+                outputs.push(("scale", add(&sizes, "VEC3", 3)));
+            }
+            for (path, output) in outputs {
                 channels.push(json!({"sampler": samplers.len(), "target": {"node": joint.node, "path": path}}));
                 samplers.push(json!({"input": input, "interpolation": "LINEAR", "output": output}));
             }
@@ -478,7 +494,7 @@ fn each_view(document: &mut Value, visit: &mut dyn FnMut(&mut Value)) {
     }
 }
 
-fn glb(document: &Value, blob: &[u8]) -> Vec<u8> {
+pub(crate) fn glb(document: &Value, blob: &[u8]) -> Vec<u8> {
     let mut document = document.clone();
     document["asset"]["generator"] = json!("Aviato");
     document["buffers"] = json!([{"byteLength": blob.len()}]);
@@ -565,6 +581,26 @@ mod tests {
                     let node = bone.node.as_ref().unwrap();
                     let off = written[node].distance(frame.bones[&bone.bone].position);
                     assert!(off < 1e-4, "{name}, frame {i}: {} is off by {off}", bone.name);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_creature_is_written_as_the_engine_moves_it() {
+        for name in ["wolf/gallop", "eagle/fly", "spider/walk", "piranha/swim", "dragon/roar", "snake/strike"] {
+            let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples").join(format!("{name}.toml"));
+            let (character, rig) = Character::load(&path.with_file_name("character.toml")).unwrap();
+            let clip = Clip::load(&path, &rig).unwrap();
+            let motion = solve(&clip, &rig);
+            let exporter = Exporter::new(&std::fs::read(&character.model).unwrap(), &character).unwrap();
+            let file = exporter.clip(&clip.name, &motion, clip.fps, false);
+            for i in [0, clip.frames / 3, clip.frames] {
+                let written = joints(&file, i);
+                for bone in &rig.bones {
+                    let node = bone.node.as_ref().unwrap();
+                    let off = written[node].distance(motion.frames[i].bones[&bone.bone].position);
+                    assert!(off < 1e-3, "{name}, frame {i}: {} is off by {off}", bone.name);
                 }
             }
         }

@@ -7,12 +7,12 @@
 use toml_edit::{DocumentMut, Item, Table, TableLike, Value};
 
 use crate::check::{Kind, check};
-use crate::clip::Clip;
+use crate::clip::{Channel, Clip};
 use crate::rig::{Bone, Rig};
 use crate::solve::solve;
 use crate::{Error, Result};
 
-const LIMITS: [&str; 4] = ["max_foot_slide", "max_below_ground", "max_reach_miss", "max_cloth_overlap"];
+const LIMITS: [&str; 5] = ["max_foot_slide", "max_below_ground", "max_reach_miss", "max_cloth_overlap", "max_overlap"];
 
 /// The same clip for a character of another size. Fails when that character lacks what the clip moves.
 pub fn carry(text: &str, from: &Rig, to: &Rig) -> Result<String> {
@@ -51,6 +51,9 @@ fn resize(text: &str, rig: &Rig, step: f64, size: f64) -> Result<String> {
         for (_, pose) in poses.iter_mut() {
             pose.as_table_like_mut().into_iter().for_each(|p| scale_pose(p, rig, step));
         }
+    }
+    if let Some(advance) = doc.get_mut("advance").and_then(Item::as_table_like_mut) {
+        scale_pose(advance, rig, step);
     }
     for key in tables(&mut doc, "key") {
         key.get_mut("set").and_then(Item::as_table_like_mut).into_iter().for_each(|p| scale_pose(p, rig, step));
@@ -94,7 +97,11 @@ fn leg(rig: &Rig) -> f64 {
 }
 
 fn is_distance(channel: &str, rig: &Rig) -> bool {
-    channel == "hips" || rig.feet.iter().any(|f| f.name == channel)
+    // The parts of an object have names of their own, and only a place is given as left, forward and up.
+    let of_object = |c: &Channel| c.name.ends_with("_slide") || c.parts.first() == Some(&"left");
+    ["hips", "body"].contains(&channel)
+        || rig.feet.iter().any(|f| f.name == channel)
+        || rig.object.is_some() && rig.channel(channel).is_some_and(of_object)
 }
 
 fn scale_pose(pose: &mut dyn TableLike, rig: &Rig, by: f64) {

@@ -129,7 +129,7 @@ pub(crate) fn build(rig: &Rig, found: &Found) -> Vec<Hand> {
 }
 
 fn hand(rig: &Rig, found: &Found, side: Side) -> Option<Hand> {
-    let wrist = rig.joints[&Bone::Hand(side)];
+    let wrist = *rig.joints.get(&Bone::Hand(side))?;
     let chains: Vec<&Chain> = found.fingers.iter().filter(|c| c.side == side && !c.bones.is_empty()).collect();
     let long: Vec<&&Chain> = chains.iter().filter(|c| c.digit != Some(0)).collect();
     let base = |c: &Chain| rig.joints[&c.bones[0]];
@@ -225,7 +225,7 @@ impl Finger {
         let mut from = rig.joints[&self.joints[0].bone];
         for (joint, turn) in self.joints.iter().zip(turns) {
             let at = rig.joints[&joint.bone];
-            above = Placed { position: above.position + above.turn * (at - from), turn: above.turn * *turn };
+            above = Placed { position: above.carry(at - from), turn: above.turn * *turn, size: above.size };
             from = at;
             out.push(above);
         }
@@ -245,7 +245,7 @@ impl Hand {
     fn fit_grip(&mut self, rig: &Rig) {
         const STEPS: usize = 60;
         for finger in &mut self.fingers {
-            let rest = Placed { position: rig.joints[&finger.joints[0].bone], turn: DMat3::IDENTITY };
+            let rest = Placed { position: rig.joints[&finger.joints[0].bone], turn: DMat3::IDENTITY, size: 1.0 };
             let open = finger.bends(0.0, 0.0);
             let full = finger.bends(1.15, 0.0);
             let touches = |bends: &[f64], part: usize| {
