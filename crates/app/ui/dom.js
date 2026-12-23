@@ -14,10 +14,39 @@ export function h(tag, props = {}, ...children) {
 }
 
 const PATHS = {
-  back: 'M10 3.5L5.500 8l4.500 4.500', next: 'M6 3.500L10.500 8 6 12.500', close: 'M4 4l8 8M12 4l-8 8',
-  ok: 'M3 8.500l3.200 3.200L13 5', bad: 'M8 3.500v5.200M8 12v.1', look: 'M4 2.500l8.500 6-4 .7L6.300 13z',
-  folder: 'M2 4.500h4l1.500 1.500H14v6.500H2z',
+  back: 'M10 3.5L5.500 8l4.500 4.500',
+  next: 'M6 3.500L10.500 8 6 12.500',
+  add: 'M6.500 2.500a2 2 0 1 1 0 4 2 2 0 0 1 0-4zM2 13.500c0-3 1.800-5 4.500-5s4.500 2 4.500 5M12.500 3v4M10.500 5h4',
+  clips: 'M2.5 3.5h11v9h-11zM6.8 6l3.2 2-3.200 2z',
+  tests: 'M3.5 3.500h9v10h-9zM6 2.500h4v2H6zM5.800 9l1.700 1.700 3-3.400',
+  char: 'M8 2.500a2 2 0 1 1 0 4 2 2 0 0 1 0-4zM3.500 13.500c0-3 1.800-5 4.500-5s4.500 2 4.500 5',
+  look: 'M4 2.500l8.500 6-4 .7L6.300 13z',
   mark: 'M3 13l1-3.500L10.500 3 13 5.500 6.500 12z',
+  skel: 'M8 1.500a1.500 1.500 0 1 1 0 3 1.500 1.500 0 0 1 0-3zM8 4.500v5M3.500 6.500h9M8 9.500l-3 5M8 9.500l3 5',
+  near: 'M2.500 5.500h7.500v8H2.500zM6 5.500v-3h7.500v8H10',
+  arc: 'M2.500 13.500C3 7 7 3.500 12.500 4.500M9.800 2.300l2.900 2.200-2.200 2.800',
+  variants: 'M2.500 8H13.500M5.500 8C9 8 8 3.500 13.500 3.500M5.500 8C9 8 8 12.500 13.500 12.500',
+  compare: 'M6 4a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM10 4a4 4 0 1 1 0 8 4 4 0 0 1 0-8z',
+  ok: 'M3 8.500l3.200 3.200L13 5',
+  close: 'M4 4l8 8M12 4l-8 8',
+  bad: 'M8 3v6M8 12.500v.01',
+  wait: 'M8 4.500a3.500 3.500 0 1 1 0 7 3.500 3.500 0 0 1 0-7z',
+  follow: 'M1.500 8C3.500 4.800 5.500 3.500 8 3.500S12.500 4.800 14.500 8C12.500 11.200 10.500 12.500 8 12.500S3.500 11.200 1.500 8zM8 6a2 2 0 1 1 0 4 2 2 0 0 1 0-4z',
+  stop: 'M4 4h8v8H4z',
+  resume: 'M5 3l8 5-8 5z',
+  copy: 'M5.500 5.500h8v8h-8zM10.500 5.500v-3h-8v8h3',
+  undo: 'M3 6.500h7a3.500 3.500 0 0 1 0 7H6M5.500 4L3 6.500 5.500 9',
+  info: 'M8 2a6 6 0 1 1 0 12A6 6 0 0 1 8 2zM8 7.500V11M8 5v.01',
+  agent: 'M8 2l1.500 4.500L14 8l-4.500 1.500L8 14l-1.500-4.500L2 8l4.500-1.500z',
+  folder: 'M2 3.500h4L7.500 5H14v8H2z',
+  plus: 'M8 3v10M3 8h10',
+  align: 'M2.500 5.500v-3h3M10.500 2.500h3v3M13.500 10.500v3h-3M5.500 13.500h-3v-3M8 6.500a1.500 1.500 0 1 1 0 3 1.500 1.500 0 0 1 0-3z',
+  hit: 'M8 3a5 5 0 1 1 0 10A5 5 0 0 1 8 3zM8 1v4M8 11v4M1 8h4M11 8h4',
+  power: 'M9 1.500L3.500 9H8l-1 5.500L12.500 7H8z',
+  foot: 'M3 2.500V10h10.500c0-2-1.500-2.500-4-3L7 2.500zM2 13h12',
+  floor: 'M2 10h12M8 2v5M5.500 5L8 7.500 10.500 5M3.500 13.500l1.500-3.500M8.500 13.500L10 10',
+  jerk: 'M1.500 8h3l2-5 3 10 2-5h3',
+  reach: 'M2 13.500L6 6l4 7.500M6 6V2.500M12 3v10M10.500 4.500L12 3l1.500 1.500',
 };
 const SOLID = { play: 'M4 2.500l9.500 5.500L4 13.500z', pause: 'M4 3h3v10H4zM9 3h3v10H9z' };
 
@@ -27,10 +56,18 @@ export function icon(name) {
     for (const [key, value] of Object.entries(props)) element.setAttribute(key, value);
     return element;
   };
-  const svg = make('svg', { width: 15, height: 15, viewBox: '0 0 16 16', 'aria-hidden': true, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.7, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' });
+  const svg = make('svg', { width: 16, height: 16, viewBox: '0 0 16 16', 'aria-hidden': true, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.5, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' });
   svg.append(make('path', SOLID[name] ? { d: SOLID[name], fill: 'currentColor', stroke: 'none' } : { d: PATHS[name] }));
   return svg;
 }
+
+/** A button that is only an icon. Its name and what it does are in the tooltip. One that is off still explains itself. */
+export function tool(name, label, tip, go, { cls = 'i', on, off = false, more } = {}) {
+  return h('button', { type: 'button', cls: `${cls}${on ? ' on' : ''}`, 'aria-label': label, 'data-tip': tip, 'aria-pressed': on, 'aria-disabled': off || undefined, onclick: (e) => { if (!off) go(e); } }, icon(name), more);
+}
+
+/** An icon that shows a state. */
+export const sign = (name, label, cls = '', tip = '') => h('span', { role: 'img', cls: `sign ${cls}`, 'aria-label': label, 'data-tip': tip }, icon(name));
 
 /** Fills a place again. A field that is being typed in keeps its text, cursor and focus, and lists keep their scroll. */
 export function fill(place, ...children) {

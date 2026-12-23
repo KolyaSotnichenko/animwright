@@ -27,7 +27,7 @@ export function drawPoses({ clip, pictures, marked, now, go }) {
     const name = key.phase ?? key.pose ?? 'уточнення';
     const state = marked.has(key.frame) ? ' marked' : now === key.frame ? ' now' : '';
     return h('button', {
-      type: 'button', cls: state.trim(), title: `${name}, кадр ${key.frame}`, onclick: () => go(key.frame),
+      type: 'button', cls: state.trim(), 'aria-label': name, 'data-tip': `Кадр ${key.frame}`, onclick: () => go(key.frame),
       style: {
         left: `${end ? start - wide : start}px`, width: `${wide}px`,
       },
@@ -35,7 +35,7 @@ export function drawPoses({ clip, pictures, marked, now, go }) {
       cls: 'picture',
       // Only the middle 40 of 56 pixels, where the character stands.
       style: { backgroundImage: pictures ? `url(${pictures})` : '', backgroundSize: `${clip.keys.length * 56}px 56px`, backgroundPosition: `${-i * 56 - 8}px 0` },
-    }), h('b', {}, name), h('br'), `кадр ${key.frame}`);
+    }), h('b', {}, name));
   }));
 }
 
