@@ -14,6 +14,16 @@ use serde_json::{Value, json};
 
 const SKILL: &str = include_str!("../../../skills/aviato/SKILL.md");
 
+pub const NOT_IMPORTED: &str =
+    "Unreal has not imported this export yet: run the aviato_*.py script of the folder there first";
+
+/// Prepares a folder of sprite sheets for Unreal and says what to do next.
+pub fn unreal_sprites(folder: &Path, to: Option<&str>) -> Result<String> {
+    let (script, sheets) = aviato_unreal::add_sprite_import(folder, to)?;
+    let sheets = sheets.join(", ");
+    Ok(format!("sheets: {sheets}\nIn Unreal, run {} (Tools > Execute Python Script).", script.display()))
+}
+
 /// The agent instructions without the header that skill files need.
 pub fn guide() -> &'static str {
     SKILL.splitn(3, "---").nth(2).unwrap_or(SKILL).trim_start()

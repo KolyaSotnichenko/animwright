@@ -5,12 +5,13 @@ use std::collections::BTreeMap;
 use glam::{DMat3, DMat4, DQuat, DVec3};
 use serde_json::{Map, Value, json};
 
+use crate::attach::attach;
 use crate::rig::{Bone, Character, Side, plain};
 use crate::skeleton::Skeleton;
 use crate::solve::Motion;
 use crate::{Error, Result};
 
-const FLOAT: u32 = 5126;
+pub(crate) const FLOAT: u32 = 5126;
 
 /// The model without the parts that `character.toml` hides and without its old animations.
 pub struct Exporter {
@@ -37,7 +38,7 @@ struct Joint {
 impl Exporter {
     pub fn new(model: &[u8], character: &Character) -> Result<Self> {
         let gltf::Gltf { document, blob } = gltf::Gltf::from_slice(model)?;
-        let blob = blob.ok_or_else(|| Error::Invalid("the model must be a single .glb file".into()))?;
+        let mut blob = blob.ok_or_else(|| Error::Invalid("the model must be a single .glb file".into()))?;
         let skeleton = Skeleton::read(&document, &blob, character)?;
         // The text itself, because the reader forgets extensions it does not know.
         let mut json: Value = serde_json::from_slice(&gltf::Glb::from_slice(model)?.json)
@@ -60,6 +61,7 @@ impl Exporter {
             node.insert("scale".into(), json!(scale.as_vec3().to_array()));
         }
 
+        attach(&mut json, &mut blob, &document, &skeleton, &character.hide);
         let new_place = drop_hidden(&mut json, &character.hide, &skeleton);
         let blob = drop_unused(&mut json, &blob);
         let joints = order
@@ -202,7 +204,7 @@ fn helper(name: &str) -> Option<Bone> {
     })
 }
 
-fn list<'a>(document: &'a mut Value, name: &str) -> &'a mut Vec<Value> {
+pub(crate) fn list<'a>(document: &'a mut Value, name: &str) -> &'a mut Vec<Value> {
     if !document[name].is_array() {
         document[name] = json!([]);
     }
@@ -459,6 +461,12 @@ mod tests {
         assert_eq!(again.mesh.triangles.len(), rig.mesh.triangles.len());
         for (a, b) in again.mesh.vertices.iter().zip(&rig.mesh.vertices) {
             assert!(a.position.distance(b.position) < 1e-5);
+        }
+        // Nothing is left for a game to take for a separate object.
+        let gltf::Gltf { document, .. } = gltf::Gltf::from_slice(&file).unwrap();
+        assert!(document.nodes().all(|n| n.mesh().is_none() || n.skin().is_some()));
+        for name in ["Knight_Helmet", "Knight_Cape", "1H_Sword"] {
+            assert!(document.nodes().any(|n| n.name() == Some(name) && n.mesh().is_some()), "{name}");
         }
         let names: Vec<_> = joints(&file, 0).into_keys().collect();
         assert!(names.iter().any(|n| n == "1H_Sword") && !names.iter().any(|n| character.hide.contains(n)));
