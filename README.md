@@ -42,16 +42,19 @@ cargo run --release -- align walk.align.toml
 
 `aviato guide` explains the settings of all three.
 
+## Install
+
+Download the app from [the latest release](https://github.com/KolyaSotnichenko/aviato/releases/latest). It opens with the coding agents found on the computer and a button to connect each: Claude Code, Codex, Cursor, Gemini CLI and VS Code. When a character is open, agents that live in a terminal can be started from the same list.
+
 ## Connect an agent
 
-Build it once with `cargo install --path crates/cli`. Then, in the folder of your game:
+The button writes only what belongs to Aviato and leaves the rest of the agent's settings as they are:
 
-```
-claude mcp add aviato -- "$HOME/.cargo/bin/aviato" mcp
-codex mcp add aviato -- "$HOME/.cargo/bin/aviato" mcp
-```
+- Claude Code gets a plugin in `~/.claude/skills/aviato`, with the MCP server and the skill together.
+- Codex gets the server in `~/.codex/config.toml` and the skill in `~/.agents/skills/aviato`.
+- Cursor, Gemini CLI and VS Code get the server in their own settings.
 
-On Windows the program is `%USERPROFILE%\.cargo\bin\aviato.exe`. The full path matters: some installations of Rust, such as Homebrew's, do not add that folder to `PATH`, and then the agent cannot start `aviato` by name.
+Without the window, install the command with `cargo install --path crates/cli` and run `aviato connect`, or `aviato connect codex` for only one. `aviato disconnect codex` undoes it. For any other agent, the server is started with `aviato mcp`; give it the full path of the program.
 
 The agent gets ten tools: `guide`, `rig`, `look`, `check`, `vary`, `sprites`, `align`, `cut`, `feedback` and `close_mark`. `look`, `vary`, `sprites` and `align` return pictures in the answer. `skills/aviato` holds the same guide as a skill, with details in `references`; `aviato guide` and `aviato guide <topic>` print them.
 
@@ -73,6 +76,7 @@ On Linux it needs WebKitGTK: `apt install libwebkit2gtk-4.1-dev`.
 - `crates/view`: draws the frame sheets on the processor, without a graphics card.
 - `crates/sprites`: sprites of 3D clips, characters made of parts, and ready-made sprites put in line.
 - `crates/project`: versions, marks and everything else that the window and the agent share.
+- `crates/agents`: tells the agents on this computer how to start Aviato.
 - `crates/app`: the window, in Tauri. Its page is plain JavaScript in `crates/app/ui`.
 - `crates/cli`: the `aviato` command. Run it without arguments for help.
 - `examples/knight`: the KayKit Knight (CC0) and its clips: the five from the first trial and a jump.
