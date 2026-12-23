@@ -207,7 +207,17 @@ fn foot_slide(clip: &Clip, rig: &Rig, foot: &Foot, frames: &[Frame], on: &[bool]
         } else {
             DVec3::ZERO
         };
-        let slide: f64 = steps.iter().map(|s| (*s - ground).length()).sum();
+        // A foot that turns on its heel or on its ball does not slide, so the stiller of the two counts.
+        let slide: f64 = steps
+            .iter()
+            .zip(frames[start..=end].windows(2))
+            .map(|(step, w)| {
+                let ball = (*step - ground).length();
+                let Bone::Toes(side) = toes else { return ball };
+                let heel = w[1].bones[&Bone::Foot(side)].position - w[0].bones[&Bone::Foot(side)].position;
+                ball.min((heel * DVec3::new(1.0, 1.0, 0.0) - ground).length())
+            })
+            .sum();
         if worst.as_ref().is_none_or(|w| slide > w.value) {
             worst = Some(Check {
                 kind: Kind::Slide,

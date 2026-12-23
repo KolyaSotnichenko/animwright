@@ -232,11 +232,11 @@ async function addMark(event) {
 
 let picking = false;
 /** Opens the screen for a new model, once one is picked. */
-async function addModel() {
+async function addModel(carry = false) {
   if (picking) return;
   picking = true;
   try {
-    await character.pick(leaveModel, () => { S.tab = 'model'; render(); });
+    await character.pick(leaveModel, () => { S.tab = 'model'; render(); }, S.data && { name: S.data.name, count: S.data.clips.length }, carry);
   } catch (error) {
     toast(String(error), true);
   } finally {
@@ -245,10 +245,15 @@ async function addModel() {
 }
 
 /** `fresh` says whether a new character was made. It is null when nothing was saved. */
-async function leaveModel(fresh) {
-  S.tab = 'clip';
+async function leaveModel(fresh, carried, left = []) {
+  S.tab = carried ? 'tests' : 'clip';
   if (fresh === null) return render();
   await refresh();
+  if (carried) {
+    const good = S.data.clips.filter((c) => c.passed).length;
+    toast(`Перенесено рухів: ${S.data.clips.length}, пройшли тести: ${good}.${left.length ? ` Цьому тілу не підходять: ${left.join(', ')}.` : ''}`, left.length > 0);
+    return;
+  }
   toast(fresh ? 'Персонаж готовий.' : 'Персонажа змінено, усі кліпи перевірено.');
 }
 
@@ -281,7 +286,7 @@ function render() {
 function header() {
   const tab = (id, name, label, tip, go, more) => h('button', { type: 'button', 'aria-label': label, 'data-tip': tip, 'aria-current': S.tab === id, onclick: go }, icon(name), S.tab === id && label, more);
   const open = (id) => () => { S.tab = id; render(); };
-  const own = () => { open('model')(); character.edit(leaveModel).catch((e) => toast(String(e), true)); };
+  const own = () => { open('model')(); character.edit(leaveModel, S.data.clips.length > 0 && (() => addModel(true))).catch((e) => toast(String(e), true)); };
   const all = S.data?.clips.flatMap((c) => c.checks ?? []) ?? [];
   const good = all.filter((k) => k.passed).length;
   const sound = good === all.length && !S.data?.clips.some((c) => c.error);
@@ -526,7 +531,7 @@ function first() {
     h('h1', {}, 'Перший рух за три кроки'),
     h('h2', {}, 'Підключи агента'), h('p', {}, 'Aviato працює через твого кодингового агента.'), h('button', { type: 'button', cls: 'b', onclick: dialog }, 'Підключити'),
     h('h2', {}, 'Обери персонажа'), h('p', {}, 'Візьми свою модель GLB, VRM чи FBX зі скелетом або готового лицаря.'),
-    h('div', { cls: 'buttons' }, h('button', { type: 'button', cls: 'b p', onclick: addModel }, 'Моя модель'), h('button', { type: 'button', cls: 'b', onclick: go('take_knight') }, 'Взяти лицаря'), h('button', { type: 'button', cls: 'b', onclick: go('choose_folder') }, 'Відкрити папку')),
+    h('div', { cls: 'buttons' }, h('button', { type: 'button', cls: 'b p', onclick: () => addModel() }, 'Моя модель'), h('button', { type: 'button', cls: 'b', onclick: go('take_knight') }, 'Взяти лицаря'), h('button', { type: 'button', cls: 'b', onclick: go('choose_folder') }, 'Відкрити папку')),
     h('h2', {}, 'Попроси рух'), h('p', {}, 'Запусти агента в тій самій папці й напиши: «Зроби лицарю удар ногою, влучання на кадрі 8». Тут одразу видно, як він ставить пози.')));
   footer();
 }
@@ -617,7 +622,7 @@ async function begin() {
   $('note-cancel').addEventListener('click', closeNote);
   $('scrub').addEventListener('input', (e) => seek(+e.target.value));
   $('open').addEventListener('click', async () => { if (await ask('choose_folder')) await refresh(); });
-  $('add').addEventListener('click', addModel);
+  $('add').addEventListener('click', () => addModel());
   $('agent').addEventListener('click', dialog);
   fill($('open'), icon('folder'));
   fill($('add'), icon('add'));

@@ -2,9 +2,11 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use anyhow::{Context, Result, bail};
+use aviato_cli::carry::carry_set;
 use aviato_cli::work::{Figure, load_rig};
 use aviato_cli::{mcp, work};
 use aviato_core::{Clip, Rig, solve};
+use aviato_project::{CHARACTER, Project};
 use aviato_view::View;
 use serde_json::json;
 
@@ -22,6 +24,8 @@ aviato: check game animations written as text
   aviato align <job.toml> [<out-folder>]           put ready-made sprites in line
   aviato cut <character.toml> <out-folder> [--height 256]
                                                    make a 2D character of parts from a 3D model
+  aviato carry <character.toml> <other/character.toml>
+                                                   take all clips to another character and check them there
   aviato guide                                     how to write a clip, for agents
   aviato mcp                                       serve the same to an agent over MCP
   aviato solve <character.toml> <clip.toml>        print bone positions as JSON
@@ -85,6 +89,7 @@ fn run() -> Result<bool> {
             show(&work::align_sprites(job, out.first().map(PathBuf::as_path))?, &sheet)?;
         }
         (Some("cut"), [character, out]) => println!("{}", work::cut_parts(character, out, height as u32)?),
+        (Some("carry"), [from, to]) => return carry(from, to),
         (Some("solve"), [character, clip]) => print_motion(&load_rig(character)?, clip)?,
         _ => bail!("cannot understand the command\n\n{HELP}"),
     }
@@ -150,6 +155,26 @@ fn vary(rig: &Rig, clip: &Path, out: &Path, count: usize, keep: usize, seed: u64
     sheet.save(&path).with_context(|| format!("cannot write {}", path.display()))?;
     println!("{}", path.display());
     Ok(true)
+}
+
+fn carry(from: &Path, to: &Path) -> Result<bool> {
+    let open =
+        |path: &Path| Project::of_character(path).with_context(|| format!("{} is not a {CHARACTER}", path.display()));
+    let (rig, set) = carry_set(&open(from)?, &open(to)?)?;
+    let mut passed = true;
+    for one in set {
+        match one.report {
+            Ok((clip, report)) => {
+                passed &= report.passed();
+                println!("{}", work::describe_report(&clip, &rig, &report));
+            }
+            Err(error) => {
+                passed = false;
+                println!("SKIP {}: {error:#}", one.clip);
+            }
+        }
+    }
+    Ok(passed)
 }
 
 fn print_motion(rig: &Rig, path: &Path) -> Result<()> {
