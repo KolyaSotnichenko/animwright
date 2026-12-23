@@ -4,7 +4,7 @@ use std::io::Cursor;
 use std::path::{Path, PathBuf};
 
 use animwright_engines::Engine as Game;
-use animwright_project::{Author, Project, Variants};
+use animwright_project::{Author, CHARACTER, Project, Variants, shelf};
 use animwright_unreal::Options;
 use anyhow::{Context, Result, bail};
 use base64::Engine;
@@ -15,13 +15,13 @@ use rmcp::service::RequestContext;
 use rmcp::{RoleServer, ServerHandler, ServiceExt, schemars, tool, tool_handler, tool_router};
 use serde::Deserialize;
 
-use crate::{body, work};
+use crate::{body, window, work};
 
 const INSTRUCTIONS: &str = "Animwright turns poses written in a TOML file into a game animation. \
 Edit the clip file yourself, then call `look` after every change: it returns pictures of the motion and its problems. \
 Before writing or changing a clip, call `guide`, unless you have already read the skill named animwright: it is the same text. Call `feedback` to read what the person wants. \
 A model without a skeleton needs `joints` and `bind` first. \
-The person may be watching in the Animwright window, so say in `note` what you saw and changed. Paths may be relative to the folder the server was started in.";
+The person sees the motion only in the Animwright window. When a clip is ready, or they ask how to see or open it, call `show`: it opens the window on it. Never start the app in another way. They may be watching while you work, so say in `note` what you saw and changed. Keep the character in a folder that lasts, not in a temporary one. Paths may be relative to the folder the server was started in.";
 
 #[derive(Deserialize, schemars::JsonSchema)]
 struct GuideInput {
@@ -185,6 +185,14 @@ struct SpritesInput {
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
+struct ShowInput {
+    /// Path to the character.toml, or to the folder that it is in.
+    character: PathBuf,
+    /// Path to the clip that the person should see first. The last one you worked on if left out.
+    clip: Option<PathBuf>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
 struct AlignInput {
     /// Path to the TOML file that says which pictures to put in line.
     job: PathBuf,
@@ -222,7 +230,14 @@ impl Server {
         annotations(read_only_hint = true)
     )]
     async fn rig(&self, Parameters(input): Parameters<RigInput>) -> CallToolResult {
-        run(move || Ok(vec![ContentBlock::text(work::describe(&input.character)?)])).await
+        run(move || {
+            let mut text = work::describe(&input.character)?;
+            if let Some(project) = Project::of_character(&input.character) {
+                text.push_str(&window::advice(&project));
+            }
+            Ok(vec![ContentBlock::text(text)])
+        })
+        .await
     }
 
     #[tool(
@@ -270,6 +285,8 @@ impl Server {
             if let Some((project, clip)) = place {
                 let number = project.record(&clip, Author::Agent, &note)?;
                 project.report_activity(&agent, "look", Some(clip.clone()), &note)?;
+                // Only a convenience for the launch screen.
+                let _ = shelf::note(project.root(), &agent, Some(&clip));
                 text.push_str(&format!(
                     "\nkept as version {number}: {}",
                     project.version_path(&clip, number)?.display()
@@ -280,6 +297,28 @@ impl Server {
                 text.push_str(&reminder(&project, &clip)?);
             }
             Ok(vec![picture(&look.sheet)?, ContentBlock::text(text)])
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Show the person your work: opens the Animwright window on this character and clip, or turns the open window to it. Call it when a clip is ready to be seen, and whenever they ask to see it or how to open it. It answers whether they see it now.",
+        annotations(read_only_hint = false, destructive_hint = false)
+    )]
+    async fn show(
+        &self,
+        Parameters(input): Parameters<ShowInput>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        let agent = agent(&context);
+        run(move || {
+            let file = if input.character.is_dir() { input.character.join(CHARACTER) } else { input.character };
+            let project = project(&file)?;
+            let last = || project.activity().ok()?.clip.and_then(|clip| project.clip_path(&clip).ok());
+            let clip = input.clip.or_else(|| last().filter(|path| path.is_file()));
+            let name = clip.as_ref().and_then(|path| project.clip_name(path));
+            let _ = shelf::note(project.root(), &agent, name.as_deref());
+            Ok(vec![ContentBlock::text(window::show(&file, clip.as_deref())?)])
         })
         .await
     }
@@ -520,6 +559,7 @@ fn reminder(project: &Project, clip: &str) -> Result<String> {
     if open > 0 {
         text.push_str(&format!("\nthe person has {open} open mark(s) on this clip, read them with `feedback`"));
     }
+    text.push_str(&window::advice(project));
     if project.on_hold() {
         text.push_str("\nTHE PERSON ASKED YOU TO STOP HERE: change nothing more, say where you are and wait for them");
     }

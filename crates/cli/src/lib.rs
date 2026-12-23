@@ -2,5 +2,7 @@
 
 pub mod body;
 pub mod carry;
+pub mod commands;
 pub mod mcp;
+pub mod window;
 pub mod work;

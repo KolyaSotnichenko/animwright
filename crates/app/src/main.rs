@@ -3,6 +3,7 @@
 
 mod adopt;
 mod agents;
+mod asked;
 mod export;
 mod flat;
 mod recent;
@@ -11,14 +12,17 @@ mod session;
 mod update;
 
 use std::path::{Path, PathBuf};
+use std::process::ExitCode;
 use std::sync::Mutex;
 use std::sync::mpsc::{Receiver, channel};
 use std::time::Duration;
 
+use animwright_cli::commands;
 use animwright_core::Character;
-use animwright_project::{Mark, Taste};
+use animwright_project::{Mark, Taste, shelf};
 use animwright_sprites::Settings;
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
+use asked::Asked;
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use rigging::Rigging;
 use serde_json::Value;
@@ -42,6 +46,8 @@ const KNIGHT: [(&str, &[u8]); 9] = [
 
 #[derive(Default)]
 struct App {
+    /// What this program was started with, or was asked for while it runs. The page takes it when it is ready.
+    asked: Mutex<Option<Asked>>,
     /// The model that gets a skeleton now.
     rigging: Mutex<Option<Rigging>>,
     session: Mutex<Option<Session>>,
@@ -72,7 +78,7 @@ fn open(app: &AppHandle, root: &Path) -> Result<()> {
     let session = Session::open(root).inspect_err(|_| drop(app.emit("opening", None::<String>)))?;
     let root = session.project.root().to_owned();
     // The list is a convenience, so it never keeps a character from opening.
-    let _ = recent_list(app).and_then(|list| recent::add(&list, &root, session.portrait().unwrap_or_default()));
+    let _ = recent_list(app).and_then(|list| recent::add(&list, &root, session.portrait(None, 80).unwrap_or_default()));
     let (send, receive) = channel();
     let mut watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
         // Reading a file is an event too on Linux, and must not cause another read.
@@ -114,28 +120,89 @@ fn recent_list(app: &AppHandle) -> Result<PathBuf> {
 
 #[tauri::command]
 async fn recent_characters(app: AppHandle) -> Answer<Vec<Value>> {
-    answer(recent_list(&app).map(|list| recent::show(&list)))
+    let open = app.state::<App>().session.lock().unwrap().as_ref().map(|s| s.project.root().to_owned());
+    answer(recent_list(&app).map(|list| recent::show(&list, &shelf::made(), open.as_deref())))
 }
 
-#[tauri::command]
-async fn open_folder(app: AppHandle, root: PathBuf) -> Answer<()> {
-    answer(open(&app, &root))
-}
-
-/// Opens the folder given on the command line. False when the person has to choose.
-#[tauri::command]
-async fn start(app: AppHandle) -> Answer<bool> {
-    if app.state::<App>().session.lock().unwrap().is_some() {
-        return Ok(true);
+/// Opens the character in a folder that a person picked, or the only one below it. With several there it
+/// puts all of them on the launch screen, and answers how many.
+fn open_in(app: &AppHandle, folder: &Path) -> Result<Value> {
+    let found = shelf::characters_in(folder);
+    match found.as_slice() {
+        [] => bail!("no character in {}", folder.display()),
+        [only] => open(app, only).map(|()| true.into()),
+        several => {
+            let list = recent_list(app)?;
+            for root in several.iter().rev() {
+                recent::add(&list, root, String::new())?;
+            }
+            Ok(several.len().into())
+        }
     }
-    let Some(folder) = std::env::args_os().nth(1) else { return Ok(false) };
-    answer(open(&app, Path::new(&folder)).map(|()| true))
 }
 
 #[tauri::command]
-async fn choose_folder(app: AppHandle) -> Answer<bool> {
-    let Some(folder) = app.dialog().file().blocking_pick_folder() else { return Ok(false) };
-    answer(folder.into_path().map_err(Into::into).and_then(|f| open(&app, &f)).map(|()| true))
+async fn open_folder(app: AppHandle, root: PathBuf) -> Answer<Value> {
+    answer(open_in(&app, &root))
+}
+
+/// A picture for a character on the launch screen that this window has not opened yet.
+#[tauri::command]
+async fn portrait(root: PathBuf, clip: Option<String>, size: usize) -> Answer<String> {
+    answer(Session::open(&root).and_then(|s| s.portrait(clip.as_deref(), size.clamp(16, 1024))))
+}
+
+/// Copies the open character out of a folder that will be deleted, and opens the copy. Returns its place.
+#[tauri::command]
+async fn keep_character(app: AppHandle) -> Answer<PathBuf> {
+    let project = app.state::<App>().with(|s| Ok(s.project.clone()))?;
+    answer((|| {
+        let name = project.root().file_name().context("the character has no folder")?.to_string_lossy();
+        let folder = adopt::free_folder(&shelf::home().context("the home folder is unknown")?, &name);
+        project.copy_to(&folder)?;
+        adopt::bring_model(project.root(), &folder)?;
+        open(&app, &folder)?;
+        project.report_moved(&folder)?;
+        Ok(folder)
+    })())
+}
+
+/// What the window was asked to open, once.
+#[tauri::command]
+fn asked(app: State<'_, App>) -> Option<Asked> {
+    app.asked.lock().unwrap().take()
+}
+
+/// The character that was asked for is on the screen now, and an agent may be waiting to hear that.
+#[tauri::command]
+async fn showing(app: State<'_, App>) -> Answer<()> {
+    // A folder that cannot be written to is still worth a look.
+    app.with(|s| Ok(drop(s.project.report_shown())))
+}
+
+/// Whether a character is open, after the page was loaded again.
+#[tauri::command]
+fn started(app: State<'_, App>) -> bool {
+    app.session.lock().unwrap().is_some()
+}
+
+/// Something outside wants a character on the screen: an agent, or the system for a dropped folder.
+fn ask(app: &AppHandle, asked: Option<Asked>) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+    if asked.is_some() {
+        *app.state::<App>().asked.lock().unwrap() = asked;
+        let _ = app.emit("asked", ());
+    }
+}
+
+#[tauri::command]
+async fn choose_folder(app: AppHandle) -> Answer<Value> {
+    let Some(folder) = app.dialog().file().blocking_pick_folder() else { return Ok(false.into()) };
+    answer(folder.into_path().map_err(Into::into).and_then(|f| open_in(&app, &f)))
 }
 
 /// The file that the person picked: a model to make a character of, or None when they changed their mind.
@@ -436,22 +503,31 @@ fn program() -> Answer<String> {
     std::env::current_exe().map(|p| p.display().to_string()).map_err(|e| e.to_string())
 }
 
-fn main() {
-    if std::env::args().nth(1).as_deref() == Some("mcp") {
-        if let Err(error) = animwright_cli::mcp::serve() {
-            eprintln!("error: {error:#}");
-            std::process::exit(2);
-        }
-        return;
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
+    // The commands work here too, because this may be the only program that is installed.
+    if commands::is_command(&args) {
+        return commands::main(args);
     }
+    let first = App::default();
+    let here = std::env::current_dir().unwrap_or_default();
+    *first.asked.lock().unwrap() = Asked::from_args(&args, &here);
     std::thread::spawn(agents::refresh);
     tauri::Builder::default()
+        // The first of the plugins, so that a second window never gets far.
+        .plugin(tauri_plugin_single_instance::init(|app, args, here| {
+            ask(app, Asked::from_args(args.get(1..).unwrap_or_default(), Path::new(&here)));
+        }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .manage(App::default())
+        .manage(first)
         .manage(update::Waiting::default())
         .invoke_handler(tauri::generate_handler![
-            start,
+            asked,
+            showing,
+            started,
+            portrait,
+            keep_character,
             program,
             update::find_update,
             update::install_update,
@@ -500,6 +576,15 @@ fn main() {
             add_taste,
             remove_taste
         ])
-        .run(tauri::generate_context!())
-        .expect("the window could not start");
+        .build(tauri::generate_context!())
+        .expect("the window could not start")
+        .run(|_app, _event| {
+            // A folder dropped on the app's icon, or `open -a Animwright <folder>`.
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Opened { urls } = &_event {
+                let folder = urls.iter().find_map(|url| url.to_file_path().ok());
+                ask(_app, folder.map(|root| Asked::new(root, None)));
+            }
+        });
+    ExitCode::SUCCESS
 }

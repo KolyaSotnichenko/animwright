@@ -26,7 +26,7 @@ const S = {
   time: 0, playing: false, speed: 1, tool: 'look', side: 'over', follow: true, compare: false,
   grid: false, cells: [], picked: null, rejecting: false, query: '', pending: null, cell: null,
   mode: 'main', made: null, spriteError: '',
-  home: false, recent: [], // the launch screen, also while a character is open
+  home: false, recent: [], recentText: '', // the launch screen, also while a character is open
 };
 const partName = (name) => part(name, S.data?.flat);
 const kept = new Map(); // motion and pictures that were read already
@@ -74,11 +74,20 @@ async function loadModel() {
   await stage.load(model, block, 4 + size);
 }
 
-/** Reads the project again. Called at the start and whenever any file in it changes. */
-async function refresh() {
+/**
+ * Reads the project again. Called at the start and whenever any file in it changes.
+ * One that is overtaken by a later one ends together with it, so after it the window is always up to date.
+ */
+function refresh() {
+  refreshing = readAll();
+  return refreshing;
+}
+let refreshing;
+
+async function readAll() {
   const turn = ++latest;
   const data = await ask('overview');
-  if (turn !== latest) return;
+  if (turn !== latest) return refreshing;
   const before = S.data;
   const other = before?.root !== data.root;
   skew = Date.now() - data.now;
@@ -87,7 +96,7 @@ async function refresh() {
     kept.clear();
     await loadModel();
     opening(null);
-    if (turn !== latest) return;
+    if (turn !== latest) return refreshing;
   }
   if ((other && before) || !item()) {
     Object.assign(S, { id: (data.clips[0] ?? data.own[0])?.id ?? null, version: null, clip: null, before: null, grid: false, time: 0, made: null });
@@ -357,6 +366,7 @@ function header() {
     S.data.clips.length > 0 && tab('export', 'export', t('Export'), t('Take the clips to a game engine'), open('export')),
   ] : []);
   $('title').textContent = S.data?.name ?? '';
+  $('keep').hidden = !S.data?.temporary;
   // An agent speaks only while it works, so a quiet one is still connected. It is also the same in every folder.
   const { agent, at } = S.data?.activity ?? {};
   const known = agent || S.agents.join(', ');
@@ -619,23 +629,89 @@ function tests() {
       }))));
 }
 
+/** The list of characters, with pictures of those that this window has not opened yet. */
+async function readRecent() {
+  const list = await invoke('recent_characters').catch(() => []);
+  const same = JSON.stringify(list) === S.recentText;
+  Object.assign(S, { recent: list, recentText: JSON.stringify(list) });
+  return !same;
+}
+
+/** Draws what is missing on the launch screen, one after another: a model takes a while to read. */
+async function paintRecent() {
+  if (painting) return;
+  painting = true;
+  try {
+    for (;;) {
+      const news = S.recent[0]?.news && S.recent[0];
+      const wanted = [
+        ...(news ? [{ root: news.root, clip: news.news.clip, size: 480, at: news.news.at }] : []),
+        ...S.recent.filter((r) => !r.picture).slice(0, 5).map((r) => ({ root: r.root, clip: null, size: 80, at: 0 })),
+      ].find((one) => !portraits.has(paintKey(one)));
+      if (!wanted || !S.home) return;
+      // One that cannot be drawn is not tried again.
+      portraits.set(paintKey(wanted), await invoke('portrait', { root: wanted.root, clip: wanted.clip, size: wanted.size }).catch(() => ''));
+      if (S.home) first();
+    }
+  } finally {
+    painting = false;
+  }
+}
+const portraits = new Map();
+const paintKey = ({ root, size, at }) => `${root} ${size} ${at}`;
+let painting = false;
+
 async function goHome() {
   play(false);
-  S.recent = await invoke('recent_characters').catch(() => []);
+  await readRecent();
   S.home = true;
   S.tab = 'clip';
   render();
+  paintRecent();
 }
 
-/** Runs a command that opens a character. It answers false when the person changed their mind. */
-async function openWith(command, input) {
+/**
+ * Runs a command that opens a character, on `clip` if one is given. It answers false when the person changed
+ * their mind, and a number when the folder holds that many characters.
+ */
+async function openWith(command, input, clip = null) {
   try {
-    if (await ask(command, input) === false) return;
+    const got = await invoke(command, input);
+    if (got === false) return;
+    if (typeof got === 'number') {
+      await goHome();
+      toast(t('There are several characters in this folder: {n}. Choose one on the left.', { n: got }));
+      return;
+    }
     Object.assign(S, { home: false, tab: 'clip', mode: 'main' });
     await refresh();
+    opening(null);
+    if (clip && S.data.clips.some((c) => c.id === clip)) {
+      select(clip);
+      play(!calm.matches);
+    }
+    invoke('showing').catch(console.error);
+  } catch (error) {
+    const [, empty] = String(error).match(/^no character in (.*)$/s) ?? [];
+    toast(empty ? t('There is no character in {folder}. Choose the folder with the file character.toml, or one above it. To start from a model, drop it here.', { folder: empty }) : String(error), true);
+    throw error;
   } finally {
     opening(null);
   }
+}
+
+/** An agent, or a folder dropped on the app's icon, wants something on the screen. */
+async function takeAsked() {
+  const asked = await invoke('asked');
+  if (!asked) return false;
+  $('dialog').hidden = true;
+  if (S.tab === 'model') {
+    // A character that is not saved yet would be lost.
+    toast(t('“{name}” is ready to be seen. Finish here, then choose it on the launch screen.', { name: asked.root.split(/[\\/]/).at(-1) }));
+    return true;
+  }
+  await openWith('open_folder', { root: asked.root }, asked.clip);
+  return true;
 }
 
 let wait;
@@ -653,17 +729,27 @@ function first() {
   agentPanel(place).catch((error) => toast(String(error.text ?? error), true));
   const logo = h('div', { cls: 'logo' }, 'Animwright');
   const some = S.recent.length > 0;
+  // What an agent made since the person last saw that character comes before everything else.
+  const news = S.recent[0]?.news ? S.recent[0] : null;
+  const clip = news?.news.clip?.replace(/^clips\/|\.toml$/g, '');
+  const large = news && portraits.get(paintKey({ root: news.root, size: 480, at: news.news.at }));
+  const see = (r) => openWith('open_folder', { root: r.root }, r.news?.clip).catch(() => {});
   fill($('first'),
-    some && h('aside', { cls: 'recent', 'aria-label': t('Recent') }, logo, h('h2', {}, t('Recent')), S.recent.map((r) =>
-      h('button', { type: 'button', 'data-tip': r.root, onclick: () => openWith('open_folder', { root: r.root }) },
-        h('span', { cls: 'thumb', style: { backgroundImage: r.picture ? `url(${r.picture})` : '' } }), h('b', { cls: 'grow' }, r.name), h('span', { cls: 'm' }, r.clips ? count(r.clips, 'clip|clips') : t('no clips yet'))))),
+    some && h('aside', { cls: 'recent', 'aria-label': t('Your characters') }, logo, h('h2', {}, t('Your characters')), S.recent.map((r) => {
+      const picture = r.picture || portraits.get(paintKey({ root: r.root, size: 80, at: 0 }));
+      return h('button', { type: 'button', 'data-tip': r.root, onclick: () => see(r) },
+        h('span', { cls: 'thumb', style: { backgroundImage: picture ? `url(${picture})` : '' } }), h('b', { cls: 'grow' }, r.name),
+        r.news ? h('span', { cls: 'warn' }, t('new')) : h('span', { cls: 'm' }, r.clips ? count(r.clips, 'clip|clips') : t('no clips yet')));
+    })),
     h('div', { cls: 'start' }, !some && logo, h('div', {},
-      h('div', { cls: 'hero', 'aria-hidden': true }),
-      h('h1', {}, t('What shall we bring to life?')),
+      news ? h('div', { cls: 'hero made', 'aria-hidden': true, style: { backgroundImage: large ? `url(${large})` : 'none' } }) : h('div', { cls: 'hero', 'aria-hidden': true }),
+      h('h1', {}, news ? t('“{name}” is ready to watch', { name: clip ?? news.name }) : t('What shall we bring to life?')),
+      news && h('p', { cls: 'm' }, [clip && news.name, news.news.agent || t('Agent'), ago(Date.now() - news.news.at)].filter(Boolean).join(', ')),
       h('div', { cls: 'ways' },
-        h('button', { type: 'button', cls: 'drop', onclick: () => addModel() }, icon('cube'), h('span', {}, t('Drop a model here'), h('small', {}, t('GLB, VRM or FBX')))),
-        h('button', { type: 'button', 'data-tip': t('A ready example with six clips'), onclick: () => openWith('take_knight') }, t('Take the knight')),
-        h('button', { type: 'button', 'aria-label': t('Open a folder'), 'data-tip': t('A character you have worked with before'), onclick: () => openWith('choose_folder') }, icon('folder'))),
+        news && h('button', { type: 'button', cls: 'drop', 'data-tip': news.root, onclick: () => see(news) }, icon('play'), t('Watch')),
+        h('button', { type: 'button', cls: news ? '' : 'drop', onclick: () => addModel() }, !news && icon('cube'), h('span', {}, news ? t('Add a model') : t('Drop a model here'), !news && h('small', {}, t('GLB, VRM or FBX')))),
+        !news && h('button', { type: 'button', 'data-tip': t('A ready example with six clips'), onclick: () => openWith('take_knight').catch(() => {}) }, t('Take the knight')),
+        h('button', { type: 'button', 'data-tip': t('A folder with a character, or a project with several'), onclick: () => openWith('choose_folder').catch(() => {}) }, t('Open a folder'))),
       h('h2', {}, t('Your agent')), place)),
     h('div', { cls: 'corner' }, update, h('button', { type: 'button', cls: 'i language', 'aria-label': other, onclick: () => change(null) }, other)));
 }
@@ -672,7 +758,7 @@ function first() {
 async function dropped(path) {
   if (S.tab === 'model') return;
   if (/\.(glb|vrm|fbx)$/i.test(path)) await addModel(false, path);
-  else await openWith('open_folder', { root: path.replace(/[\\/]character\.toml$/, '') }).catch(() => toast(t('Drop a GLB, VRM or FBX model here, or the folder of a character.'), true));
+  else await openWith('open_folder', { root: path.replace(/[\\/]character\.toml$/, '') }).catch(() => {});
 }
 
 const agentPanel = (place) => agents.panel(place, {
@@ -765,10 +851,19 @@ async function begin() {
   $('note-text').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) addMark(e); });
   $('note-cancel').addEventListener('click', closeNote);
   $('scrub').addEventListener('input', (e) => seek(+e.target.value));
-  $('open').addEventListener('click', () => openWith('choose_folder'));
+  $('open').addEventListener('click', () => openWith('choose_folder').catch(() => {}));
   $('home').addEventListener('click', goHome);
   $('add').addEventListener('click', () => addModel());
   $('agent').addEventListener('click', dialog);
+  fill($('keep'), t('Save to Documents'));
+  $('keep').dataset.tip = t('This character is in a temporary folder and will be deleted with it. This makes a copy that stays.');
+  $('keep').addEventListener('click', async () => {
+    const { id } = S;
+    const root = await ask('keep_character');
+    await refresh();
+    if (S.data.clips.some((c) => c.id === id)) select(id);
+    toast(t('Saved: {path}', { path: root }));
+  });
   fill($('open'), icon('folder'));
   fill($('add'), icon('add'));
   tips();
@@ -790,6 +885,7 @@ async function begin() {
   await listen('tauri://drag-leave', over(false));
   await listen('tauri://drag-drop', ({ payload }) => { over(false)(); if (payload.paths[0]) dropped(payload.paths[0]); });
   await listen('opening', ({ payload }) => opening(payload));
+  await listen('asked', () => takeAsked().catch(console.error));
   await listen('changed', () => refresh().catch(() => {}));
   requestAnimationFrame(tick);
   // After a change of language the same character stays open, on the same clip.
@@ -797,10 +893,19 @@ async function begin() {
   sessionStorage.removeItem('again');
   const again = place && await invoke('overview').then(() => true, () => false);
   if (again) Object.assign(S, place);
-  if (again || await ask('start').catch(() => false)) {
+  if (again || await invoke('started')) {
     S.playing = !calm.matches;
     await refresh();
-  } else await goHome();
+  } else {
+    S.playing = !calm.matches;
+    if (!await takeAsked().catch(() => false)) await goHome();
+  }
+  setInterval(async () => {
+    // An agent may finish something while the person looks at the launch screen.
+    if (!S.home || document.hidden || !await readRecent() || !S.home) return;
+    first();
+    paintRecent();
+  }, 3_000);
 }
 
 begin().catch((error) => { console.error(error); toast(String(error), true); });
