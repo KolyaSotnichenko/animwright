@@ -3,6 +3,7 @@
 
 mod adopt;
 mod agents;
+mod flat;
 mod session;
 
 use std::path::{Path, PathBuf};
@@ -13,6 +14,7 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use aviato_core::Character;
 use aviato_project::{Mark, Taste};
+use aviato_sprites::Settings;
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use serde_json::Value;
 use session::Session;
@@ -283,6 +285,22 @@ async fn hold(app: State<'_, App>, on: bool) -> Answer<()> {
     app.with(|s| s.project.hold(on))
 }
 
+/// The clip as sprites with these settings.
+#[tauri::command]
+async fn sprites(app: State<'_, App>, id: String, version: Option<u32>, settings: Settings) -> Answer<Value> {
+    app.with(|s| s.sprites(&id, version, &settings))
+}
+
+#[tauri::command]
+async fn set_sprites(app: State<'_, App>, settings: Settings) -> Answer<()> {
+    app.with(|s| settings.save(s.project.root()))
+}
+
+#[tauri::command]
+async fn save_sprites(app: State<'_, App>, id: String, version: Option<u32>) -> Answer<PathBuf> {
+    app.with(|s| s.save_sprites(&id, version))
+}
+
 #[tauri::command]
 async fn use_variant(app: State<'_, App>, id: String, index: usize) -> Answer<u32> {
     app.with(|s| s.use_variant(&id, index))
@@ -351,6 +369,9 @@ fn main() {
             add_mark,
             remove_mark,
             hold,
+            sprites,
+            set_sprites,
+            save_sprites,
             use_variant,
             reject_variant,
             add_taste,

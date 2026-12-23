@@ -1,10 +1,12 @@
 import { $, fill, h, icon, sign, tool } from './dom.js';
 import * as agents from './agents.js';
 import * as character from './character.js';
+import { Flat } from './flat.js';
+import * as sprites from './sprites.js';
 import { Stage } from './stage.js';
 import { tips } from './tip.js';
-import { drawLines, drawPoses } from './timeline.js';
-import { CHECKS, PARTS, ROWS, about, ago, count, measured, wanted } from './words.js';
+import { drawLines, drawPoses, tall } from './timeline.js';
+import { CHECKS, PARTS, about, ago, count, measured, part as partName, wanted } from './words.js';
 
 const { invoke } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
@@ -20,9 +22,12 @@ const S = {
   clip: null, before: null, beforeVersion: null, error: '', pictures: '',
   time: 0, playing: false, speed: 1, tool: 'look', side: 'over', follow: true, compare: false,
   grid: false, cells: [], picked: null, rejecting: false, query: '', pending: null, cell: null,
+  mode: 'main', made: null, spriteError: '',
 };
 const kept = new Map(); // motion and pictures that were read already
-let stage;
+let stage; // the view that suits the open character: `solid` or `flat`
+let solid;
+let flat;
 let dirty = true;
 let skew = 0; // difference between this clock and the one that wrote the times
 let latest = 0;
@@ -53,6 +58,15 @@ async function remember(command, input) {
   return kept.get(key);
 }
 
+/** Shows the character: a model in 3D, or a drawing made of parts. */
+async function loadModel() {
+  const block = await ask('model');
+  const size = new DataView(block).getUint32(0, true);
+  const model = JSON.parse(new TextDecoder().decode(new Uint8Array(block, 4, size)));
+  stage = model.flat ? flat : solid;
+  await stage.load(model, block, 4 + size);
+}
+
 /** Reads the project again. Called at the start and whenever any file in it changes. */
 async function refresh() {
   const turn = ++latest;
@@ -64,16 +78,16 @@ async function refresh() {
   S.data = data;
   if (other || data.reloaded || !stage.model) {
     kept.clear();
-    await stage.load(await ask('model'));
+    await loadModel();
     if (turn !== latest) return;
   }
   if (other || !item()) {
-    Object.assign(S, { id: data.clips[0]?.id ?? null, version: null, clip: null, before: null, grid: false, time: 0 });
+    Object.assign(S, { id: data.clips[0]?.id ?? null, version: null, clip: null, before: null, grid: false, time: 0, made: null });
   }
   const news = data.activity;
   if (before && !other && news.at !== before.activity.at && news.clip && S.follow && data.clips.some((c) => c.id === news.clip)) {
     if (news.clip !== S.id) Object.assign(S, { id: news.clip, time: 0, grid: false, picked: null });
-    Object.assign(S, { tab: 'clip', side: 'agent', version: null });
+    Object.assign(S, { tab: 'clip', mode: 'main', side: 'agent', version: null });
     if (news.tool === 'varied') await openGrid();
   }
   await show();
@@ -106,6 +120,36 @@ async function show() {
   }
   render();
   pictures();
+  makeSprites();
+}
+
+/** Bakes the atlas again when the clip or the settings changed. */
+async function makeSprites() {
+  const { id, clip, version } = S;
+  if (S.mode !== 'sprites' || !clip || !id) return;
+  const settings = S.data.sprites;
+  if (settings.error) { Object.assign(S, { made: null, spriteError: settings.error }); return side(); }
+  try {
+    const made = await sprites.open(await remember('sprites', { id, version, settings }));
+    if (S.id !== id || S.version !== version || S.data.sprites !== settings) return;
+    Object.assign(S, { made: { ...made, crisp: settings.pixel }, spriteError: '' });
+  } catch (error) {
+    if (S.id !== id) return;
+    S.spriteError = String(error);
+  }
+  side();
+  dirty = true;
+}
+
+async function changeSprites(settings) {
+  S.data.sprites = settings;
+  side();
+  await ask('set_sprites', { settings });
+  makeSprites();
+}
+
+async function saveSprites() {
+  toast(`Збережено: ${await ask('save_sprites', { id: S.id, version: S.version })}`);
 }
 
 async function compareWith() {
@@ -142,7 +186,7 @@ const thumb = (c) => c.error ? h('span', { cls: 'thumb' }) : painted(h('span', {
 // ---- Actions ----
 
 function select(id) {
-  Object.assign(S, { tab: 'clip', id, version: null, time: 0, grid: false, picked: null, rejecting: false, pictures: '' });
+  Object.assign(S, { tab: 'clip', id, made: null, version: null, time: 0, grid: false, picked: null, rejecting: false, pictures: '' });
   closeNote();
   show();
 }
@@ -205,7 +249,7 @@ function openNote(part, x, y) {
   const view = $('view');
   const note = $('note');
   const { part: name, phase } = S.pending;
-  $('note-where').textContent = [name ? PARTS[name] : 'Уся поза', phase ? `поза «${phase}»` : `кадр ${frame()}`].join(', ');
+  $('note-where').textContent = [name ? partName(name) : 'Уся поза', phase ? `поза «${phase}»` : `кадр ${frame()}`].join(', ');
   note.style.left = `${Math.min(x + 24, view.clientWidth - 262)}px`;
   note.style.top = `${Math.min(Math.max(10, y - 40), view.clientHeight - 160)}px`;
   note.hidden = false;
@@ -237,7 +281,7 @@ async function addModel(carry = false) {
   if (picking) return;
   picking = true;
   try {
-    await character.pick(leaveModel, () => { S.tab = 'model'; render(); }, S.data && { name: S.data.name, count: S.data.clips.length }, carry);
+    await character.pick(leaveModel, () => { S.tab = 'model'; render(); }, S.data && !S.data.flat && { name: S.data.name, count: S.data.clips.length }, carry);
   } catch (error) {
     toast(String(error), true);
   } finally {
@@ -294,7 +338,7 @@ function header() {
   fill($('tabs'), S.data ? [
     tab('clip', 'clips', 'Кліпи', 'Усі рухи персонажа', open('clip')),
     tab('tests', 'tests', 'Тести', sound ? 'Уся збірка рухів пройшла' : 'Є рухи, які треба поправити', open('tests'), all.length > 0 && h('span', { cls: `num ${sound ? '' : 'warn'}` }, `${good}/${all.length}`)),
-    tab('model', 'char', 'Персонаж', 'Модель, кістки, зброя й зріст', own),
+    !S.data.flat && tab('model', 'char', 'Персонаж', 'Модель, кістки, зброя й зріст', own),
   ] : []);
   $('title').textContent = S.data?.name ?? '';
   // An agent speaks only while it works, so a quiet one is still connected. It is also the same in every folder.
@@ -310,6 +354,9 @@ function toolbar() {
   const c = item();
   const layer = (key, name, label, tip) => tool(name, label, tip, () => { stage.layers[key] = !stage.layers[key]; toolbar(); dirty = true; }, { on: stage.layers[key] });
   const mode = (key, label, tip, cls) => tool(key, label, tip, () => { S.tool = key; if (key === 'mark') { play(false); S.grid = false; } closeNote(); render(); }, { on: S.tool === key, cls });
+  const flatly = S.data.flat;
+  const main = S.mode === 'main';
+  const face = (key, name, label, tip) => tool(name, label, tip, () => { S.mode = key; S.grid = false; S.tool = 'look'; closeNote(); render(); makeSprites(); }, { on: S.mode === key });
   const many = c?.variants?.items.length;
   const accepted = c && c.current !== null && c.accepted === c.current;
   const viewing = S.version !== null && S.version !== c?.current;
@@ -321,12 +368,16 @@ function toolbar() {
     await show();
   };
   fill($('toolbar'),
-    mode('look', 'Перегляд', 'Крути й розглядай рух'), mode('mark', 'Позначити', 'Клацни по тілу й напиши, що змінити', 'i mark'), h('span', { cls: 'rule' }),
-    layer('skeleton', 'skel', 'Скелет', 'Кістки поверх моделі'), layer('near', 'near', 'Сусідні кадри', 'Напівпрозорі пози до і після цього кадру'), layer('path', 'arc', 'Траєкторія', 'Шлях зброї чи частини тіла за весь рух'),
-    tool('align', 'Вирівняти вигляд', 'Персонаж знову по центру', () => { stage.framed = false; dirty = true; }),
+    main && [mode('look', 'Перегляд', flatly ? 'Тягни й наближай' : 'Крути й розглядай рух'), mode('mark', 'Позначити', 'Клацни по тілу й напиши, що змінити', 'i mark'), h('span', { cls: 'rule' }),
+    layer('skeleton', 'skel', 'Скелет', flatly ? 'Точки обертання частин' : 'Кістки поверх моделі'), layer('near', 'near', 'Сусідні кадри', 'Напівпрозорі пози до і після цього кадру'), layer('path', 'arc', 'Траєкторія', 'Шлях зброї чи частини тіла за весь рух'),
+    tool('align', 'Вирівняти вигляд', 'Персонаж знову по центру', () => { stage.framed = false; dirty = true; })],
     h('span', { cls: 'grow' }),
-    many > 0 && tool('variants', count(many, 'варіант', 'варіанти', 'варіантів'), 'Порівняти й обрати інший', async () => { if (S.grid) S.grid = false; else await openGrid(); render(); }, { on: S.grid, more: h('span', { cls: 'num' }, many) }),
-    S.beforeVersion && !S.grid && tool('compare', `Порівняти з v${S.beforeVersion}`, 'Стара версія синім поверх нової', async () => { S.compare = !S.compare; await compareWith(); render(); }, { on: S.compare }),
+    h('div', { cls: 'modes', role: 'group', 'aria-label': 'Вигляд' },
+      flatly ? face('main', 'parts', 'З частин', 'Плаский персонаж, у якого рухається кожна частина') : face('main', 'cube', '3D', 'Модель зі скелетом'),
+      face('sprites', 'sprites', 'Спрайти', 'Кадри для 2D-гри, як вони виглядатимуть у ній')),
+    h('span', { cls: 'grow' }),
+    main && many > 0 && tool('variants', count(many, 'варіант', 'варіанти', 'варіантів'), 'Порівняти й обрати інший', async () => { if (S.grid) S.grid = false; else await openGrid(); render(); }, { on: S.grid, more: h('span', { cls: 'num' }, many) }),
+    main && S.beforeVersion && !S.grid && tool('compare', `Порівняти з v${S.beforeVersion}`, 'Стара версія синім поверх нової', async () => { S.compare = !S.compare; await compareWith(); render(); }, { on: S.compare }),
     viewing
       ? tool('undo', `Повернути v${S.version}`, 'Теперішній стан теж збережеться', bring, { cls: 'b p wide' })
       : tool('ok', accepted ? 'Прийнято' : `Прийняти${c?.current ? ` v${c.current}` : ''}`, !c ? 'Спершу потрібен кліп' : c.error ? 'Файл кліпу не читається' : accepted ? 'Клацни, щоб скасувати' : 'Позначити рух готовим для гри', accept, { cls: `b wide ${accepted ? 'good' : 'p'}`, off: !c || !!c.error }),
@@ -399,8 +450,9 @@ function controls() {
     h('div', { cls: 'pose' }, !S.playing && phase
       ? [h('span', { cls: 'grow' }, `${phase}, ${frame()}`), tool('mark', 'Позначити позу', 'Напиши, що змінити саме в ній', () => openNote(null, 24, $('view').clientHeight))]
       : 'Пози'),
-    (S.clip?.rows ?? []).map((r) => h('div', { cls: 'name' }, ROWS[r.name])));
+    (S.clip?.rows ?? []).map((r) => h('div', { cls: 'name' }, partName(r.name))));
   $('scrub').max = S.clip?.frames ?? 0;
+  $('track').style.height = `${tall(S.clip?.rows.length ?? 0)}px`;
 }
 
 function poses() {
@@ -414,9 +466,12 @@ function side() {
     const phrase = `Працюй з персонажем ${S.data.root}/character.toml. Зроби першу анімацію: спокійну стійку.`;
     return fill($('side'), h('h2', {}, 'Перший рух'), h('p', {}, `Скажи агенту: «${phrase}»`), h('button', { type: 'button', cls: 'b', onclick: () => copy(phrase) }, 'Скопіювати'));
   }
+  if (S.mode === 'sprites') {
+    return fill($('side'), sprites.side({ settings: S.data.sprites.error ? {} : S.data.sprites, made: S.made, error: S.spriteError, flat: S.data.flat, change: changeSprites, save: saveSprites }));
+  }
   if (S.grid) return fill($('side'), variantSide(c));
   const tab = (key, name, label, tip) => tool(name, label, tip, () => { S.side = key; side(); }, { cls: '', on: S.side === key });
-  fill($('side'), h('div', { cls: 'segments', role: 'group', 'aria-label': 'Панель' }, tab('over', 'tests', 'Огляд', 'Тести, позначки й версії'), tab('agent', 'agent', 'Робота агента', 'Що змінив, що побачив, що виміряв')), S.side === 'over' ? overviewSide(c) : agentSide(c));
+  fill($('side'), h('div', { cls: 'segments', role: 'group', 'aria-label': 'Панель' }, tab('over', 'tests', 'Огляд', 'Тести, позначки й версії'), tab('agent', 'agent', 'Робота агента', 'Що змінив, що побачив, що виміряв'), S.data.flat && tab('parts', 'parts', 'Частини', 'З чого складений персонаж')), S.side === 'agent' ? agentSide(c) : S.side === 'parts' && S.data.flat ? partsSide() : overviewSide(c));
 }
 
 const lower = (text) => text[0].toLowerCase() + text.slice(1);
@@ -434,7 +489,7 @@ function overviewSide(c) {
   const checks = S.clip?.checks ?? [];
   const bad = checks.filter((k) => !k.passed);
   const marks = S.data.marks.filter((m) => m.clip === c.id);
-  const where = (m) => [m.part ? PARTS[m.part] ?? m.part : 'Уся поза', m.phase ? `поза «${m.phase}»` : `кадр ${m.frame}`].join(', ');
+  const where = (m) => [m.part ? partName(m.part) : 'Уся поза', m.phase ? `поза «${m.phase}»` : `кадр ${m.frame}`].join(', ');
   const current = shownVersion();
   const waits = marks.some((m) => !m.answer);
   const again = 'Доопрацюй за моїми позначками';
@@ -446,7 +501,7 @@ function overviewSide(c) {
       tool('copy', 'Скопіювати фразу для агента', phrase(c.name, bad), () => copy(phrase(c.name, bad)))),
     h('div', { cls: 'head' }, h('h2', {}, 'Позначки'),
       waits ? tool('copy', 'Скопіювати фразу для агента', `Встав агенту: «${again}»`, () => copy(again))
-        : tool('plus', 'Позначити', 'Клацни по тілу й напиши, що змінити', () => { S.tool = 'mark'; play(false); render(); })),
+        : tool('plus', 'Позначити', 'Клацни по тілу й напиши, що змінити', () => { Object.assign(S, { tool: 'mark', mode: 'main' }); play(false); render(); })),
     marks.map((m) => h('div', { cls: 'card' },
       h('button', { type: 'button', onclick: () => seek(m.frame) }, h('span', { cls: m.answer ? 'good' : 'warn' }, where(m)), h('br'), m.text, m.answer && [h('br'), h('span', { cls: 'm' }, m.answer)]),
       m.answer && sign('ok', 'Виправлено', 'good'),
@@ -477,6 +532,15 @@ function agentSide(c) {
       h('div', { style: { display: 'flex', marginBottom: '6px' } }, h('b', { cls: 'grow' }, `v${v.number}`, h('span', { cls: 'm', style: { fontWeight: 400 } }, `, ${ago(Date.now() - skew - v.at)}`)), state),
       h('p', {}, v.by === 'person' ? sign('char', 'Твоя версія') : sign('mark', 'Що змінив агент'), h('span', {}, about(v))), strip, got);
   });
+}
+
+/** Parts from the front to the back, as layers in a drawing program. */
+function partsSide() {
+  const show = (name) => { if (!flat.hidden.delete(name)) flat.hidden.add(name); dirty = true; };
+  const choose = (name) => { flat.chosen = flat.chosen === name ? null : name; side(); dirty = true; };
+  return flat.model.parts.map(({ name }, i) => h('div', { cls: `r ${flat.chosen === name ? 'lit' : ''}` },
+    h('input', { type: 'checkbox', id: `part-${i}`, 'aria-label': `Показувати: ${partName(name)}`, checked: !flat.hidden.has(name), onchange: () => show(name) }),
+    h('button', { type: 'button', cls: 'grow', style: { textAlign: 'left', padding: '6px 0' }, 'aria-pressed': flat.chosen === name, onclick: () => choose(name) }, partName(name))));
 }
 
 function variantSide(c) {
@@ -583,7 +647,12 @@ function tick(now) {
   }
   if (!dirty) return;
   dirty = false;
-  if (S.grid) stage.drawCells(S.cells, S.time / S.clip.frames, COLUMNS);
+  const baked = S.mode === 'sprites';
+  $('stage').hidden = baked || stage !== solid;
+  $('over').hidden = baked || stage !== solid;
+  $('flat').hidden = !baked && stage !== flat;
+  if (baked) sprites.draw($('flat'), S.made, S.time, S.clip.fps);
+  else if (S.grid) stage.drawCells(S.cells, S.time / S.clip.frames, COLUMNS);
   else {
     const marks = openMarks(S.id).filter((m) => m.part && m.frame === frame()).map((m) => m.part);
     if (S.pending?.part) marks.push(S.pending.part);
@@ -607,15 +676,19 @@ function keys(event) {
 }
 
 async function begin() {
-  stage = new Stage($('stage'), $('over'), () => { dirty = true; });
+  const changed = () => { dirty = true; };
+  solid = new Stage($('stage'), $('over'), changed);
+  flat = new Flat($('flat'), changed);
+  stage = solid;
   let pressed = null;
-  $('stage').addEventListener('pointerdown', (e) => { pressed = [e.clientX, e.clientY]; });
-  $('stage').addEventListener('click', (e) => {
-    const moved = pressed && Math.hypot(e.clientX - pressed[0], e.clientY - pressed[1]) > 4;
-    if (S.tool !== 'mark' || moved || !S.clip) return;
-    const part = stage.pick(e.offsetX, e.offsetY);
-    openNote(part, e.offsetX, e.offsetY);
-  });
+  for (const canvas of [$('stage'), $('flat')]) {
+    canvas.addEventListener('pointerdown', (e) => { pressed = [e.clientX, e.clientY]; });
+    canvas.addEventListener('click', (e) => {
+      const moved = pressed && Math.hypot(e.clientX - pressed[0], e.clientY - pressed[1]) > 4;
+      if (S.tool !== 'mark' || S.mode !== 'main' || moved || !S.clip) return;
+      openNote(stage.pick(e.offsetX, e.offsetY), e.offsetX, e.offsetY);
+    });
+  }
   $('note').addEventListener('submit', addMark);
   $('note-text').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) addMark(e); });
   $('note-cancel').addEventListener('click', closeNote);
