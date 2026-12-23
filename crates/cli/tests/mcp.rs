@@ -1,9 +1,13 @@
 //! Talks to the real program the way an agent does.
 
 use std::io::{BufRead, BufReader, Write};
+use std::path::Path;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
+use aviato_project::{Mark, Project};
 use serde_json::{Value, json};
+
+const EXAMPLE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/knight");
 
 struct Agent {
     program: Child,
@@ -14,9 +18,13 @@ struct Agent {
 
 impl Agent {
     fn connect() -> (Self, Value) {
+        Self::connect_in(Path::new(EXAMPLE))
+    }
+
+    fn connect_in(folder: &Path) -> (Self, Value) {
         let mut program = Command::new(env!("CARGO_BIN_EXE_aviato"))
             .arg("mcp")
-            .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/knight"))
+            .current_dir(folder)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
@@ -61,14 +69,23 @@ impl Drop for Agent {
     }
 }
 
+fn copy() -> tempfile::TempDir {
+    let folder = tempfile::tempdir().unwrap();
+    for name in ["Knight.glb", "character.toml", "attack.toml", "idle.toml", "death.toml"] {
+        std::fs::copy(Path::new(EXAMPLE).join(name), folder.path().join(name)).unwrap();
+    }
+    folder
+}
+
 #[test]
 fn an_agent_can_look_check_and_vary() {
-    let (mut agent, hello) = Agent::connect();
+    let folder = copy();
+    let (mut agent, hello) = Agent::connect_in(folder.path());
     assert_eq!(hello["serverInfo"]["name"], "aviato");
     let tools = agent.ask("tools/list", json!({}));
     let mut names: Vec<_> = tools["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
     names.sort_unstable();
-    assert_eq!(names, ["check", "guide", "look", "rig", "vary"]);
+    assert_eq!(names, ["check", "close_mark", "feedback", "guide", "look", "rig", "vary"]);
 
     let look = agent.call("look", json!({"character": "character.toml", "clip": "attack.toml"}));
     assert_eq!(look["isError"], false);
@@ -80,14 +97,18 @@ fn an_agent_can_look_check_and_vary() {
     let text = check["content"][0]["text"].as_str().unwrap();
     assert!(text.contains("ok   idle") && text.contains("ok   death"), "{text}");
 
-    let out = std::env::temp_dir().join(format!("aviato-mcp-{}", std::process::id()));
+    let out = folder.path().join("tries");
     let vary = agent.call(
         "vary",
         json!({"character": "character.toml", "clip": "attack.toml", "out": out, "count": 40, "keep": 2}),
     );
     assert_eq!(vary["content"][0]["type"], "image");
     assert!(out.join("1.toml").exists() && out.join("2.toml").exists() && !out.join("3.toml").exists());
-    std::fs::remove_dir_all(out).unwrap();
+
+    let project = Project::open(folder.path()).unwrap();
+    assert_eq!(project.history("attack.toml").unwrap().versions.len(), 1);
+    assert_eq!(project.variants("attack.toml").unwrap().unwrap().items.len(), 2);
+    assert_eq!(project.activity().unwrap().agent, "test");
 }
 
 #[test]
@@ -98,4 +119,32 @@ fn a_mistake_is_explained_and_the_server_keeps_running() {
     assert!(wrong["content"][0]["text"].as_str().unwrap().contains("cannot read missing.toml"));
     let guide = agent.call("guide", json!({}));
     assert!(guide["content"][0]["text"].as_str().unwrap().starts_with("# Making an animation"));
+}
+
+#[test]
+fn an_agent_reads_and_closes_the_marks_of_the_person() {
+    let folder = copy();
+    let project = Project::open(folder.path()).unwrap();
+    let mark = Mark {
+        id: 0,
+        clip: "attack.toml".into(),
+        frame: 12,
+        part: Some("hand_r".into()),
+        phase: Some("hit".into()),
+        text: "reach further".into(),
+        answer: None,
+    };
+    project.add_mark(mark).unwrap();
+    project.hold(true).unwrap();
+    let (mut agent, _) = Agent::connect_in(folder.path());
+    let look = agent.call("look", json!({"character": "character.toml", "clip": "attack.toml", "note": "first"}));
+    let text = look["content"][1]["text"].as_str().unwrap();
+    assert!(text.contains("1 open mark") && text.contains("STOP HERE"), "{text}");
+    assert_eq!(project.history("attack.toml").unwrap().versions[0].note, "first");
+
+    let feedback = agent.call("feedback", json!({"character": "character.toml"}));
+    let text = feedback["content"][0]["text"].as_str().unwrap();
+    assert!(text.contains("mark 1: attack.toml, frame 12 (hit), hand_r: reach further"), "{text}");
+    agent.call("close_mark", json!({"character": "character.toml", "id": 1, "answer": "reaches"}));
+    assert_eq!(project.marks().unwrap()[0].answer.as_deref(), Some("reaches"));
 }

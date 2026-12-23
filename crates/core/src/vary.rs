@@ -1,6 +1,6 @@
 use rayon::prelude::*;
 
-use crate::check::{Report, check};
+use crate::check::{Kind, Report, check};
 use crate::clip::{Change, Clip, Value, component};
 use crate::rig::{Bone, Rig};
 use crate::solve::{Motion, solve};
@@ -49,8 +49,12 @@ pub fn search(clip: &Clip, rig: &Rig, count: usize, keep: usize, seed: u64) -> R
 
     let mut discarded: Vec<(String, usize)> = Vec::new();
     for issue in variants.iter().flat_map(|v| v.report.issues()) {
-        // "the strike is at frame 11, not 12" differs per variant.
-        let what = issue.what.split(" at frame").next().unwrap_or(&issue.what);
+        // The frames in these two differ per variant.
+        let what = match issue.kind {
+            Kind::Hit => "the strike is at the wrong frame",
+            Kind::Force => "the strike is weak",
+            _ => &issue.what,
+        };
         match discarded.iter_mut().find(|(w, _)| w == what) {
             Some(entry) => entry.1 += 1,
             None => discarded.push((what.to_owned(), 1)),

@@ -1,0 +1,359 @@
+// The 3D view. Engine space is Z-up: +X is the character's left, -Y is forward.
+import * as T from './vendor/three.js';
+
+const FLOAT = 16; // numbers per triangle corner, see Session::model
+const GHOST = '#5b9dff';
+
+/** One copy of the model that can take any pose. */
+class Body {
+  constructor(model, ghost) {
+    this.bones = model.joints.map(() => new T.Bone());
+    this.root = new T.Group();
+    this.bones.forEach((bone) => this.root.add(bone));
+    const inverses = model.joints.map(([x, y, z]) => new T.Matrix4().makeTranslation(-x, -y, -z));
+    const materials = ghost
+      ? new T.MeshBasicMaterial({
+        color: GHOST, transparent: true, opacity: ghost, side: T.FrontSide,
+        // Where both versions coincide the solid one wins.
+        polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 8,
+      })
+      : model.materials;
+    this.mesh = new T.SkinnedMesh(model.geometry, ghost ? materials : materials.length === 1 ? materials[0] : materials);
+    this.mesh.frustumCulled = false;
+    this.mesh.castShadow = !ghost;
+    this.mesh.renderOrder = ghost ? 1 : 0;
+    this.root.add(this.mesh);
+    this.mesh.bind(new T.Skeleton(this.bones, inverses), new T.Matrix4());
+    this.turn = new T.Quaternion();
+  }
+
+  /** `time` may lie between two frames. */
+  pose(clip, time) {
+    const last = clip.motion.length - 1;
+    const at = Math.min(Math.max(time, 0), last);
+    const a = clip.motion[Math.floor(at)];
+    const b = clip.motion[Math.min(Math.floor(at) + 1, last)];
+    const t = at - Math.floor(at);
+    this.bones.forEach((bone, i) => {
+      const k = i * 7;
+      bone.position.set(a[k] + (b[k] - a[k]) * t, a[k + 1] + (b[k + 1] - a[k + 1]) * t, a[k + 2] + (b[k + 2] - a[k + 2]) * t);
+      bone.quaternion.fromArray(a, k + 3).slerp(this.turn.fromArray(b, k + 3), t);
+    });
+  }
+}
+
+export class Stage {
+  constructor(canvas, over, changed) {
+    this.canvas = canvas;
+    this.over = over;
+    this.pen = over.getContext('2d');
+    this.renderer = new T.WebGLRenderer({ canvas, antialias: true, alpha: true });
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = T.PCFSoftShadowMap;
+    this.scene = new T.Scene();
+    this.camera = new T.PerspectiveCamera(30, 1, 0.01, 1000);
+    this.camera.up.set(0, 0, 1);
+    this.controls = new T.OrbitControls(this.camera, canvas);
+    this.controls.addEventListener('change', changed);
+    this.scene.add(new T.HemisphereLight('#ffffff', '#7a7f88', 1.9));
+    this.scene.children[0].position.set(0, 0, 1);
+    this.sun = new T.DirectionalLight('#fff6e8', 2.4);
+    this.sun.castShadow = true;
+    this.sun.shadow.mapSize.set(2048, 2048);
+    this.sun.shadow.bias = -0.0005;
+    this.scene.add(this.sun, this.sun.target);
+    this.layers = { skeleton: false, near: false, path: true };
+    this.ghosts = [];
+    this.cells = [];
+  }
+
+  async load(buffer) {
+    const size = new DataView(buffer).getUint32(0, true);
+    const model = JSON.parse(new TextDecoder().decode(new Uint8Array(buffer, 4, size)));
+    const numbers = new Float32Array(buffer, 4 + size);
+    const pack = new T.InterleavedBuffer(numbers, FLOAT);
+    model.geometry = new T.BufferGeometry();
+    for (const [name, length, start] of [['position', 3, 0], ['uv', 2, 3], ['color', 3, 5], ['skinIndex', 4, 8], ['skinWeight', 4, 12]]) {
+      model.geometry.setAttribute(name, new T.InterleavedBufferAttribute(pack, length, start));
+    }
+    const textures = await Promise.all(model.textures.map(picture));
+    let start = 0;
+    model.materials = model.groups.map(([texture, count], i) => {
+      model.geometry.addGroup(start, count, i);
+      start += count;
+      return new T.MeshLambertMaterial({ vertexColors: true, map: texture === null ? null : textures[texture], flatShading: true, side: T.DoubleSide });
+    });
+    // With one material the groups are not used, and three.js would draw nothing for an unlisted group.
+    if (model.groups.length === 1) model.geometry.clearGroups();
+    this.clear();
+    this.model = model;
+    model.geometry.computeBoundingBox();
+    this.height = model.geometry.boundingBox.max.z;
+    this.body = this.add(0);
+    this.floor();
+    this.framed = false;
+  }
+
+  clear() {
+    for (const body of [this.body, this.ghost, ...this.ghosts, ...this.cells]) if (body) this.scene.remove(body.root);
+    if (this.ground) this.scene.remove(this.ground);
+    if (this.model) {
+      this.model.geometry.dispose();
+      this.model.materials.forEach((m) => { m.map?.dispose(); m.dispose(); });
+    }
+    this.body = this.ghost = this.ground = null;
+    this.ghosts = [];
+    this.cells = [];
+  }
+
+  add(ghost) {
+    const body = new Body(this.model, ghost);
+    this.scene.add(body.root);
+    return body;
+  }
+
+  floor() {
+    const step = this.height / 4;
+    const count = 12;
+    const lines = [];
+    for (let i = -count; i <= count; i++) {
+      lines.push(i * step, -count * step, 0, i * step, count * step, 0, -count * step, i * step, 0, count * step, i * step, 0);
+    }
+    const geometry = new T.BufferGeometry();
+    geometry.setAttribute('position', new T.BufferAttribute(new Float32Array(lines), 3));
+    const grid = new T.LineSegments(geometry, new T.LineBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.09 }));
+    const shade = new T.Mesh(new T.PlaneGeometry(count * step * 2, count * step * 2), new T.ShadowMaterial({ opacity: 0.32 }));
+    shade.receiveShadow = true;
+    shade.position.z = -0.001;
+    this.ground = new T.Group();
+    this.ground.add(grid, shade);
+    this.scene.add(this.ground);
+    const h = this.height;
+    this.sun.position.set(-h, -h * 1.2, h * 2.4);
+    Object.assign(this.sun.shadow.camera, { left: -h * 2, right: h * 2, top: h * 2, bottom: -h * 2, near: 0.01, far: h * 7 });
+    this.sun.shadow.camera.updateProjectionMatrix();
+  }
+
+  /** Points the camera so that the whole motion fits. */
+  frame(clip) {
+    const low = new T.Vector3(Infinity, Infinity, 0);
+    const high = new T.Vector3(-Infinity, -Infinity, this.height);
+    const point = new T.Vector3();
+    for (const frame of clip.motion) {
+      for (let k = 0; k < frame.length; k += 7) {
+        point.set(frame[k], frame[k + 1], frame[k + 2]);
+        low.min(point);
+        high.max(point);
+      }
+    }
+    for (const tip of clip.tip) {
+      low.min(point.fromArray(tip));
+      high.max(point);
+    }
+    low.z = Math.min(low.z, 0);
+    const center = low.clone().add(high).multiplyScalar(0.5);
+    const size = Math.max(high.distanceTo(low) * 0.8, this.height * 1.2);
+    this.controls.target.copy(center);
+    this.camera.position.copy(center).add(new T.Vector3(-0.62, -1, 0.36).normalize().multiplyScalar(size * 2.05));
+    this.camera.near = size / 100;
+    this.camera.far = size * 60;
+    this.controls.update();
+    this.framed = true;
+  }
+
+  resize() {
+    const { clientWidth: w, clientHeight: h } = this.canvas;
+    const ratio = Math.min(window.devicePixelRatio || 1, 2);
+    if (this.width === w && this.tall === h && this.ratio === ratio) return;
+    Object.assign(this, { width: w, tall: h, ratio });
+    this.renderer.setPixelRatio(ratio);
+    this.renderer.setSize(w, h, false);
+    this.over.width = w * ratio;
+    this.over.height = h * ratio;
+  }
+
+  /** `shown`: { clip, time, before, beforeTime, marks }. */
+  draw(shown) {
+    this.resize();
+    if (!this.model || !this.width || !this.tall) return;
+    if (!this.framed) this.frame(shown.clip);
+    this.cells.forEach((c) => { if (c) c.root.visible = false; });
+    this.body.root.visible = true;
+    this.body.pose(shown.clip, shown.time);
+    if (shown.before && !this.ghost) this.ghost = this.add(0.38);
+    if (this.ghost) this.ghost.root.visible = !!shown.before;
+    if (shown.before) this.ghost.pose(shown.before, shown.beforeTime);
+    const near = this.layers.near ? [-4, -2, 2, 4] : [];
+    near.forEach((step, i) => { this.ghosts[i] ??= this.add(Math.abs(step) > 2 ? 0.1 : 0.2); });
+    this.ghosts.forEach((ghost, i) => {
+      const frame = Math.round(shown.time) + near[i];
+      ghost.root.visible = i < near.length && frame >= 0 && frame < shown.clip.motion.length;
+      if (ghost.root.visible) ghost.pose(shown.clip, frame);
+    });
+    this.look(0, 0, this.width, this.tall);
+    this.pen.setTransform(this.ratio, 0, 0, this.ratio, 0, 0);
+    this.pen.clearRect(0, 0, this.width, this.tall);
+    const at = this.projector(0, 0, this.width, this.tall);
+    if (this.layers.path) {
+      if (shown.before) this.path(shown.before, shown.before.motion.length - 1, at, '#8fc1ff');
+      this.path(shown.clip, shown.clip.motion.length - 1, at, '#ffb02e', shown.time);
+    }
+    if (this.layers.skeleton) this.skeleton(at);
+    for (const part of shown.marks) {
+      const place = this.part(part);
+      if (!place) continue;
+      const [x, y] = at(place);
+      this.pen.strokeStyle = '#ffc35c';
+      this.pen.lineWidth = 3;
+      this.pen.beginPath();
+      this.pen.arc(x, y, 17, 0, 7);
+      this.pen.stroke();
+    }
+  }
+
+  /** Several motions side by side. `turn` is how far each one has played, from 0 to 1. */
+  drawCells(clips, turn, columns) {
+    this.resize();
+    if (!this.model || !this.width || !this.tall || !clips.some(Boolean)) return;
+    if (!this.framed) this.frame(clips.find(Boolean));
+    for (const body of [this.body, this.ghost, ...this.ghosts]) if (body) body.root.visible = false;
+    const rows = Math.ceil(clips.length / columns);
+    const w = this.width / columns;
+    const h = this.tall / rows;
+    this.pen.setTransform(this.ratio, 0, 0, this.ratio, 0, 0);
+    this.pen.clearRect(0, 0, this.width, this.tall);
+    this.renderer.setScissorTest(true);
+    clips.forEach((clip, i) => {
+      if (!clip) return;
+      this.cells[i] ??= this.add(0);
+      this.cells.forEach((c, k) => { if (c) c.root.visible = k === i; });
+      const time = turn * (clip.motion.length - 1);
+      this.cells[i].pose(clip, time);
+      const x = (i % columns) * w;
+      const y = Math.floor(i / columns) * h;
+      this.look(x, y, w, h);
+      this.pen.save();
+      this.pen.beginPath();
+      this.pen.rect(x, y, w, h);
+      this.pen.clip();
+      this.path(clip, clip.motion.length - 1, this.projector(x, y, w, h), '#ffb02e', time);
+      this.pen.restore();
+    });
+    this.renderer.setScissorTest(false);
+  }
+
+  look(x, y, w, h) {
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setViewport(x, this.tall - y - h, w, h);
+    this.renderer.setScissor(x, this.tall - y - h, w, h);
+    this.renderer.render(this.scene, this.camera);
+  }
+
+  projector(x, y, w, h) {
+    const point = new T.Vector3();
+    return ([a, b, c]) => {
+      point.set(a, b, c).project(this.camera);
+      return [x + ((point.x + 1) / 2) * w, y + ((1 - point.y) / 2) * h];
+    };
+  }
+
+  path(clip, end, at, color, now) {
+    if (!clip.tip.length) return;
+    const pen = this.pen;
+    pen.strokeStyle = color;
+    pen.lineWidth = 2;
+    pen.lineJoin = 'round';
+    pen.globalAlpha = 0.75;
+    pen.beginPath();
+    for (let i = 0; i <= end; i++) {
+      const [x, y] = at(clip.tip[i]);
+      if (i) pen.lineTo(x, y); else pen.moveTo(x, y);
+    }
+    pen.stroke();
+    pen.globalAlpha = 1;
+    if (now === undefined) return;
+    pen.fillStyle = color;
+    for (let i = 0; i <= end; i++) {
+      const [x, y] = at(clip.tip[i]);
+      pen.beginPath();
+      pen.arc(x, y, i === Math.round(now) ? 5 : 2, 0, 7);
+      pen.fill();
+    }
+  }
+
+  skeleton(at) {
+    const pen = this.pen;
+    const places = this.body.bones.map((b) => at(b.position.toArray()));
+    pen.strokeStyle = '#8fc1ff';
+    pen.lineWidth = 2.5;
+    this.model.parents.forEach((parent, i) => {
+      if (parent === null) return;
+      pen.beginPath();
+      pen.moveTo(...places[parent]);
+      pen.lineTo(...places[i]);
+      pen.stroke();
+    });
+    pen.lineWidth = 1.5;
+    for (const [x, y] of places) {
+      pen.fillStyle = '#fff';
+      pen.strokeStyle = '#1e5fb8';
+      pen.beginPath();
+      pen.arc(x, y, 4, 0, 7);
+      pen.fill();
+      pen.stroke();
+    }
+  }
+
+  /** Where a body part, or the middle of the weapon, is now. */
+  part(name) {
+    if (name === 'weapon') return this.weapon(0.6);
+    const i = this.model.bones.indexOf(name);
+    return i < 0 ? null : this.body.bones[i].position.toArray();
+  }
+
+  weapon(along) {
+    if (!this.model.weapon) return null;
+    const hand = this.model.bones.indexOf('hand_r');
+    const [grip, tip] = this.model.weapon.map((p) => new T.Vector3(...p));
+    const rest = new T.Vector3(...this.model.joints[hand]);
+    const bone = this.body.bones[hand];
+    return grip.lerp(tip, along).sub(rest).applyQuaternion(bone.quaternion).add(bone.position).toArray();
+  }
+
+  /** The body part closest to a point of the view. */
+  pick(x, y) {
+    const at = this.projector(0, 0, this.width, this.tall);
+    const places = this.body.bones.map((b, i) => [this.model.bones[i], b.position.toArray()]);
+    // The head joint is in the neck, while people click the face.
+    const head = this.body.bones[this.model.bones.indexOf('head')];
+    places.push(['head', new T.Vector3(0, 0, this.height * 0.2).applyQuaternion(head.quaternion).add(head.position).toArray()]);
+    for (const along of [0.35, 0.6, 0.9]) {
+      const place = this.weapon(along);
+      if (place) places.push(['weapon', place]);
+    }
+    let best = [Infinity, null];
+    for (const [name, place] of places) {
+      const [a, b] = at(place);
+      const away = Math.hypot(a - x, b - y);
+      if (away < best[0]) best = [away, name];
+    }
+    return best[1];
+  }
+}
+
+function picture(url) {
+  return new Promise((done, fail) => {
+    const image = new Image();
+    image.onload = () => {
+      const texture = new T.Texture(image);
+      texture.flipY = false;
+      texture.colorSpace = T.SRGBColorSpace;
+      texture.wrapS = texture.wrapT = T.RepeatWrapping;
+      texture.needsUpdate = true;
+      done(texture);
+    };
+    image.onerror = () => fail(new Error('Не вдалося прочитати текстуру моделі'));
+    image.src = url;
+  });
+}

@@ -1,20 +1,19 @@
-mod mcp;
-mod work;
-
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use anyhow::{Context, Result, bail};
+use aviato_cli::work::load_rig;
+use aviato_cli::{mcp, work};
 use aviato_core::{Bone, Clip, Rig, solve};
+use aviato_view::View;
 use serde_json::json;
-use work::load_rig;
 
 const HELP: &str = "\
 aviato: check game animations written as text
 
   aviato rig <character.toml>                      show the bones found in a model
   aviato check <character.toml> <clip.toml>...     solve the clips and check them
-  aviato look <character.toml> <clip.toml> <out.png> [--before <old-clip.toml>]
+  aviato look <character.toml> <clip.toml> <out.png> [--before <old-clip.toml>] [--side left] [--frames 7,12]
                                                    draw what the motion looks like
   aviato vary <character.toml> <clip.toml> <out-folder> [--count 300] [--keep 6] [--seed 1]
                                                    try variants of the [[vary]] section
@@ -42,6 +41,14 @@ fn run() -> Result<bool> {
     let json = args.iter().any(|a| a == "--json");
     args.retain(|a| a != "--json");
     let before = option(&mut args, "--before")?.map(PathBuf::from);
+    let side = work::side(option(&mut args, "--side")?.as_deref())?;
+    let frames = match option(&mut args, "--frames")? {
+        Some(list) => list
+            .split(',')
+            .map(|f| f.trim().parse().with_context(|| format!("--frames needs numbers, not \"{f}\"")))
+            .collect::<Result<Vec<usize>>>()?,
+        None => Vec::new(),
+    };
     let count = number(&mut args, "--count", 300)?;
     let keep = number(&mut args, "--keep", 6)?;
     let seed = number(&mut args, "--seed", 1)?;
@@ -57,7 +64,9 @@ fn run() -> Result<bool> {
         (Some("check"), [character, clips @ ..]) if !clips.is_empty() => {
             return check_all(&load_rig(character)?, clips, json);
         }
-        (Some("look"), [character, clip, out]) => look(&load_rig(character)?, clip, out, before.as_deref())?,
+        (Some("look"), [character, clip, out]) => {
+            look(&load_rig(character)?, clip, out, before.as_deref(), side, &frames)?
+        }
         (Some("vary"), [character, clip, out]) => {
             return vary(&load_rig(character)?, clip, out, count as usize, keep as usize, seed);
         }
@@ -101,8 +110,8 @@ fn check_all(rig: &Rig, clips: &[PathBuf], as_json: bool) -> Result<bool> {
     Ok(passed)
 }
 
-fn look(rig: &Rig, clip: &Path, out: &Path, before: Option<&Path>) -> Result<()> {
-    let look = work::look(rig, clip, before)?;
+fn look(rig: &Rig, clip: &Path, out: &Path, before: Option<&Path>, side: View, frames: &[usize]) -> Result<()> {
+    let look = work::look(rig, clip, before, side, frames)?;
     look.sheet.save(out).with_context(|| format!("cannot write {}", out.display()))?;
     println!("{}\n{}", look.report, out.display());
     Ok(())

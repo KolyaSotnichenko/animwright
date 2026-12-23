@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use aviato_core::{Character, Clip, check, solve};
-use aviato_view::{Renderer, View, overview};
+use aviato_view::{Renderer, View, closeup, overview};
 
 #[test]
 fn the_knight_is_visible_and_moves() {
@@ -19,7 +19,7 @@ fn the_knight_is_visible_and_moves() {
     assert!(changed > 1000, "only {changed} pixels changed");
 
     let report = check(&clip, &rig, &motion);
-    let plain = overview(&renderer, &clip, &motion, &report, None);
+    let plain = overview(&renderer, &clip, &motion, &report, None, View::Right);
     let compared = overview(
         &renderer,
         &clip,
@@ -33,7 +33,12 @@ fn the_knight_is_visible_and_moves() {
             },
             &rig,
         )),
+        View::Right,
     );
     assert_eq!(plain.width(), compared.width());
     assert_ne!(plain.as_raw(), compared.as_raw());
+
+    let large = |side| closeup(&renderer, &clip, &motion, &report, None, side, &[7, 12]);
+    assert!(large(View::Right).width() < plain.width());
+    assert_ne!(large(View::Right).as_raw(), large(View::Left).as_raw());
 }

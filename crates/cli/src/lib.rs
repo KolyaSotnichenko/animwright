@@ -1,0 +1,4 @@
+//! The work behind the `aviato` command and its MCP server, which the window serves too.
+
+pub mod mcp;
+pub mod work;

@@ -58,6 +58,10 @@ impl Bone {
         bones
     }
 
+    pub fn named(name: &str) -> Option<Bone> {
+        Self::all().into_iter().find(|b| b.name() == name)
+    }
+
     pub fn name(self) -> String {
         let (base, side) = match self {
             Bone::Hips => return "hips".into(),

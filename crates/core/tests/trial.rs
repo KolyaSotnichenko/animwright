@@ -149,3 +149,21 @@ fn a_pose_that_leaves_out_the_feet_stands_on_the_ground() {
     .unwrap();
     assert_eq!(clip.channel_keys("foot_r"), [(0.0, vec![0.0; 3]), (5.0, vec![0.0, 0.0, 0.4]), (10.0, vec![0.0; 3])]);
 }
+
+#[test]
+fn a_foot_can_strike_and_a_weak_kick_is_found() {
+    let rig = knight();
+    let kick = |reach: f64, hit_with: &str| {
+        let clip = Clip::parse(&format!(
+            "name = 'kick'\nframes = 24\nfps = 24\n[require]\nhit_frame = 12\nhit_with = '{hit_with}'\nmax_reach_miss = 1\n\
+             [pose.stand]\nhips = [0, 0, -0.05]\n[pose.lift]\nfoot_r = [0, 0.05, 0.25]\n[pose.kick]\nfoot_r = [0, {reach}, 0.3]\n\
+             [[key]]\nframe = 0\npose = 'stand'\n[[key]]\nframe = 6\npose = 'lift'\n[[key]]\nframe = 10\npose = 'lift'\n\
+             [[key]]\nframe = 13\npose = 'kick'\n[[key]]\nframe = 24\npose = 'stand'"
+        ))?;
+        Ok::<_, aviato_core::Error>(check(&clip, &rig, &solve(&clip, &rig)))
+    };
+    let strong = kick(0.4, "foot_r").unwrap();
+    assert!(strong.passed(), "{:?}", strong.issues().collect::<Vec<_>>());
+    assert!(!kick(0.12, "foot_r").unwrap().passed());
+    assert!(kick(0.4, "tail").unwrap_err().to_string().contains("foot_r"));
+}

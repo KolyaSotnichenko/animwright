@@ -1,3 +1,4 @@
+use aviato_core::check::{strike_path, strike_speeds};
 use aviato_core::vary::Variant;
 use aviato_core::{Bone, Clip, Motion, Report, Side};
 use image::{GenericImage, Rgb, RgbImage};
@@ -20,7 +21,7 @@ const ROW_LABEL: u32 = 22;
 const COLUMNS: usize = 8;
 
 /// The sheet an agent looks at after a change: the whole motion from two sides,
-/// the fastest moment frame by frame, the weapon speed and every problem found.
+/// the strike frame by frame, its speed and every problem found.
 /// `before` is an earlier version, drawn as a blue shape behind.
 pub fn overview(
     renderer: &Renderer,
@@ -28,14 +29,15 @@ pub fn overview(
     motion: &Motion,
     report: &Report,
     before: Option<&Motion>,
+    side: View,
 ) -> RgbImage {
     let frames = key_moments(clip, report);
-    let mut rows = vec![(View::Front, frames.clone()), (View::Side, frames)];
+    let mut rows = vec![(View::Front, frames.clone()), (side, frames)];
     if let Some((fastest, _)) = report.fastest.filter(|_| has_strike(clip, motion)) {
         let start = fastest.saturating_sub(5).min((clip.frames + 1).saturating_sub(COLUMNS));
         let close: Vec<usize> = (start..=clip.frames).take(COLUMNS).collect();
         rows.push((View::Front, close.clone()));
-        rows.push((View::Side, close));
+        rows.push((side, close));
     }
     let issues: Vec<String> = report
         .issues()
@@ -59,7 +61,7 @@ pub fn overview(
     for (index, (view, frames)) in rows.iter().enumerate() {
         let framing = renderer.framing(*view, &motions);
         let cells: Vec<RgbImage> =
-            frames.par_iter().map(|f| cell(renderer, &framing, motion, report, before, *f, CELL)).collect();
+            frames.par_iter().map(|f| cell(renderer, &framing, clip, motion, report, before, *f, CELL)).collect();
         for (column, (frame, cell)) in frames.iter().zip(cells).enumerate() {
             let x = 8 + column as u32 * (CELL + GAP);
             let mut label = format!("{frame}");
@@ -90,6 +92,34 @@ pub fn overview(
     sheet
 }
 
+/// A few frames, twice as large, from the front and from one side.
+pub fn closeup(
+    renderer: &Renderer,
+    clip: &Clip,
+    motion: &Motion,
+    report: &Report,
+    before: Option<&Motion>,
+    side: View,
+    frames: &[usize],
+) -> RgbImage {
+    let size = CELL * 2;
+    let columns = frames.len().clamp(1, COLUMNS / 2) as u32;
+    let mut sheet = RgbImage::from_pixel(8 + columns * (size + GAP), 2 * (ROW_LABEL + size + GAP), Rgb(PAPER));
+    let mut motions = vec![motion];
+    motions.extend(before);
+    for (row, view) in [View::Front, side].into_iter().enumerate() {
+        let framing = renderer.framing(view, &motions);
+        let y = row as u32 * (ROW_LABEL + size + GAP);
+        for (column, frame) in frames.iter().take(columns as usize).enumerate() {
+            let frame = (*frame).min(clip.frames);
+            let x = 8 + column as u32 * (size + GAP);
+            text(&mut sheet, x, y + 5, 1, INK, &format!("{frame} [{}]", view.name()));
+            place(&mut sheet, &cell(renderer, &framing, clip, motion, report, before, frame, size), x, y + ROW_LABEL);
+        }
+    }
+    sheet
+}
+
 /// One row per variant, so the agent can choose by eye.
 pub fn variants(renderer: &Renderer, clip: &Clip, variants: &[Variant]) -> RgbImage {
     let view = View::ThreeQuarter;
@@ -103,7 +133,10 @@ pub fn variants(renderer: &Renderer, clip: &Clip, variants: &[Variant]) -> RgbIm
         .par_iter()
         .map(|v| {
             let frames = key_moments(&v.clip, &v.report);
-            frames.par_iter().map(|f| (*f, cell(renderer, &framing, &v.motion, &v.report, None, *f, size))).collect()
+            frames
+                .par_iter()
+                .map(|f| (*f, cell(renderer, &framing, &v.clip, &v.motion, &v.report, None, *f, size)))
+                .collect()
         })
         .collect();
     for (i, (variant, cells)) in variants.iter().zip(rows).enumerate() {
@@ -119,9 +152,11 @@ pub fn variants(renderer: &Renderer, clip: &Clip, variants: &[Variant]) -> RgbIm
     sheet
 }
 
+#[allow(clippy::too_many_arguments)]
 fn cell(
     renderer: &Renderer,
     framing: &Framing,
+    clip: &Clip,
     motion: &Motion,
     report: &Report,
     before: Option<&Motion>,
@@ -134,8 +169,8 @@ fn cell(
         let [x, y, _] = framing.project(p);
         [x * f64::from(size), y * f64::from(size)]
     };
-    let tips: Vec<_> = motion.frames[frame.saturating_sub(5)..=frame].iter().filter_map(|f| f.weapon_tip).collect();
-    for pair in tips.windows(2) {
+    let path = strike_path(clip, motion);
+    for pair in path.get(frame.saturating_sub(5)..=frame).unwrap_or_default().windows(2) {
         line(&mut image, at(pair[0]), at(pair[1]), 2, PATH);
     }
     // A foot that stands is underlined, which a small picture does not show.
@@ -178,22 +213,21 @@ fn key_moments(clip: &Clip, report: &Report) -> Vec<usize> {
     chosen
 }
 
-fn weapon_speeds(clip: &Clip, motion: &Motion) -> Vec<f64> {
-    motion.frames.windows(2).filter_map(|w| Some(w[0].weapon_tip?.distance(w[1].weapon_tip?) * clip.fps)).collect()
-}
-
-/// A strike is a short burst: the peak is far above the usual speed.
+/// A strike is named in the clip, or is a short burst: the peak is far above the usual speed.
 fn has_strike(clip: &Clip, motion: &Motion) -> bool {
-    let mut speeds = weapon_speeds(clip, motion);
+    let mut speeds = strike_speeds(clip, motion);
     if clip.looped || speeds.len() < COLUMNS {
         return false;
+    }
+    if clip.require.hit_frame.is_some() {
+        return true;
     }
     speeds.sort_by(f64::total_cmp);
     speeds[speeds.len() - 1] > 4.0 * speeds[speeds.len() / 2].max(1e-6)
 }
 
 fn speed_graph(sheet: &mut RgbImage, clip: &Clip, motion: &Motion, report: &Report, y: u32, height: u32) {
-    let speeds = weapon_speeds(clip, motion);
+    let speeds = strike_speeds(clip, motion);
     let top = speeds.iter().copied().fold(1e-9, f64::max);
     let (left, right) = (8.0, f64::from(sheet.width()) - 12.0);
     let base = f64::from(y + height - 18);
@@ -209,7 +243,14 @@ fn speed_graph(sheet: &mut RgbImage, clip: &Clip, motion: &Motion, report: &Repo
         text(sheet, (x(frame) as u32).min(sheet.width() - 20), base as u32 + 5, 1, FAINT, &frame.to_string());
     }
     if let Some((frame, speed)) = report.fastest {
-        text(sheet, 8, y + 4, 1, INK, &format!("weapon tip speed, fastest at frame {frame}: {speed:.1} units/s"));
+        text(
+            sheet,
+            8,
+            y + 4,
+            1,
+            INK,
+            &format!("{} speed, fastest at frame {frame}: {speed:.1} units/s", clip.striker()),
+        );
     }
 }
 

@@ -2,7 +2,7 @@
 
 A desktop tool with which a coding agent makes game animations: it writes poses as text, sees and measures the result, and fixes it.
 
-This is an early stage: the Rust engine, a command line and an MCP server. There is no window or export to a game engine yet.
+This is an early stage: the Rust engine, a command line, an MCP server and the first version of the window. There is no export to a game engine yet.
 
 ```
 cargo run -- check examples/knight/character.toml examples/knight/attack.toml
@@ -25,16 +25,32 @@ cargo run --release -- vary examples/knight/character.toml examples/knight/attac
 Build it once with `cargo install --path crates/cli`. Then, in the folder of your game:
 
 ```
-claude mcp add aviato -- aviato mcp
-codex mcp add aviato -- aviato mcp
+claude mcp add aviato -- "$HOME/.cargo/bin/aviato" mcp
+codex mcp add aviato -- "$HOME/.cargo/bin/aviato" mcp
 ```
 
-The agent gets five tools: `guide`, `rig`, `look`, `check` and `vary`. `look` and `vary` return pictures in the answer. `skills/aviato` holds the same guide as a skill, for agents that work through the command line; `aviato guide` prints it.
+On Windows the program is `%USERPROFILE%\.cargo\bin\aviato.exe`. The full path matters: some installations of Rust, such as Homebrew's, do not add that folder to `PATH`, and then the agent cannot start `aviato` by name.
+
+The agent gets seven tools: `guide`, `rig`, `look`, `check`, `vary`, `feedback` and `close_mark`. `look` and `vary` return pictures in the answer. `skills/aviato` holds the same guide as a skill, for agents that work through the command line; `aviato guide` prints it.
+
+## The window
+
+```
+cargo run --release -p aviato-app
+```
+
+It opens a folder with a `character.toml`, or starts one with the example knight. While the agent works in the same folder, the window shows every version it makes, plays it in 3D and measures it. The person can compare versions, choose among variants, and leave marks on an exact frame and body part, which the agent reads with `feedback`. The interface is in Ukrainian.
+
+The window and the agent's server meet in the `.aviato` folder beside the character. The program of the window also serves MCP, as `aviato-app mcp`, so nothing else has to be installed.
+
+On Linux it needs WebKitGTK: `apt install libwebkit2gtk-4.1-dev`.
 
 ## Layout
 
 - `crates/core`: reads a GLB, solves a clip into bone placements, checks it against its requirements.
 - `crates/view`: draws the frame sheets on the processor, without a graphics card.
+- `crates/project`: versions, marks and everything else that the window and the agent share.
+- `crates/app`: the window, in Tauri. Its page is plain JavaScript in `crates/app/ui`.
 - `crates/cli`: the `aviato` command. Run it without arguments for help.
 - `examples/knight`: the KayKit Knight (CC0) and its clips: the five from the first trial and a jump.
 

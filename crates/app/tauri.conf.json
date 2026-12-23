@@ -1,0 +1,14 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Aviato",
+  "identifier": "app.aviato.desktop",
+  "build": { "frontendDist": "ui" },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [{ "title": "Aviato", "width": 1440, "height": 900, "minWidth": 1100, "minHeight": 680, "backgroundColor": "#141516" }],
+    "security": {
+      "csp": "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; connect-src 'self' ipc: http://ipc.localhost"
+    }
+  },
+  "bundle": { "active": true, "targets": "all", "macOS": { "signingIdentity": "-" }, "icon": ["icons/icon.png", "icons/icon.icns", "icons/icon.ico"] }
+}

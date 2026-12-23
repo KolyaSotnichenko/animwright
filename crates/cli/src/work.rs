@@ -3,9 +3,10 @@
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use aviato_core::{Bone, Character, Clip, Report, Rig, check, search, solve};
-use aviato_view::{Renderer, overview, variants};
+use aviato_project::VariantFile;
+use aviato_view::{Renderer, View, closeup, overview, variants};
 use image::RgbImage;
 use serde_json::{Value, json};
 
@@ -51,7 +52,7 @@ pub fn check_clip(rig: &Rig, path: &Path) -> Result<(Clip, Report)> {
 pub fn describe_report(clip: &Clip, report: &Report) -> String {
     let mut out = format!("{} {}", if report.passed() { "ok  " } else { "FAIL" }, clip.name);
     if let Some((frame, speed)) = report.fastest {
-        let _ = write!(out, "\n     weapon is fastest at frame {frame}: {speed:.1} units/s");
+        let _ = write!(out, "\n     {} is fastest at frame {frame}: {speed:.1} units/s", clip.striker());
     }
     for (side, on) in &report.contacts {
         let line: String = on.iter().map(|c| if *c { '#' } else { '.' }).collect();
@@ -81,16 +82,32 @@ pub struct Look {
     pub report: String,
 }
 
-pub fn look(rig: &Rig, path: &Path, before: Option<&Path>) -> Result<Look> {
+pub fn look(rig: &Rig, path: &Path, before: Option<&Path>, side: View, frames: &[usize]) -> Result<Look> {
     let clip = Clip::load(path)?;
     let motion = solve(&clip, rig);
     let report = check(&clip, rig, &motion);
     let before = before.map(Clip::load).transpose()?.map(|old| solve(&old, rig));
-    let sheet = overview(&Renderer::new(rig)?, &clip, &motion, &report, before.as_ref());
+    let renderer = Renderer::new(rig)?;
+    let sheet = match frames {
+        [] => overview(&renderer, &clip, &motion, &report, before.as_ref(), side),
+        some => closeup(&renderer, &clip, &motion, &report, before.as_ref(), side, some),
+    };
     Ok(Look { sheet, report: describe_report(&clip, &report) })
 }
 
+/// The side from which the second view of a sheet looks.
+pub fn side(name: Option<&str>) -> Result<View> {
+    match name {
+        None | Some("right") => Ok(View::Right),
+        Some("left") => Ok(View::Left),
+        Some(other) => bail!("side must be right or left, not \"{other}\""),
+    }
+}
+
 pub struct Varied {
+    pub items: Vec<VariantFile>,
+    pub tried: usize,
+    pub passed: usize,
     /// Missing when no variant met every requirement.
     pub sheet: Option<RgbImage>,
     pub summary: String,
@@ -106,15 +123,19 @@ pub fn vary(rig: &Rig, path: &Path, out: &Path, count: usize, keep: usize, seed:
     }
     if found.best.is_empty() {
         summary.push_str("\nnothing to choose from: change the ranges in [[vary]] or fix the poses first");
-        return Ok(Varied { sheet: None, summary });
+        return Ok(Varied { items: vec![], tried: found.tried, passed: found.passed, sheet: None, summary });
     }
     std::fs::create_dir_all(out).with_context(|| format!("cannot create {}", out.display()))?;
+    let mut items = Vec::new();
     for (i, variant) in found.best.iter().enumerate() {
         let file: PathBuf = out.join(format!("{}.toml", i + 1));
         std::fs::write(&file, variant.clip.to_toml()?).with_context(|| format!("cannot write {}", file.display()))?;
-        let values: Vec<String> =
-            clip.vary.iter().zip(&variant.values).map(|(v, x)| format!("{} {x:.2}", v.name)).collect();
-        let _ = write!(summary, "\n#{}  {}  {}", i + 1, file.display(), values.join("  "));
+        let values: Vec<(String, f64)> =
+            clip.vary.iter().zip(&variant.values).map(|(v, x)| (v.name.clone(), *x)).collect();
+        let listed: Vec<String> = values.iter().map(|(name, x)| format!("{name} {x:.2}")).collect();
+        let _ = write!(summary, "\n#{}  {}  {}", i + 1, file.display(), listed.join("  "));
+        items.push(VariantFile { file, values, rejected: None });
     }
-    Ok(Varied { sheet: Some(variants(&Renderer::new(rig)?, &clip, &found.best)), summary })
+    let sheet = Some(variants(&Renderer::new(rig)?, &clip, &found.best));
+    Ok(Varied { items, tried: found.tried, passed: found.passed, sheet, summary })
 }

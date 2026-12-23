@@ -7,8 +7,9 @@ use image::{Rgb, RgbImage};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum View {
     Front,
-    /// The character's right side, where the weapon is.
-    Side,
+    /// From the character's right, where the weapon is.
+    Right,
+    Left,
     ThreeQuarter,
 }
 
@@ -16,7 +17,8 @@ impl View {
     pub fn name(self) -> &'static str {
         match self {
             View::Front => "front",
-            View::Side => "side",
+            View::Right => "from right",
+            View::Left => "from left",
             View::ThreeQuarter => "3/4",
         }
     }
@@ -25,7 +27,8 @@ impl View {
     fn axes(self) -> [DVec3; 3] {
         let (turn, tilt) = match self {
             View::Front => (0f64, 8f64),
-            View::Side => (90.0, 8.0),
+            View::Right => (90.0, 8.0),
+            View::Left => (-90.0, 8.0),
             View::ThreeQuarter => (38.0, 20.0),
         };
         let (s, c) = turn.to_radians().sin_cos();

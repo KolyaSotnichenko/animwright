@@ -6,9 +6,36 @@ use crate::clip::Clip;
 use crate::rig::{Bone, Rig, Side};
 use crate::solve::{Frame, Motion};
 
+/// Which requirement a measurement belongs to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Kind {
+    Hit,
+    Force,
+    Slide,
+    Reach,
+    Ground,
+    Turn,
+}
+
+impl Kind {
+    pub const ALL: [Kind; 6] = [Kind::Hit, Kind::Force, Kind::Slide, Kind::Ground, Kind::Turn, Kind::Reach];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Kind::Hit => "hit",
+            Kind::Force => "force",
+            Kind::Slide => "slide",
+            Kind::Reach => "reach",
+            Kind::Ground => "ground",
+            Kind::Turn => "turn",
+        }
+    }
+}
+
 /// One measured requirement, with the place where it is worst.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Check {
+    pub kind: Kind,
     /// What is wrong when the value is over the limit.
     pub what: String,
     pub frames: RangeInclusive<usize>,
@@ -19,7 +46,7 @@ pub struct Check {
 #[derive(Debug, Clone)]
 pub struct Report {
     pub checks: Vec<Check>,
-    /// Fastest moment of the weapon tip: frame and speed in units per second.
+    /// Fastest moment of the striking part: frame and speed in units per second.
     pub fastest: Option<(usize, f64)>,
     /// Frames in which each foot is on the ground.
     pub contacts: Vec<(Side, Vec<bool>)>,
@@ -38,6 +65,12 @@ impl Report {
 
     pub fn passed(&self) -> bool {
         self.issues().next().is_none()
+    }
+
+    /// The measurement of this kind that is closest to its limit, or furthest over it.
+    pub fn worst(&self, kind: Kind) -> Option<&Check> {
+        let share = |c: &Check| c.value / c.limit.max(1e-9);
+        self.checks.iter().filter(|c| c.kind == kind).max_by(|a, b| share(a).total_cmp(&share(b)))
     }
 
     /// How much of the allowed limits is used up, for ranking variants.
@@ -63,7 +96,7 @@ pub fn check(clip: &Clip, rig: &Rig, motion: &Motion) -> Report {
 
         let limit = require.max_reach_miss.unwrap_or(0.03);
         let missed: Vec<f64> = frames.iter().map(|f| f.foot_missed_by[&side]).collect();
-        worst(&missed, limit, format!("foot_{} target is out of reach", side.suffix()), &mut checks);
+        worst(Kind::Reach, &missed, limit, format!("foot_{} target is out of reach", side.suffix()), &mut checks);
         contacts.push((side, on));
     }
 
@@ -71,12 +104,12 @@ pub fn check(clip: &Clip, rig: &Rig, motion: &Motion) -> Report {
     for bone in Bone::all() {
         let Some(points) = rig.surface.get(&bone) else { continue };
         let depth: Vec<f64> = frames.iter().map(|f| depth(f, bone, rig.joints[&bone], points)).collect();
-        worst(&depth, limit, format!("{} is below the ground", bone.name()), &mut checks);
+        worst(Kind::Ground, &depth, limit, format!("{} is below the ground", bone.name()), &mut checks);
     }
     if rig.weapon.is_some() {
         let hand = Bone::Hand(Side::Right);
         let depth: Vec<f64> = frames.iter().map(|f| depth(f, hand, rig.joints[&hand], &rig.weapon_surface)).collect();
-        worst(&depth, limit, "weapon is below the ground".into(), &mut checks);
+        worst(Kind::Ground, &depth, limit, "weapon is below the ground".into(), &mut checks);
     }
 
     let limit = require.max_limb_turn.unwrap_or(150.0);
@@ -88,22 +121,50 @@ pub fn check(clip: &Clip, rig: &Rig, motion: &Motion) -> Report {
                 ((trace - 1.0) / 2.0).clamp(-1.0, 1.0).acos().to_degrees()
             }))
             .collect();
-        worst(&turns, limit, format!("{} snaps round in one frame", bone.name()), &mut checks);
+        worst(Kind::Turn, &turns, limit, format!("{} snaps round in one frame", bone.name()), &mut checks);
     }
 
-    let speeds: Vec<f64> =
-        frames.windows(2).filter_map(|w| Some(w[0].weapon_tip?.distance(w[1].weapon_tip?) * clip.fps)).collect();
+    let speeds = strike_speeds(clip, motion);
     let fastest = (0..speeds.len()).max_by(|a, b| speeds[*a].total_cmp(&speeds[*b])).map(|i| (i + 1, speeds[i]));
     if let (Some(wanted), Some((frame, _))) = (require.hit_frame, fastest) {
         let off = frame.abs_diff(wanted);
         checks.push(Check {
+            kind: Kind::Hit,
             what: format!("the strike is at frame {frame}, not {wanted}"),
             frames: frame..=frame,
             value: off as f64,
             limit: 1.0,
         });
+        if let Some((other, speed)) = rival(&speeds, frame - 1) {
+            checks.push(Check {
+                kind: Kind::Force,
+                what: format!("the strike is weak: {} moves almost as fast at frame {}", clip.striker(), other + 1),
+                frames: other + 1..=other + 1,
+                value: speed / speeds[frame - 1].max(1e-9),
+                limit: require.max_rival_speed.unwrap_or(0.85),
+            });
+        }
     }
     Report { checks, fastest, contacts }
+}
+
+/// Where the striking part is in every frame. Empty when the clip strikes with a weapon and there is none.
+pub fn strike_path(clip: &Clip, motion: &Motion) -> Vec<DVec3> {
+    let bone = Bone::named(clip.striker());
+    motion.frames.iter().filter_map(|f| bone.map_or(f.weapon_tip, |b| Some(f.bones[&b].position))).collect()
+}
+
+/// Units per second between each frame and the next.
+pub fn strike_speeds(clip: &Clip, motion: &Motion) -> Vec<f64> {
+    strike_path(clip, motion).windows(2).map(|w| w[0].distance(w[1]) * clip.fps).collect()
+}
+
+/// The fastest moment that belongs to another movement than the peak: speed must drop to half in between.
+fn rival(speeds: &[f64], peak: usize) -> Option<(usize, f64)> {
+    let slow = |i: &usize| speeds[*i] < speeds[peak] / 2.0;
+    let before = (0..peak).rev().find(slow).map_or(0..0, |i| 0..i);
+    let after = (peak..speeds.len()).find(slow).map_or(0..0, |i| i..speeds.len());
+    before.chain(after).max_by(|a, b| speeds[*a].total_cmp(&speeds[*b])).map(|i| (i, speeds[i]))
 }
 
 fn depth(frame: &Frame, bone: Bone, rest: DVec3, points: &[DVec3]) -> f64 {
@@ -115,11 +176,11 @@ fn depth(frame: &Frame, bone: Bone, rest: DVec3, points: &[DVec3]) -> f64 {
 }
 
 /// Records the worst frame, or the whole span around it that is over the limit.
-fn worst(values: &[f64], limit: f64, what: String, checks: &mut Vec<Check>) {
+fn worst(kind: Kind, values: &[f64], limit: f64, what: String, checks: &mut Vec<Check>) {
     let Some(peak) = (0..values.len()).max_by(|a, b| values[*a].total_cmp(&values[*b])) else { return };
     let start = (0..peak).rev().take_while(|i| values[*i] > limit).last().unwrap_or(peak);
     let end = (peak..values.len()).take_while(|i| values[*i] > limit).last().unwrap_or(peak);
-    checks.push(Check { what, frames: start..=end, value: values[peak], limit });
+    checks.push(Check { kind, what, frames: start..=end, value: values[peak], limit });
 }
 
 /// Measures every stretch of contact separately and records the worst. When the character runs in
@@ -147,6 +208,7 @@ fn foot_slide(clip: &Clip, side: Side, frames: &[Frame], on: &[bool], checks: &m
         let slide: f64 = steps.iter().map(|s| (*s - ground).length()).sum();
         if worst.as_ref().is_none_or(|w| slide > w.value) {
             worst = Some(Check {
+                kind: Kind::Slide,
                 what: format!("foot_{} slides on the ground", side.suffix()),
                 frames: start..=end,
                 value: slide,

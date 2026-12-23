@@ -3,6 +3,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+use crate::rig::Bone;
 use crate::{Error, Result};
 
 /// Everything a pose can set. Directions and offsets are `[left, forward, up]`,
@@ -72,8 +73,12 @@ pub struct Key {
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Require {
-    /// Frame at which the weapon must be moving fastest, give or take one.
+    /// Frame at which the striking part must be moving fastest, give or take one.
     pub hit_frame: Option<usize>,
+    /// What strikes: "weapon", which is the default, or a body part such as "foot_r" or "hand_l".
+    pub hit_with: Option<String>,
+    /// How fast any other movement of the striking part may be, compared with the strike.
+    pub max_rival_speed: Option<f64>,
     /// Model units. All limits below have defaults in `check`.
     pub max_foot_slide: Option<f64>,
     pub max_below_ground: Option<f64>,
@@ -185,6 +190,13 @@ impl Clip {
         for (name, pose) in &self.pose {
             validate_pose(&format!("pose \"{name}\""), pose)?;
         }
+        if let Some(name) = &self.require.hit_with
+            && name != "weapon"
+            && Bone::named(name).is_none()
+        {
+            let known: Vec<_> = Bone::all().iter().map(|b| b.name()).collect();
+            return invalid(format!("require: hit_with \"{name}\" is not weapon or one of: {}", known.join(", ")));
+        }
         for name in self.lag.keys() {
             channel(name).ok_or_else(|| unknown_channel("lag", name))?;
         }
@@ -230,6 +242,11 @@ impl Clip {
             validate_pose(&place, &key.set)?;
         }
         Ok(())
+    }
+
+    /// What strikes in this clip, as it is called in `hit_with`.
+    pub fn striker(&self) -> &str {
+        self.require.hit_with.as_deref().unwrap_or("weapon")
     }
 
     /// Keys of one channel, with the named pose and its overrides merged. A named pose is a whole

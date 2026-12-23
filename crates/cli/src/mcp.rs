@@ -1,21 +1,24 @@
 //! The same work as the commands, with pictures returned straight to the agent.
 
 use std::io::Cursor;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
+use aviato_project::{Author, Project, Variants};
 use base64::Engine;
 use image::codecs::jpeg::JpegEncoder;
 use rmcp::handler::server::{router::tool::ToolRouter, wrapper::Parameters};
 use rmcp::model::{CallToolResult, ContentBlock, ServerCapabilities, ServerConfig};
-use rmcp::{ServerHandler, ServiceExt, schemars, tool, tool_handler, tool_router};
+use rmcp::service::RequestContext;
+use rmcp::{RoleServer, ServerHandler, ServiceExt, schemars, tool, tool_handler, tool_router};
 use serde::Deserialize;
 
 use crate::work;
 
 const INSTRUCTIONS: &str = "Aviato turns poses written in a TOML file into a game animation. \
 Edit the clip file yourself, then call `look` after every change: it returns pictures of the motion and its problems. \
-Call `guide` before writing or changing a clip. Paths may be relative to the folder the server was started in.";
+Call `guide` before writing or changing a clip, and `feedback` to read what the person wants. \
+The person may be watching in the Aviato window, so say in `note` what you saw and changed. Paths may be relative to the folder the server was started in.";
 
 #[derive(Deserialize, schemars::JsonSchema)]
 struct RigInput {
@@ -31,6 +34,31 @@ struct LookInput {
     clip: PathBuf,
     /// Path to an earlier version of the clip. It is drawn as a blue shape behind.
     before: Option<PathBuf>,
+    /// Side of the character to look from, besides the front: "right", the default, or "left".
+    /// Choose the one where nothing hides the limb that matters.
+    side: Option<String>,
+    /// Show only these frames, twice as large. Up to four.
+    #[schemars(length(max = 4))]
+    frames: Option<Vec<usize>>,
+    /// One or two sentences for the person: what you saw last time and what you changed because of it.
+    /// Write in the person's language.
+    note: Option<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct FeedbackInput {
+    /// Path to the character.toml beside the model.
+    character: PathBuf,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct CloseMarkInput {
+    /// Path to the character.toml beside the model.
+    character: PathBuf,
+    /// Number of the mark, from `feedback`.
+    id: u32,
+    /// What you did about it, in one sentence, in the person's language.
+    answer: String,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -80,14 +108,40 @@ impl Server {
     }
 
     #[tool(
-        description = "See a clip: pictures of the whole motion from two sides, the strike frame by frame, the weapon path and speed, and every problem with its frames. Call it after each change.",
-        annotations(read_only_hint = true)
+        description = "See a clip: pictures of the whole motion from two sides, the strike frame by frame, the path and speed of what strikes, and every problem with its frames. Call it after each change. It also keeps this version, and the person sees it in the Aviato window.",
+        annotations(read_only_hint = false, destructive_hint = false)
     )]
-    async fn look(&self, Parameters(input): Parameters<LookInput>) -> CallToolResult {
+    async fn look(
+        &self,
+        Parameters(input): Parameters<LookInput>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        let agent = agent(&context);
         run(move || {
+            let note = input.note.unwrap_or_default();
+            let place = place(&input.character, &input.clip);
             let rig = work::load_rig(&input.character)?;
-            let look = work::look(&rig, &input.clip, input.before.as_deref())?;
-            Ok(vec![picture(&look.sheet)?, ContentBlock::text(look.report)])
+            let look = work::look(
+                &rig,
+                &input.clip,
+                input.before.as_deref(),
+                work::side(input.side.as_deref())?,
+                &input.frames.unwrap_or_default(),
+            )?;
+            let mut text = look.report;
+            if let Some((project, clip)) = place {
+                let number = project.record(&clip, Author::Agent, &note)?;
+                project.report_activity(&agent, "look", Some(clip.clone()), &note)?;
+                text.push_str(&format!(
+                    "\nkept as version {number}: {}",
+                    project.version_path(&clip, number)?.display()
+                ));
+                if number > 1 {
+                    text.push_str(&format!("\nthe one before: {}", project.version_path(&clip, number - 1)?.display()));
+                }
+                text.push_str(&reminder(&project, &clip)?);
+            }
+            Ok(vec![picture(&look.sheet)?, ContentBlock::text(text)])
         })
         .await
     }
@@ -110,21 +164,72 @@ impl Server {
     }
 
     #[tool(
-        description = "Try hundreds of variants of what [[vary]] allows, throw out the broken ones, and show the most different of the rest, one per row. Choose by eye.",
+        description = "Try hundreds of variants of what [[vary]] allows, throw out the broken ones, and show the most different of the rest, one per row. Choose by eye. The person sees them in the Aviato window and may choose too.",
         annotations(read_only_hint = false, destructive_hint = false)
     )]
-    async fn vary(&self, Parameters(input): Parameters<VaryInput>) -> CallToolResult {
+    async fn vary(
+        &self,
+        Parameters(input): Parameters<VaryInput>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        let agent = agent(&context);
         run(move || {
             let rig = work::load_rig(&input.character)?;
             let count = input.count.unwrap_or(300).clamp(1, 5000);
             let keep = input.keep.unwrap_or(6).clamp(1, 9);
+            let place = place(&input.character, &input.clip);
+            if let Some((project, clip)) = &place {
+                project.report_activity(&agent, "vary", Some(clip.clone()), "")?;
+            }
             let varied = work::vary(&rig, &input.clip, &input.out, count, keep, input.seed.unwrap_or(1))?;
+            let mut text = varied.summary;
+            if let Some((project, clip)) = place {
+                if !varied.items.is_empty() {
+                    let from = Some(project.record(&clip, Author::Agent, "")?);
+                    let mut items = varied.items;
+                    for item in &mut items {
+                        item.file = item.file.canonicalize()?;
+                    }
+                    let (tried, passed) = (varied.tried, varied.passed);
+                    project.set_variants(&Variants { clip: clip.clone(), from, tried, passed, items })?;
+                    project.report_activity(&agent, "varied", Some(clip.clone()), "")?;
+                }
+                text.push_str(&reminder(&project, &clip)?);
+            }
             let mut content = Vec::new();
             if let Some(sheet) = &varied.sheet {
                 content.push(picture(sheet)?);
             }
-            content.push(ContentBlock::text(varied.summary));
+            content.push(ContentBlock::text(text));
             Ok(content)
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Read what the person wants: their open marks on exact frames and body parts, variants they turned down, and what they like in motion. Call it before new work and when they ask you to work through their marks.",
+        annotations(read_only_hint = true)
+    )]
+    async fn feedback(&self, Parameters(input): Parameters<FeedbackInput>) -> CallToolResult {
+        run(move || Ok(vec![ContentBlock::text(feedback(&project(&input.character)?)?)])).await
+    }
+
+    #[tool(
+        description = "Close a mark after you fixed it and looked at the result.",
+        annotations(read_only_hint = false, destructive_hint = false)
+    )]
+    async fn close_mark(
+        &self,
+        Parameters(input): Parameters<CloseMarkInput>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        let agent = agent(&context);
+        run(move || {
+            let project = project(&input.character)?;
+            let mark = project.answer_mark(input.id, &input.answer)?;
+            project.report_activity(&agent, "close_mark", Some(mark.clip), &input.answer)?;
+            let left = project.marks()?.iter().filter(|m| m.answer.is_none()).count();
+            Ok(vec![ContentBlock::text(format!("closed, {left} left"))])
         })
         .await
     }
@@ -139,6 +244,67 @@ impl ServerHandler for Server {
         info.instructions = Some(INSTRUCTIONS.into());
         info
     }
+}
+
+fn agent(context: &RequestContext<RoleServer>) -> String {
+    context.client_info().map(|i| i.title.unwrap_or(i.name)).unwrap_or_default()
+}
+
+fn project(character: &Path) -> Result<Project> {
+    match Project::of_character(character) {
+        Some(project) => Ok(project),
+        None => bail!("{} is not a file named {}", character.display(), aviato_project::CHARACTER),
+    }
+}
+
+/// Where to keep what the person can see. A clip outside the character's folder works, but is not kept.
+fn place(character: &Path, clip: &Path) -> Option<(Project, String)> {
+    let project = Project::of_character(character)?;
+    let clip = project.clip_name(clip)?;
+    Some((project, clip))
+}
+
+/// What the agent should not miss while it works on something else.
+fn reminder(project: &Project, clip: &str) -> Result<String> {
+    let mut text = String::new();
+    let open = project.marks()?.iter().filter(|m| m.clip == clip && m.answer.is_none()).count();
+    if open > 0 {
+        text.push_str(&format!("\nthe person has {open} open mark(s) on this clip, read them with `feedback`"));
+    }
+    if project.on_hold() {
+        text.push_str("\nTHE PERSON ASKED YOU TO STOP HERE: change nothing more, say where you are and wait for them");
+    }
+    Ok(text)
+}
+
+fn feedback(project: &Project) -> Result<String> {
+    let mut lines = Vec::new();
+    for mark in project.marks()?.iter().filter(|m| m.answer.is_none()) {
+        let part = mark.part.as_deref().unwrap_or("whole pose");
+        let phase = mark.phase.as_ref().map(|p| format!(" ({p})")).unwrap_or_default();
+        lines.push(format!("mark {}: {}, frame {}{phase}, {part}: {}", mark.id, mark.clip, mark.frame, mark.text));
+    }
+    if lines.is_empty() {
+        lines.push("no open marks".into());
+    }
+    for clip in project.clips()? {
+        if let Some(accepted) = project.history(&clip)?.accepted {
+            lines.push(format!("{clip}: the person accepted version {accepted}, change it only if they ask"));
+        }
+        for item in project.variants(&clip)?.into_iter().flat_map(|v| v.items) {
+            if let Some(why) = item.rejected {
+                let values: Vec<String> = item.values.iter().map(|(name, v)| format!("{name} {v:.2}")).collect();
+                lines.push(format!("{clip}: the person turned down the variant with {}: {why}", values.join(", ")));
+            }
+        }
+    }
+    for taste in project.taste()? {
+        lines.push(format!("the person {}: {}", if taste.liked { "likes" } else { "does not like" }, taste.text));
+    }
+    if project.on_hold() {
+        lines.push("the person asked you to stop: wait for them".into());
+    }
+    Ok(lines.join("\n"))
 }
 
 /// Runs the work away from the connection. A mistake in a file is an answer the

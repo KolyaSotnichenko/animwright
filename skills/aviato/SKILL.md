@@ -7,23 +7,25 @@ description: Make or fix a game character animation with Aviato. Use when asked 
 
 A clip is a TOML file of named poses and timed keys. You write poses; the engine solves the joints. You are the animator: look at every result before you go on.
 
-Each step exists as an MCP tool and as a command: `look`, `check`, `vary`, `rig`. The MCP tools show pictures directly. After a command, open the PNG it wrote.
+`look`, `check`, `vary` and `rig` exist as MCP tools and as commands. `feedback` and `close_mark` are MCP tools. The MCP tools show pictures directly. After a command, open the PNG it wrote.
 
 ## Work in this order
+
+Start with `feedback`: the person's open marks, what they accepted and what they like. They may be watching in the Aviato window, so pass `note` to `look`: what you saw and what you changed, in their language. If a tool says that the person asked you to stop, stop.
 
 1. **Plan.** Name the phases and the frame of each, for example ready 0, wind-up 7, hit 12, follow-through 14, ready 26. Copy the nearest existing clip instead of starting empty.
 2. **Main poses only.** Write one key per phase, then `look`. Each pose must read as a silhouette. Do not add in-between keys until it does.
 3. **Timing.** Set what must hold in `[require]`, such as `hit_frame`. Let the wind-up take longer than the strike. Hold the end pose a few frames. Use `[lag]` so the arms, head and weapon trail the body.
-4. **Fix one thing.** Say what is wrong and at which frame, change only that, and `look` again with `before` set to a copy of the old file. If it got worse, restore the copy.
-5. **Vary.** When the motion works but is not lively enough, add `[[vary]]` and use `vary`. Choose by eye from the sheet: number 1 is only the one with the calmest measurements.
-6. **Stop** when the checks pass and you see nothing wrong. After two changes in a row without improvement, show the best version and ask.
+4. **Fix one thing.** Say what is wrong and at which frame, change only that, and `look` again with `before` set to the version before, whose path `look` gave you (with the command, copy the file first). If it got worse, copy that version back.
+5. **Vary.** When the motion works but is not lively enough, add `[[vary]]` and use `vary`. Put them in a folder of their own. Choose by eye from the sheet: number 1 is only the one with the calmest measurements.
+6. **Stop** when the checks pass and you see nothing wrong. Close each mark that you fixed with `close_mark`. After two changes in a row without improvement, show the best version and ask.
 
 Passing checks means nothing is broken. It does not mean that the motion looks alive.
 
 ## Reading the sheet
 
-- First two rows: the whole motion from the front and from the character's right side. The next two, for a strike: every frame around the fastest moment.
-- Orange line: path of the weapon tip over the last five frames. It should be an arc, without corners.
+- First two rows: the whole motion from the front and from the character's right side. If the weapon or the body hides the limb that matters, ask `look` for `side = left`, or for up to four `frames` twice as large. The next two, for a strike: every frame around the fastest moment.
+- Orange line: path of the weapon tip, or of what `hit_with` names, over the last five frames. It should be an arc, without corners.
 - Green and blue marks: the right and the left foot stand on the ground.
 - Blue shape behind: the version before.
 
@@ -37,7 +39,8 @@ fps = 24
 # in_place = true    # the ground moves under the character, as in a run cycle
 
 [require]
-hit_frame = 12       # the weapon is fastest here, give or take one frame
+hit_frame = 12       # the striking part is fastest here, give or take one frame
+# hit_with = "foot_r" # what strikes, if not the weapon: any bone that `rig` lists, such as foot_r or hand_l
 # max_foot_slide, max_below_ground, max_reach_miss (model units), max_limb_turn (degrees per frame)
 
 [lag]                # frames by which a channel trails the body
@@ -100,5 +103,5 @@ channels = ["hips_turn.yaw", "chest.yaw"]
 - **Out of reach:** lower the hips, move them towards the foot, or shorten the step.
 - **Limb snaps round:** two keys are too far apart in too few frames. Add a frame or a key on the way.
 - **Jump or step in the air:** `foot_*` is measured from the ground, not from the hips, so raise the feet together with the hips. On landing, put the feet down first and let the hips sink after them.
-- **Strike has no force:** the hips should lead, then the chest, then the arm, and the body must move into the blow.
+- **Strike has no force:** "the strike is weak" means that the same limb moves almost as fast at another moment, often while it is lifted. Slow that part down or give the strike fewer frames. Then the hips should lead, then the chest, then the arm, and the body must move into the blow.
 - **Fall looks weightless:** speed up towards the ground, land part by part, and leave the weapon and limbs lying on the ground.

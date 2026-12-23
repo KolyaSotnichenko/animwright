@@ -1,0 +1,111 @@
+// The lower panel: poses, keys of each limb, ground contacts and the current frame.
+import { $, fill, h } from './dom.js';
+
+const LEFT = 24;
+const RIGHT = 36;
+const ROW = 27;
+const TOP = 100;
+/** Rows of parts that have no row of their own. */
+const LIMB = { hand_r: 'arm_r', lower_arm_r: 'arm_r', hand_l: 'arm_l', lower_arm_l: 'arm_l', toes_r: 'foot_r', lower_leg_r: 'foot_r', toes_l: 'foot_l', lower_leg_l: 'foot_l' };
+
+export function place(frame, last, width) {
+  return LEFT + (frame / Math.max(1, last)) * (width - LEFT - RIGHT);
+}
+
+/** Cards of the named poses. Each one starts at its key and is as wide as the next key allows. */
+export function drawPoses({ clip, pictures, marked, now, go }) {
+  const width = $('track').clientWidth;
+  const last = clip.frames;
+  fill($('poses'), clip.keys.map((key, i) => {
+    const start = place(key.frame, last, width);
+    const next = clip.keys[i + 1];
+    // The card of the last frame has no room to its right, so it ends there.
+    const left = (k) => (k.frame > last * 0.95 ? place(k.frame, last, width) - 120 : place(k.frame, last, width));
+    const end = left(key) < start;
+    const room = (next ? Math.max(left(next), start + 17) : width) - start - 3;
+    const wide = end ? 120 : Math.max(14, Math.min(150, room));
+    const name = key.phase ?? key.pose ?? 'уточнення';
+    const state = marked.has(key.frame) ? ' marked' : now === key.frame ? ' now' : '';
+    return h('button', {
+      type: 'button', cls: state.trim(), title: `${name}, кадр ${key.frame}`, onclick: () => go(key.frame),
+      style: {
+        left: `${end ? start - wide : start}px`, width: `${wide}px`,
+      },
+    }, h('span', {
+      cls: 'picture',
+      // Only the middle 40 of 56 pixels, where the character stands.
+      style: { backgroundImage: pictures ? `url(${pictures})` : '', backgroundSize: `${clip.keys.length * 56}px 56px`, backgroundPosition: `${-i * 56 - 8}px 0` },
+    }), h('b', {}, name), h('br'), `кадр ${key.frame}`);
+  }));
+}
+
+export function drawLines({ clip, time, marks }) {
+  const canvas = $('lines');
+  const ratio = Math.min(window.devicePixelRatio || 1, 2);
+  const { clientWidth: w, clientHeight: tall } = canvas;
+  if (canvas.width !== Math.round(w * ratio) || canvas.height !== Math.round(tall * ratio)) {
+    canvas.width = Math.round(w * ratio);
+    canvas.height = Math.round(tall * ratio);
+  }
+  const g = canvas.getContext('2d');
+  g.setTransform(ratio, 0, 0, ratio, 0, 0);
+  g.clearRect(0, 0, w, tall);
+  const last = clip.frames;
+  const x = (frame) => place(frame, last, w);
+  g.font = '12px Inter, sans-serif';
+  g.textAlign = 'center';
+  g.fillStyle = '#b4b9c1';
+  const step = [1, 2, 5, 10, 20, 50, 100].find((s) => x(s) - x(0) >= 26) ?? 200;
+  for (let i = 0; i <= last; i += step) g.fillText(i, x(i), 23);
+  g.fillStyle = '#141516';
+  g.fillRect(0, 37, w, 1);
+  g.fillStyle = '#1f2022';
+  g.fillRect(0, 38, w, 61);
+  clip.rows.forEach((row, i) => {
+    const y = TOP + i * ROW;
+    g.fillStyle = i % 2 ? '#2b2d30' : '#28292c';
+    g.fillRect(0, y, w, ROW - 1);
+    const middle = y + 13;
+    const contact = clip.contacts[row.name];
+    if (contact) {
+      g.fillStyle = '#4f9e7c';
+      for (let a = 0; a <= last; a++) {
+        if (!contact[a]) continue;
+        let b = a;
+        while (contact[b + 1]) b++;
+        g.fillRect(x(a) - 2, middle - 5, x(b) - x(a) + 4, 10);
+        a = b;
+      }
+    } else {
+      g.fillStyle = '#5a5f67';
+      g.fillRect(x(0), middle - 1, x(last) - x(0), 2);
+    }
+    for (const frame of row.keys) {
+      const hot = Math.abs(clip.fastest - frame) <= 1 && row.name === (LIMB[clip.striker] ?? clip.striker);
+      g.save();
+      g.translate(x(frame), middle);
+      g.rotate(Math.PI / 4);
+      g.fillStyle = hot ? '#ffb02e' : '#e6e8eb';
+      g.fillRect(-4.5, -4.5, 9, 9);
+      g.restore();
+    }
+  });
+  for (const frame of marks) {
+    g.fillStyle = '#ffc35c';
+    g.beginPath();
+    g.moveTo(x(frame) - 6, 28);
+    g.lineTo(x(frame) + 6, 28);
+    g.lineTo(x(frame), 37);
+    g.fill();
+  }
+  const now = x(time);
+  g.fillStyle = '#fff';
+  g.fillRect(now - 1, 24, 2, tall);
+  g.fillStyle = '#3d8bfd';
+  g.beginPath();
+  g.roundRect(now - 14, 7, 28, 20, 4);
+  g.fill();
+  g.fillStyle = '#06162e';
+  g.font = '600 12px Inter, sans-serif';
+  g.fillText(Math.round(time), now, 21);
+}
