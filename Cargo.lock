@@ -93,6 +93,7 @@ dependencies = [
  "aviato-cli",
  "aviato-core",
  "aviato-project",
+ "aviato-sprites",
  "aviato-view",
  "base64 0.22.1",
  "glam",
