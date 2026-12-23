@@ -15,10 +15,10 @@ use std::sync::Mutex;
 use std::sync::mpsc::{Receiver, channel};
 use std::time::Duration;
 
+use animwright_core::Character;
+use animwright_project::{Mark, Taste};
+use animwright_sprites::Settings;
 use anyhow::{Context, Result};
-use aviato_core::Character;
-use aviato_project::{Mark, Taste};
-use aviato_sprites::Settings;
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use rigging::Rigging;
 use serde_json::Value;
@@ -74,7 +74,7 @@ fn open(app: &AppHandle, root: &Path) -> Result<()> {
     let (send, receive) = channel();
     let mut watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
         // Reading a file is an event too on Linux, and must not cause another read.
-        if event.is_ok_and(|e| !e.kind.is_access() && e.paths.iter().any(|p| !p.ends_with(".aviato/lock"))) {
+        if event.is_ok_and(|e| !e.kind.is_access() && e.paths.iter().any(|p| !p.ends_with(".animwright/lock"))) {
             let _ = send.send(());
         }
     })?;
@@ -99,7 +99,15 @@ fn tell_changes<E>(receive: &Receiver<()>, tell: impl Fn() -> std::result::Resul
 }
 
 fn recent_list(app: &AppHandle) -> Result<PathBuf> {
-    Ok(app.path().app_config_dir()?.join("recent.json"))
+    let folder = app.path().app_config_dir()?;
+    let list = folder.join("recent.json");
+    // The app was called Aviato before version 0.2.
+    let old = folder.with_file_name("app.aviato.desktop").join("recent.json");
+    if !list.exists() && old.is_file() {
+        std::fs::create_dir_all(&folder)?;
+        std::fs::copy(old, &list)?;
+    }
+    Ok(list)
 }
 
 #[tauri::command]
@@ -166,7 +174,7 @@ async fn new_place(app: AppHandle, name: String, inside: Option<PathBuf>) -> Ans
     answer((|| {
         let inside = match inside {
             Some(folder) => folder,
-            None => app.path().document_dir().or_else(|_| app.path().home_dir())?.join("Aviato"),
+            None => app.path().document_dir().or_else(|_| app.path().home_dir())?.join("Animwright"),
         };
         Ok(adopt::free_folder(&inside, &name))
     })())
@@ -325,7 +333,7 @@ async fn accept(app: State<'_, App>, id: String, version: Option<u32>) -> Answer
 
 #[tauri::command]
 async fn keep(app: State<'_, App>, id: String) -> Answer<u32> {
-    app.with(|s| s.project.record(&id, aviato_project::Author::Agent, ""))
+    app.with(|s| s.project.record(&id, animwright_project::Author::Agent, ""))
 }
 
 #[tauri::command]
@@ -411,7 +419,7 @@ async fn export_clips(
 /// Whether the engine imported the export well, and what it said. Nothing until it has done so.
 #[tauri::command]
 async fn export_result(folder: PathBuf) -> Answer<Option<(bool, String)>> {
-    answer(aviato_cli::work::imported(&folder))
+    answer(animwright_cli::work::imported(&folder))
 }
 
 /// How an agent starts the MCP server that is part of this very program.
@@ -422,7 +430,7 @@ fn program() -> Answer<String> {
 
 fn main() {
     if std::env::args().nth(1).as_deref() == Some("mcp") {
-        if let Err(error) = aviato_cli::mcp::serve() {
+        if let Err(error) = animwright_cli::mcp::serve() {
             eprintln!("error: {error:#}");
             std::process::exit(2);
         }

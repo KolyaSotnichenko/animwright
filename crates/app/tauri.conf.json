@@ -1,11 +1,11 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Aviato",
-  "identifier": "app.aviato.desktop",
+  "productName": "Animwright",
+  "identifier": "app.animwright.desktop",
   "build": { "frontendDist": "ui" },
   "app": {
     "withGlobalTauri": true,
-    "windows": [{ "title": "Aviato", "width": 1440, "height": 900, "minWidth": 1100, "minHeight": 680, "backgroundColor": "#0c0c0d" }],
+    "windows": [{ "title": "Animwright", "width": 1440, "height": 900, "minWidth": 1100, "minHeight": 680, "backgroundColor": "#0c0c0d" }],
     "security": {
       "csp": "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; connect-src 'self' ipc: http://ipc.localhost"
     }
@@ -13,7 +13,7 @@
   "plugins": {
     "updater": {
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEU5REZCMkFBMjBDNzc1Q0EKUldUS2RjY2dxckxmNldHc2Vmc1BsQUZjeGJMb0FZRmpaRHdqdXpFRElmdnFZQlRSa3lVY2tFdGIK",
-      "endpoints": ["https://github.com/KolyaSotnichenko/aviato/releases/latest/download/latest.json"],
+      "endpoints": ["https://github.com/KolyaSotnichenko/animwright/releases/latest/download/latest.json"],
       "windows": { "installMode": "passive" }
     }
   },

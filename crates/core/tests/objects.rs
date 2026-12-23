@@ -2,9 +2,9 @@
 
 use std::path::{Path, PathBuf};
 
-use aviato_core::check::Kind;
-use aviato_core::export::Exporter;
-use aviato_core::{Bone, Character, Clip, Frame, Motion, Report, Rig, check, solve};
+use animwright_core::check::Kind;
+use animwright_core::export::Exporter;
+use animwright_core::{Bone, Character, Clip, Frame, Motion, Report, Rig, check, solve};
 use glam::{DMat4, DQuat, DVec3};
 
 fn examples() -> PathBuf {
@@ -12,7 +12,7 @@ fn examples() -> PathBuf {
 }
 
 /// An example with another character.toml.
-fn load(folder: &str, text: Option<&str>) -> Result<(Character, Rig), aviato_core::Error> {
+fn load(folder: &str, text: Option<&str>) -> Result<(Character, Rig), animwright_core::Error> {
     let file = examples().join(folder).join("character.toml");
     let mut character = Character::read(&file)?;
     if let Some(text) = text {
@@ -333,7 +333,81 @@ fn a_clip_can_be_taken_to_a_larger_object() {
     let (_, small) = load("turret", Some(same)).unwrap();
     let (_, large) = load("turret", Some(&same.replacen('\n', "\nscale = 2\n", 1))).unwrap();
     let text = "name = 'x'\nframes = 9\nloop = true\n[advance]\nbody = [0, 1, 0]\nbody_turn = [0, 90, 0]\n[[key]]\nframe = 0\n[key.set]\ngun_slide = 0.1";
-    let carried = aviato_core::carry::carry(text, &small, &large).unwrap();
+    let carried = animwright_core::carry::carry(text, &small, &large).unwrap();
     assert!(carried.contains("gun_slide = 0.2") && carried.contains("body_turn = [0, 90, 0]"), "{carried}");
     assert!(carried.contains("body = [0.0, 2.0, 0.0]"), "{carried}");
+}
+
+/// Two boxes on one skin, two units apart, with or without a strip of skin from one to the other.
+fn two_boxes(hose: bool) -> Vec<u8> {
+    let mut vertices: Vec<([f32; 3], [f32; 2])> = Vec::new();
+    let mut indices: Vec<u32> = Vec::new();
+    for (center, half, weights) in [(0.0, 0.5, [1.0, 0.0]), (2.0, 0.3, [0.0, 1.0])] {
+        let first = vertices.len() as u32;
+        let side = |i: u32, bit: u32| if i >> bit & 1 == 1 { half } else { -half };
+        vertices.extend((0..8).map(|i| ([center + side(i, 0), side(i, 1), side(i, 2)], weights)));
+        let faces = [[0, 4, 6, 2], [1, 3, 7, 5], [0, 1, 5, 4], [2, 6, 7, 3], [0, 2, 3, 1], [4, 5, 7, 6]];
+        indices.extend(faces.iter().flat_map(|[a, b, c, d]| [a, b, c, a, c, d]).map(|i| first + i));
+    }
+    if hose {
+        vertices.push(([1.0, 0.0, 0.0], [0.5, 0.5]));
+        indices.extend([1, 8, 16]);
+    }
+    let count = vertices.len();
+    let mut bin: Vec<u8> = Vec::new();
+    bin.extend(vertices.iter().flat_map(|v| v.0).flat_map(f32::to_le_bytes));
+    bin.extend(vertices.iter().flat_map(|_| [0u8, 1, 0, 0]));
+    bin.extend(vertices.iter().flat_map(|v| [v.1[0], v.1[1], 0.0, 0.0]).flat_map(f32::to_le_bytes));
+    bin.extend(indices.iter().flat_map(|i| i.to_le_bytes()));
+    let mut json = format!(
+        r#"{{"asset":{{"version":"2.0"}},"scene":0,"scenes":[{{"nodes":[0,2]}}],
+        "nodes":[{{"name":"Base","children":[1]}},{{"name":"Piston","translation":[2,0,0]}},{{"name":"Skin","mesh":0,"skin":0}}],
+        "skins":[{{"joints":[0,1],"inverseBindMatrices":4}}],
+        "meshes":[{{"primitives":[{{"attributes":{{"POSITION":0,"JOINTS_0":1,"WEIGHTS_0":2}},"indices":3}}]}}],
+        "accessors":[
+        {{"bufferView":0,"componentType":5126,"count":{count},"type":"VEC3","min":[-0.5,-0.5,-0.5],"max":[2.3,0.5,0.5]}},
+        {{"bufferView":1,"componentType":5121,"count":{count},"type":"VEC4"}},
+        {{"bufferView":2,"componentType":5126,"count":{count},"type":"VEC4"}},
+        {{"bufferView":3,"componentType":5125,"count":{},"type":"SCALAR"}},
+        {{"bufferView":4,"componentType":5126,"count":2,"type":"MAT4"}}],"#,
+        indices.len()
+    );
+    for x in [0.0f32, -2.0] {
+        let bind = glam::Mat4::from_translation(glam::Vec3::X * x);
+        bin.extend(bind.to_cols_array().iter().flat_map(|n| n.to_le_bytes()));
+    }
+    let mut views = Vec::new();
+    let mut start = 0;
+    for length in [count * 12, count * 4, count * 16, indices.len() * 4, 128] {
+        views.push(format!(r#"{{"buffer":0,"byteOffset":{start},"byteLength":{length}}}"#));
+        start += length;
+    }
+    json += &format!(r#""bufferViews":[{}],"buffers":[{{"byteLength":{start}}}]}}"#, views.join(","));
+    while json.len() % 4 != 0 {
+        json.push(' ');
+    }
+    let mut out = b"glTF".to_vec();
+    for n in [2, 28 + json.len() + bin.len(), json.len()] {
+        out.extend((n as u32).to_le_bytes());
+    }
+    out.extend(b"JSON");
+    out.extend(json.as_bytes());
+    out.extend((bin.len() as u32).to_le_bytes());
+    out.extend(b"BIN\0");
+    out.extend(bin);
+    out
+}
+
+#[test]
+fn parts_with_common_skin_may_touch() {
+    let text =
+        "kind = 'object'\nmodel = 'x.glb'\n[[part]]\nname = 'piston'\nbones = ['Piston']\nslide = { axis = [1, 0, 0] }";
+    let character: Character = toml::from_str(text).unwrap();
+    let passes = |hose: bool| {
+        let rig = Rig::from_glb(&two_boxes(hose), &character).unwrap();
+        let push = "frames = 9\n[[key]]\nframe = 0\n[key.set]\npiston_slide = 0\n[[key]]\nframe = 9\n[key.set]\npiston_slide = -1.6";
+        play(&rig, push).1.issues().all(|i| i.kind != Kind::Through)
+    };
+    assert!(!passes(false));
+    assert!(passes(true));
 }

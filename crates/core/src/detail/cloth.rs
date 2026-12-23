@@ -505,7 +505,7 @@ impl Cloth {
         let mut whose = None;
         for part in &self.body {
             let placed = &bones[&part.bone];
-            let local = placed.turn.transpose() * (p - placed.position) + part.joint;
+            let local = placed.turn.transpose() * (p - placed.position) / placed.size.max(1e-6) + part.joint;
             let reach = part.radius + self.margin * 3.0;
             if local.distance_squared(part.center) > reach * reach {
                 continue;
@@ -516,7 +516,7 @@ impl Cloth {
                     if far < best[0].0 {
                         whose = Some(part.bone);
                     }
-                    best[3] = (far, (local - *at).dot(*normal), placed.turn * *normal);
+                    best[3] = (far, (local - *at).dot(*normal) * placed.size, placed.turn * *normal);
                     let mut i = 3;
                     while i > 0 && best[i].0 < best[i - 1].0 {
                         best.swap(i, i - 1);
@@ -558,12 +558,17 @@ impl Cloth {
         })
     }
 
+    /// Cloth grows with what it hangs from.
+    fn size(&self, bones: &HashMap<Bone, Placed>) -> f64 {
+        self.held.first().and_then(|h| h.first()).map_or(1.0, |(bone, _)| bones[bone].size)
+    }
+
     fn pinned(&self, rig: &Rig, bones: &HashMap<Bone, Placed>, c: usize, p: DVec3) -> DVec3 {
         self.held[c]
             .iter()
             .map(|(bone, weight)| {
                 let placed = &bones[bone];
-                (placed.position + placed.turn * (p - rig.joints[bone])) * *weight
+                placed.carry(p - rig.joints[bone]) * *weight
             })
             .sum()
     }
@@ -628,6 +633,7 @@ impl Cloth {
             let mut earlier = between(from, to, &needed, 0.0);
             for part in 1..=parts {
                 let bones = between(from, to, &needed, part as f64 / parts as f64);
+                let size = self.size(&bones);
                 let moving = wind[index] + air;
                 let before = now.clone();
                 for (i, (c, r, rest)) in flat.iter().enumerate() {
@@ -659,7 +665,7 @@ impl Cloth {
                 }
                 for _ in 0..ROUNDS {
                     for link in &self.links {
-                        self.pull(link, &flat, &mut now);
+                        self.pull(link, size, &flat, &mut now);
                     }
                     self.push_out(&touches, &flat, &mut now);
                 }
@@ -681,7 +687,8 @@ impl Cloth {
                     for i in 1..flat.len() {
                         if flat[i].1 > 0 {
                             let along = now[i] - now[i - 1];
-                            now[i] = now[i - 1] + along.clamp_length_max(flat[i].2.distance(flat[i - 1].2) * 1.03);
+                            now[i] =
+                                now[i - 1] + along.clamp_length_max(flat[i].2.distance(flat[i - 1].2) * size * 1.03);
                         }
                     }
                 }
@@ -735,7 +742,7 @@ impl Cloth {
         let mut out = Vec::new();
         for (i, part) in self.body.iter().enumerate() {
             let placed = &bones[&part.bone];
-            let middle = placed.position + placed.turn * (part.center - part.joint);
+            let middle = placed.carry(part.center - part.joint);
             let near: Vec<usize> = (0..faces.len())
                 .filter(|f| middle.distance_squared(faces[*f].1) < (part.radius + faces[*f].2).powi(2))
                 .collect();
@@ -748,7 +755,7 @@ impl Cloth {
                 if normal.dot((*point - part.center).reject_from_normalized(along).normalize_or_zero()) < 0.2 {
                     continue;
                 }
-                let from = placed.position + placed.turn * (*point - part.joint);
+                let from = placed.carry(*point - part.joint);
                 let way = placed.turn * *normal;
                 for f in &near {
                     let (corners, center, round) = &faces[*f];
@@ -769,7 +776,7 @@ impl Cloth {
         let vertex = &rig.mesh.vertices[i];
         let part = |(bone, weight): &(Bone, f64)| {
             let placed = &bones[bone];
-            (placed.position + placed.turn * (vertex.position - rig.joints[bone])) * *weight
+            placed.carry(vertex.position - rig.joints[bone]) * *weight
         };
         vertex.weights.iter().map(part).sum()
     }
@@ -811,11 +818,13 @@ impl Cloth {
         }
         moves.iter().for_each(|(i, by)| points[*i] += *by);
         // Not at the price of a stretched cloth.
+        let size = self.size(&frame.bones);
         let mut at = 0;
         for line in &self.points {
             for r in 1..line.len() {
                 let along = points[at + r] - points[at + r - 1];
-                points[at + r] = points[at + r - 1] + along.clamp_length_max(line[r].distance(line[r - 1]) * 1.12);
+                points[at + r] =
+                    points[at + r - 1] + along.clamp_length_max(line[r].distance(line[r - 1]) * size * 1.12);
             }
             at += line.len();
         }
@@ -841,7 +850,7 @@ impl Cloth {
 
     fn steps(&self, from: &HashMap<Bone, Placed>, to: &HashMap<Bone, Placed>) -> usize {
         let fastest = self.body.iter().map(|part| {
-            let far = |placed: &Placed| placed.position + placed.turn * (part.center - part.joint);
+            let far = |placed: &Placed| placed.carry(part.center - part.joint);
             far(&from[&part.bone]).distance(far(&to[&part.bone]))
         });
         let steps = fastest.fold(0.0, f64::max) / self.margin.max(1e-6);
@@ -861,15 +870,16 @@ impl Cloth {
         now.iter_mut().zip(flat).filter(|(_, f)| f.1 > 0).for_each(|(p, _)| p.z = p.z.max(self.margin));
     }
 
-    fn pull(&self, link: &Link, flat: &[(usize, usize, DVec3)], now: &mut [DVec3]) {
+    fn pull(&self, link: &Link, size: f64, flat: &[(usize, usize, DVec3)], now: &mut [DVec3]) {
         let along = now[link.b] - now[link.a];
         let length = along.length();
-        if length < 1e-9 || (link.slack && length < link.length) {
+        let wanted = link.length * size;
+        if length < 1e-9 || (link.slack && length < wanted) {
             return;
         }
         let (a, b) = (f64::from(flat[link.a].1 > 0), f64::from(flat[link.b].1 > 0));
         if a + b > 0.0 {
-            let by = along * ((length - link.length) / length * link.firm / (a + b));
+            let by = along * ((length - wanted) / length * link.firm / (a + b));
             now[link.a] += by * a;
             now[link.b] -= by * b;
         }
@@ -884,6 +894,7 @@ impl Cloth {
             at += line.len();
         }
         let count = self.chains.len();
+        let size = self.size(&frame.bones);
         for (c, chain) in self.chains.iter().enumerate() {
             let left = if c > 0 {
                 c - 1
@@ -923,7 +934,7 @@ impl Cloth {
                     let trust = 0.35 + 0.45 * (1.0 - aside.dot(steady));
                     basis(along, aside * clear + steady * trust) * basis(along_rest, aside_rest).transpose()
                 };
-                frame.bones.insert(*bone, Placed { position: points[here], turn, size: 1.0 });
+                frame.bones.insert(*bone, Placed { position: points[here], turn, size });
             }
         }
     }
@@ -967,7 +978,8 @@ impl Cloth {
             .map(|f| {
                 let each = self.chains.iter().zip(&self.points).flat_map(|(chain, rest)| {
                     chain.windows(2).zip(rest.windows(2)).map(|(b, p)| {
-                        f.bones[&b[0]].position.distance(f.bones[&b[1]].position) / p[0].distance(p[1]).max(1e-9) - 1.0
+                        let long = p[0].distance(p[1]) * f.bones[&b[0]].size;
+                        f.bones[&b[0]].position.distance(f.bones[&b[1]].position) / long.max(1e-9) - 1.0
                     })
                 });
                 each.fold(0.0, f64::max)

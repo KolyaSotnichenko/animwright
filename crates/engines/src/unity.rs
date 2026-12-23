@@ -20,18 +20,18 @@ pub fn project(folder: &Path) -> Result<PathBuf> {
 }
 
 pub fn prepare(home: &Path) -> Result<()> {
-    let scripts = home.join("Assets/Aviato");
+    let scripts = home.join("Assets/Animwright");
     let editor = scripts.join("Editor");
     fs::create_dir_all(&editor).with_context(|| format!("cannot create {}", editor.display()))?;
-    write(&scripts, "AviatoEvents.cs", include_bytes!("unity/AviatoEvents.cs"))?;
-    write(&editor, "AviatoImport.cs", include_bytes!("unity/AviatoImport.cs"))
+    write(&scripts, "AnimwrightEvents.cs", include_bytes!("unity/AnimwrightEvents.cs"))?;
+    write(&editor, "AnimwrightImport.cs", include_bytes!("unity/AnimwrightImport.cs"))
 }
 
 pub fn next(model: &str) -> String {
     let made = Path::new(model).with_extension("prefab");
     format!(
         "Unity builds {} by itself when its window is next in front. It needs the package com.unity.cloud.gltfast and offers to add it. \
-The prefab has an Animator with a state for each clip, and AviatoEvents, whose `onEvent` tells of strikes and steps. This import has not been tried in a running Unity editor yet, so read `imported` afterwards.",
+The prefab has an Animator with a state for each clip, and AnimwrightEvents, whose `onEvent` tells of strikes and steps. This import has not been tried in a running Unity editor yet, so read `imported` afterwards.",
         made.display()
     )
 }

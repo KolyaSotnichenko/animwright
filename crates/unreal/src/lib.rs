@@ -1,29 +1,29 @@
 //! Hands clips over to Unreal Engine.
 //!
-//! `export` writes a folder: the character and each clip as GLB, `aviato.json` with everything
+//! `export` writes a folder: the character and each clip as GLB, `animwright.json` with everything
 //! that a GLB cannot say (strikes, steps, montages), and a script that imports it all. The script
 //! measures what Unreal made of it and leaves `imported.json`, which `imported` reads.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use animwright_engines::shared::{MANIFEST, gather, list, write};
 use anyhow::{Context, Result, bail};
-use aviato_engines::shared::{MANIFEST, gather, list, write};
 use glam::DVec3;
 use serde::Serialize;
 
-pub use aviato_engines::shared::{Event, Imported, ImportedClip, Item, imported};
+pub use animwright_engines::shared::{Event, Imported, ImportedClip, Item, imported};
 
 mod sprites;
 
 pub use sprites::{SPRITE_SCRIPT_NAME, add_sprite_import, imported_sprites};
 
-const SCRIPT: &str = include_str!("aviato_import.py");
-pub const SCRIPT_NAME: &str = "aviato_import.py";
+const SCRIPT: &str = include_str!("animwright_import.py");
+pub const SCRIPT_NAME: &str = "animwright_import.py";
 
 #[derive(Debug, Clone)]
 pub struct Options {
-    /// Unreal folder for the assets, such as `/Game/Aviato/Knight`. Named after the model if not given.
+    /// Unreal folder for the assets, such as `/Game/Animwright/Knight`. Named after the model if not given.
     pub to: Option<String>,
     /// Skeleton that is already in the Unreal project. Then only animations are imported.
     pub skeleton: Option<String>,
@@ -65,11 +65,11 @@ pub struct Exported {
 
 /// Writes the folder. Without `clips` it takes every clip beside the character.
 pub fn export(character_file: &Path, clips: &[PathBuf], out: &Path, options: &Options) -> Result<Exported> {
-    let shared = aviato_engines::Options { root_motion: options.root_motion, drafts: options.drafts };
+    let shared = animwright_engines::Options { root_motion: options.root_motion, drafts: options.drafts };
     let cast = gather(character_file, clips, &shared, |name| format!("A_{name}.glb"), unreal_place)?;
     let to = match &options.to {
         Some(to) => unreal_path(to)?,
-        None => format!("/Game/Aviato/{}", cast.name),
+        None => format!("/Game/Animwright/{}", cast.name),
     };
     let skeleton = options.skeleton.as_deref().map(unreal_path).transpose()?;
 
@@ -83,7 +83,7 @@ pub fn export(character_file: &Path, clips: &[PathBuf], out: &Path, options: &Op
     let model = format!("SK_{name}.glb");
     write(out, &model, &exporter.character())?;
     let manifest = Manifest {
-        id: aviato_project::now(),
+        id: animwright_project::now(),
         to: to.clone(),
         character: name,
         model,

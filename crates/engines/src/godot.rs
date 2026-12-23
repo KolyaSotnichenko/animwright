@@ -7,8 +7,8 @@ use anyhow::{Context, Result, bail};
 
 use crate::shared::{Item, write};
 
-const IMPORT: &str = "aviato_import.gd";
-const EVENTS: &str = "aviato_events.gd";
+const IMPORT: &str = "animwright_import.gd";
+const EVENTS: &str = "animwright_events.gd";
 
 /// The Godot project that holds the folder.
 pub fn project(folder: &Path) -> Result<PathBuf> {
@@ -22,8 +22,8 @@ pub fn project(folder: &Path) -> Result<PathBuf> {
 }
 
 pub fn prepare(home: &Path, folder: &Path, model: &str, clips: &[Item]) -> Result<()> {
-    write(folder, IMPORT, include_bytes!("godot/aviato_import.gd"))?;
-    write(folder, EVENTS, include_bytes!("godot/aviato_events.gd"))?;
+    write(folder, IMPORT, include_bytes!("godot/animwright_import.gd"))?;
+    write(folder, EVENTS, include_bytes!("godot/animwright_events.gd"))?;
     let place = resource(home, &folder.join(IMPORT))?;
     let settings = [
         // Godot reads the animation anew at this rate.
@@ -85,7 +85,7 @@ fn rate(all: impl Iterator<Item = f64> + Clone) -> u32 {
 pub fn next(model: &str, root: Option<&str>) -> String {
     let mut out = format!(
         "Godot imports {model} by itself when its window is next in front (or with `godot --headless --import`). \
-Its scene has an AnimationPlayer with the clips, and a node AviatoEvents whose signal `event(name, clip)` tells of strikes and steps."
+Its scene has an AnimationPlayer with the clips, and a node AnimwrightEvents whose signal `event(name, clip)` tells of strikes and steps."
     );
     if let Some(root) = root {
         out += &format!(

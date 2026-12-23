@@ -4,8 +4,8 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use aviato_core::vary::difference;
-use aviato_core::{Bone, Character, Clip, Rig, Search, check, search, solve};
+use animwright_core::vary::difference;
+use animwright_core::{Bone, Character, Clip, Rig, Search, check, search, solve};
 use glam::DVec3;
 
 fn example(file: &str) -> PathBuf {
@@ -16,7 +16,7 @@ fn knight() -> Rig {
     Character::load(&example("character.toml")).unwrap().1
 }
 
-fn read(text: &str) -> aviato_core::Result<Clip> {
+fn read(text: &str) -> animwright_core::Result<Clip> {
     let clip = Clip::parse(text)?;
     clip.fits(&knight()).map(|()| clip)
 }
@@ -168,7 +168,7 @@ fn a_foot_can_strike_and_a_weak_kick_is_found() {
              [[key]]\nframe = 0\npose = 'stand'\n[[key]]\nframe = 6\npose = 'lift'\n[[key]]\nframe = 10\npose = 'lift'\n\
              [[key]]\nframe = 13\npose = 'kick'\n[[key]]\nframe = 24\npose = 'stand'"
         ))?;
-        Ok::<_, aviato_core::Error>(check(&clip, &rig, &solve(&clip, &rig)))
+        Ok::<_, animwright_core::Error>(check(&clip, &rig, &solve(&clip, &rig)))
     };
     let strong = kick(0.4, "foot_r").unwrap();
     assert!(strong.passed(), "{:?}", strong.issues().collect::<Vec<_>>());

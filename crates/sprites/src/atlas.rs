@@ -105,7 +105,7 @@ impl Atlas {
     }
 
     /// The data beside the picture. `frames` is as in TexturePacker's "hash" files, which many
-    /// engines read; `animations` and `meta.aviato` say the rest.
+    /// engines read; `animations` and `meta.animwright` say the rest.
     pub fn data(&self, image: &str) -> Result<Value> {
         let (places, [width, height]) = self.layout()?;
         let [w, h] = self.cell;
@@ -145,13 +145,13 @@ impl Atlas {
             "frames": frames,
             "animations": animations,
             "meta": {
-                "app": "https://github.com/KolyaSotnichenko/aviato",
+                "app": "https://github.com/KolyaSotnichenko/animwright",
                 "version": env!("CARGO_PKG_VERSION"),
                 "image": image,
                 "format": "RGBA8888",
                 "size": { "w": width, "h": height },
                 "scale": "1",
-                "aviato": { "clip": self.name, "pixels_per_unit": self.pixels_per_unit, "pixel": self.pixel },
+                "animwright": { "clip": self.name, "pixels_per_unit": self.pixels_per_unit, "pixel": self.pixel },
             },
         }))
     }

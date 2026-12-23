@@ -1,7 +1,7 @@
 //! Prints which bones the engine finds in models that have no `character.toml` yet:
-//! `cargo run -p aviato-core --example bones -- model.glb...`
+//! `cargo run -p animwright-core --example bones -- model.glb...`
 
-use aviato_core::{Character, Rig};
+use animwright_core::{Character, Rig};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     for path in std::env::args().skip(1) {

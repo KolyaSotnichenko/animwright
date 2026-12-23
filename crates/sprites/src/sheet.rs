@@ -1,6 +1,6 @@
 //! Pictures for the agent.
 
-use aviato_view::paint::{Color, LETTER, block, line, text};
+use animwright_view::paint::{Color, LETTER, block, line, text};
 use glam::DVec2;
 use image::{Rgb, RgbImage, RgbaImage};
 

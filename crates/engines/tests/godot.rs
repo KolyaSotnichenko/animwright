@@ -4,7 +4,7 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
-use aviato_engines::{Engine, Options, export, export_sprites, result};
+use animwright_engines::{Engine, Options, export, export_sprites, result};
 use serde_json::json;
 
 fn godot(program: &str, project: &Path, args: &[&str]) -> String {
@@ -13,7 +13,7 @@ fn godot(program: &str, project: &Path, args: &[&str]) -> String {
 }
 
 #[test]
-fn godot_plays_what_aviato_made() {
+fn godot_plays_what_animwright_made() {
     let Ok(program) = std::env::var("GODOT") else {
         eprintln!("skipped: set GODOT to the path of Godot 4");
         return;
@@ -38,7 +38,7 @@ fn godot_plays_what_aviato_made() {
             "frames": {"a": frame(0), "b": frame(1)},
             "animations": [{"name": name, "loop": looped, "frames": ["a", "b"],
                 "hit": (!looped).then_some(1), "steps": {"foot_l": [1]}}],
-            "meta": {"image": format!("{name}.png"), "aviato": {"pixel": true}},
+            "meta": {"image": format!("{name}.png"), "animwright": {"pixel": true}},
         });
         fs::write(sprites.join(format!("{name}.json")), sheet.to_string()).unwrap();
     }

@@ -1,7 +1,7 @@
 //! Single frames without ground or background, for sprites.
 
-use aviato_core::Bone;
-use aviato_core::solve::Frame;
+use animwright_core::Bone;
+use animwright_core::solve::Frame;
 use glam::{DMat3, DVec3};
 use image::{Rgba, RgbaImage};
 

@@ -5,14 +5,14 @@ use std::fmt::Write;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use animwright_core::export::{Exporter, travel};
+use animwright_core::{Character, Clip, Motion, Report, Rig, check, solve};
+use animwright_project::Project;
 use anyhow::{Context, Result, bail};
-use aviato_core::export::{Exporter, travel};
-use aviato_core::{Character, Clip, Motion, Report, Rig, check, solve};
-use aviato_project::Project;
 use glam::DVec3;
 use serde::{Deserialize, Serialize};
 
-pub const MANIFEST: &str = "aviato.json";
+pub const MANIFEST: &str = "animwright.json";
 pub const RESULT: &str = "imported.json";
 
 #[derive(Debug, Clone)]
@@ -278,7 +278,7 @@ pub struct ImportedClip {
     pub asset: Option<String>,
     #[serde(default)]
     pub montage: Option<String>,
-    /// Largest distance between a joint in the engine and in Aviato, in centimetres.
+    /// Largest distance between a joint in the engine and in Animwright, in centimetres.
     #[serde(default)]
     pub off_by: Option<f64>,
     #[serde(default)]

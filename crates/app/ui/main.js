@@ -628,7 +628,7 @@ async function openWith(command, input) {
 function first() {
   const place = h('div', { cls: 'agents' });
   agentPanel(place).catch((error) => toast(String(error.text ?? error), true));
-  const logo = h('div', { cls: 'logo' }, 'Aviato');
+  const logo = h('div', { cls: 'logo' }, 'Animwright');
   const some = S.recent.length > 0;
   fill($('first'),
     some && h('aside', { cls: 'recent', 'aria-label': t('Recent') }, logo, h('h2', {}, t('Recent')), S.recent.map((r) =>

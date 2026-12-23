@@ -1,5 +1,5 @@
 [package]
-name = "aviato-app"
+name = "animwright-app"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -9,15 +9,15 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 anyhow.workspace = true
-aviato-autorig = { path = "../autorig" }
-aviato-cli = { path = "../cli" }
-aviato-agents = { path = "../agents" }
-aviato-core = { path = "../core" }
-aviato-engines = { path = "../engines" }
-aviato-project = { path = "../project" }
-aviato-sprites = { path = "../sprites" }
-aviato-unreal = { path = "../unreal" }
-aviato-view = { path = "../view" }
+animwright-autorig = { path = "../autorig" }
+animwright-cli = { path = "../cli" }
+animwright-agents = { path = "../agents" }
+animwright-core = { path = "../core" }
+animwright-engines = { path = "../engines" }
+animwright-project = { path = "../project" }
+animwright-sprites = { path = "../sprites" }
+animwright-unreal = { path = "../unreal" }
+animwright-view = { path = "../view" }
 base64 = "0.22"
 glam.workspace = true
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }

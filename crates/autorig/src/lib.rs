@@ -2,7 +2,7 @@
 //!
 //! The joints are marked in a text file beside the model, by the agent or by
 //! the person. From it this crate places them in 3D, binds the skin and writes
-//! an ordinary skinned GLB, which the rest of Aviato reads like any other.
+//! an ordinary skinned GLB, which the rest of Animwright reads like any other.
 
 mod bind;
 mod draw;

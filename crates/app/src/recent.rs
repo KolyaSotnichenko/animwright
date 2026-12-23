@@ -2,8 +2,8 @@
 
 use std::path::{Path, PathBuf};
 
+use animwright_project::{CHARACTER, Project};
 use anyhow::Result;
-use aviato_project::{CHARACTER, Project};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 

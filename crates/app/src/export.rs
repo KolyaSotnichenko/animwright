@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::Result;
-use aviato_engines::{Engine, Item};
+use animwright_engines::{Engine, Item};
 use serde_json::{Value, json};
 
 /// The folder inside `picked` that the character goes to. A person picks the project of the game,
@@ -15,8 +15,8 @@ pub fn place(engine: &str, picked: &Path, name: &str) -> PathBuf {
         _ => return picked.to_owned(),
     };
     match (engine, whole_project) {
-        ("unity", true) => picked.join("Assets/Aviato").join(name),
-        ("godot", true) => picked.join("aviato").join(name),
+        ("unity", true) => picked.join("Assets/Animwright").join(name),
+        ("godot", true) => picked.join("animwright").join(name),
         _ => picked.to_owned(),
     }
 }
@@ -30,15 +30,15 @@ pub fn export(engine: &str, character: &Path, folder: &Path, root_motion: bool, 
         json!({ "clips": clips, "skipped": skipped })
     };
     let mut out = if engine == "unreal" {
-        let options = aviato_unreal::Options { root_motion, drafts, ..Default::default() };
-        let done = aviato_unreal::export(character, &[], folder, &options)?;
+        let options = animwright_unreal::Options { root_motion, drafts, ..Default::default() };
+        let done = animwright_unreal::export(character, &[], folder, &options)?;
         let mut out = told(&done.clips, &done.skipped);
         out["to"] = json!(done.to);
-        out["file"] = json!(done.folder.join(aviato_unreal::SCRIPT_NAME));
+        out["file"] = json!(done.folder.join(animwright_unreal::SCRIPT_NAME));
         out
     } else {
-        let options = aviato_engines::Options { root_motion, drafts };
-        let done = aviato_engines::export(Engine::named(engine)?, character, &[], folder, &options)?;
+        let options = animwright_engines::Options { root_motion, drafts };
+        let done = animwright_engines::export(Engine::named(engine)?, character, &[], folder, &options)?;
         let mut out = told(&done.clips, &done.skipped);
         out["file"] = json!(done.model);
         out
@@ -58,10 +58,10 @@ mod tests {
         let root = game.path();
         assert_eq!(place("godot", root, "Knight"), root);
         fs::write(root.join("project.godot"), "").unwrap();
-        assert_eq!(place("godot", root, "Knight"), root.join("aviato/Knight"));
+        assert_eq!(place("godot", root, "Knight"), root.join("animwright/Knight"));
         fs::create_dir_all(root.join("ProjectSettings")).unwrap();
         fs::create_dir_all(root.join("Assets/Heroes")).unwrap();
-        assert_eq!(place("unity", root, "Knight"), root.join("Assets/Aviato/Knight"));
+        assert_eq!(place("unity", root, "Knight"), root.join("Assets/Animwright/Knight"));
         assert_eq!(place("unity", &root.join("Assets/Heroes"), "Knight"), root.join("Assets/Heroes"));
         assert_eq!(place("glb", root, "Knight"), root);
     }

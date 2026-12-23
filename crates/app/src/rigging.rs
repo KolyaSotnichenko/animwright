@@ -2,8 +2,8 @@
 
 use std::path::{Path, PathBuf};
 
+use animwright_autorig::{AutoRig, Bound, Facing, Kind, Painter};
 use anyhow::{Context, Result};
-use aviato_autorig::{AutoRig, Bound, Facing, Kind, Painter};
 use serde_json::{Value, json};
 
 use crate::session::jpeg;
@@ -43,7 +43,7 @@ impl Rigging {
     /// Places are left, forward and up in percent of the height.
     pub fn joints(&self) -> Result<Value> {
         let marks = self.rig.marks()?;
-        let joint = |m: &aviato_autorig::Mark| {
+        let joint = |m: &animwright_autorig::Mark| {
             json!({
                 "name": m.name,
                 "parent": m.parent,

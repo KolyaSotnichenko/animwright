@@ -3,48 +3,52 @@
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
 
+use animwright_core::object::Plan;
+use animwright_core::own::Player;
+use animwright_core::{Character, Clip, Motion, Report, Rig, check, search, solve};
+use animwright_project::VariantFile;
+use animwright_sprites::parts::is_puppet;
+use animwright_sprites::{Atlas, Job, Puppet, PuppetClip, PuppetReport, Settings, align, bake, cut};
+use animwright_view::{Renderer, View, Zoom, closeup, overview, variants, zoomed};
 use anyhow::{Context, Result, bail};
-use aviato_core::object::Plan;
-use aviato_core::own::Player;
-use aviato_core::{Character, Clip, Motion, Report, Rig, check, search, solve};
-use aviato_project::VariantFile;
-use aviato_sprites::parts::is_puppet;
-use aviato_sprites::{Atlas, Job, Puppet, PuppetClip, PuppetReport, Settings, align, bake, cut};
-use aviato_view::{Renderer, View, Zoom, closeup, overview, variants, zoomed};
 use glam::DVec3;
 use image::RgbImage;
 use serde_json::{Value, json};
 
-const SKILL: &str = include_str!("../../../skills/aviato/SKILL.md");
+const SKILL: &str = include_str!("../../../skills/animwright/SKILL.md");
 
-pub const NOT_IMPORTED: &str = "the engine has not imported this export yet. Unreal: run the aviato_*.py script of the folder there. Godot and Unity: open the project, they do it by themselves. Godot needs nothing for sprites, and has nothing to report about them";
+pub const NOT_IMPORTED: &str = "the engine has not imported this export yet. Unreal: run the animwright_*.py script of the folder there. Godot and Unity: open the project, they do it by themselves. Godot needs nothing for sprites, and has nothing to report about them";
 
 /// Whether all is well in what an engine made of an export, and what was found.
 pub fn imported(folder: &Path) -> Result<Option<(bool, String)>> {
-    if aviato_engines::is_ours(folder) { aviato_engines::result(folder) } else { aviato_unreal::result(folder) }
+    if animwright_engines::is_ours(folder) {
+        animwright_engines::result(folder)
+    } else {
+        animwright_unreal::result(folder)
+    }
 }
 
 /// Prepares a folder of sprite sheets for Unreal and says what to do next.
 pub fn unreal_sprites(folder: &Path, to: Option<&str>) -> Result<String> {
-    let (script, sheets) = aviato_unreal::add_sprite_import(folder, to)?;
+    let (script, sheets) = animwright_unreal::add_sprite_import(folder, to)?;
     let sheets = sheets.join(", ");
     Ok(format!("sheets: {sheets}\nIn Unreal, run {} (Tools > Execute Python Script).", script.display()))
 }
 
 /// The files that the skill refers to, for agents that cannot open them.
 const TOPICS: [(&str, &str); 12] = [
-    ("moves", include_str!("../../../skills/aviato/references/moves.md")),
-    ("creatures", include_str!("../../../skills/aviato/references/creatures.md")),
-    ("objects", include_str!("../../../skills/aviato/references/objects.md")),
-    ("details", include_str!("../../../skills/aviato/references/details.md")),
-    ("autorig", include_str!("../../../skills/aviato/references/autorig.md")),
-    ("unreal", include_str!("../../../skills/aviato/references/unreal.md")),
-    ("godot", include_str!("../../../skills/aviato/references/godot.md")),
-    ("unity", include_str!("../../../skills/aviato/references/unity.md")),
-    ("glb", include_str!("../../../skills/aviato/references/glb.md")),
-    ("sprites", include_str!("../../../skills/aviato/references/sprites.md")),
-    ("parts", include_str!("../../../skills/aviato/references/parts.md")),
-    ("align", include_str!("../../../skills/aviato/references/align.md")),
+    ("moves", include_str!("../../../skills/animwright/references/moves.md")),
+    ("creatures", include_str!("../../../skills/animwright/references/creatures.md")),
+    ("objects", include_str!("../../../skills/animwright/references/objects.md")),
+    ("details", include_str!("../../../skills/animwright/references/details.md")),
+    ("autorig", include_str!("../../../skills/animwright/references/autorig.md")),
+    ("unreal", include_str!("../../../skills/animwright/references/unreal.md")),
+    ("godot", include_str!("../../../skills/animwright/references/godot.md")),
+    ("unity", include_str!("../../../skills/animwright/references/unity.md")),
+    ("glb", include_str!("../../../skills/animwright/references/glb.md")),
+    ("sprites", include_str!("../../../skills/animwright/references/sprites.md")),
+    ("parts", include_str!("../../../skills/animwright/references/parts.md")),
+    ("align", include_str!("../../../skills/animwright/references/align.md")),
 ];
 
 /// The agent instructions, or one topic of them, without the header that skill files need.

@@ -1,6 +1,6 @@
-use aviato_core::check::{strike_path, strike_speeds};
-use aviato_core::vary::Variant;
-use aviato_core::{Clip, Motion, Report, Rig};
+use animwright_core::check::{strike_path, strike_speeds};
+use animwright_core::vary::Variant;
+use animwright_core::{Clip, Motion, Report, Rig};
 use image::{GenericImage, Rgb, RgbImage};
 use rayon::prelude::*;
 
