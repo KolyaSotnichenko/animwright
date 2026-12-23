@@ -158,7 +158,8 @@ async fn examine(model: PathBuf, character: Character) -> Answer<Value> {
     answer(adopt::examine(&model, &character))
 }
 
-/// Makes a folder with the model in it, and opens it.
+/// Makes a folder with the model in it, and opens it. With `carry` the clips of the open character
+/// go along. Returns the names of those that this body cannot do.
 #[tauri::command]
 async fn adopt_model(
     app: AppHandle,
@@ -166,8 +167,14 @@ async fn adopt_model(
     model: PathBuf,
     name: String,
     character: Character,
-) -> Answer<()> {
-    answer(adopt::create(&folder, &model, &name, character).and_then(|()| open(&app, &folder)))
+    carry: bool,
+) -> Answer<Vec<String>> {
+    let from = if carry { Some(app.state::<App>().with(|s| Ok(s.project.clone()))?) } else { None };
+    answer(adopt::create(&folder, &model, &name, character).and_then(|()| {
+        let left = from.map_or(Ok(Vec::new()), |from| adopt::carry(&from, &folder))?;
+        open(&app, &folder)?;
+        Ok(left)
+    }))
 }
 
 /// The open character: where its model is and what its file says.

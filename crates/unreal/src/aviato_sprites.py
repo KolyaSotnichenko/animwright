@@ -2,7 +2,7 @@
 
 Run it in the editor with Tools > Execute Python Script. Each .png with its .json becomes a
 texture, its sprites, and one flipbook for each direction. Running it again updates them.
-A flipbook has no notifies, so the frames of strikes and steps are kept in its metadata.
+A flipbook has no notifies, so the times of strikes and steps are kept in its metadata, in seconds.
 """
 
 import json
@@ -58,7 +58,11 @@ def make_sprite(name, to, texture, cell, scale, material):
     sprite = make("S_" + name, to, unreal.PaperSprite, unreal.PaperSpriteFactory())
     corner = unreal.Vector2D(box["x"], box["y"])
     size = unreal.Vector2D(box["w"], box["h"])
+    # The whole cell. Unreal would crop each sprite to its visible pixels.
+    geometry = sprite.get_editor_property("render_geometry")
+    geometry.set_editor_property("geometry_type", unreal.SpritePolygonMode.SOURCE_BOUNDING_BOX)
     for key, value in [
+        ("render_geometry", geometry),
         ("source_texture", texture),
         ("source_uv", corner),
         ("source_dimension", size),
@@ -96,11 +100,14 @@ def make_flipbook(animation, cells, sprites, to, material):
     book.set_editor_property("key_frames", keys)
     book.set_editor_property("default_material", material)
 
+    def start(index):
+        return "%.4f" % (sum(cells[f]["duration"] for f in animation["frames"][:index]) / 1000.0)
+
     tags = {"Loop": str(bool(animation["loop"])).lower()}
     if animation.get("hit") is not None:
-        tags["Hit"] = str(animation["hit"])
+        tags["Hit"] = start(animation["hit"])
     for foot, frames in (animation.get("steps") or {}).items():
-        tags["Step_" + foot.split("_", 1)[-1].upper()] = ",".join(str(f) for f in frames)
+        tags["Step_" + foot.split("_", 1)[-1].upper()] = ",".join(start(f) for f in frames)
     for key, value in tags.items():
         assets.set_metadata_tag(book, "Aviato." + key, value)
     return book

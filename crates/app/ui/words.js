@@ -52,6 +52,9 @@ export function ago(milliseconds) {
 
 /** What a version is, for the list. */
 export function about(version) {
-  if (version.by === 'person') return version.note.startsWith('#') ? `Варіант ${version.note.slice(1)}` : `Повернуто ${version.note}`;
+  if (version.by === 'person') {
+    const { note } = version;
+    return note.startsWith('#') ? `Варіант ${note.slice(1)}` : note.startsWith('<') ? `Перенесено з «${note.slice(1)}»` : `Повернуто ${note}`;
+  }
   return version.note || 'Без пояснення';
 }
