@@ -13,17 +13,36 @@ use rmcp::service::RequestContext;
 use rmcp::{RoleServer, ServerHandler, ServiceExt, schemars, tool, tool_handler, tool_router};
 use serde::Deserialize;
 
-use crate::work;
+use crate::{body, work};
 
 const INSTRUCTIONS: &str = "Aviato turns poses written in a TOML file into a game animation. \
 Edit the clip file yourself, then call `look` after every change: it returns pictures of the motion and its problems. \
 Call `guide` before writing or changing a clip, and `feedback` to read what the person wants. \
+A model without a skeleton needs `joints` and `bind` first. \
 The person may be watching in the Aviato window, so say in `note` what you saw and changed. Paths may be relative to the folder the server was started in.";
 
 #[derive(Deserialize, schemars::JsonSchema)]
 struct RigInput {
     /// Path to the character.toml beside the model.
     character: PathBuf,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct JointsInput {
+    /// Path to a GLB without a skeleton, or to its .rig.toml.
+    model: PathBuf,
+    /// "biped", the default, or "creature" for any other body. Only for the first call on a model.
+    kind: Option<String>,
+    /// Replace all joints of a two-legged body with a new guess, for example after changing `facing`.
+    guess: Option<bool>,
+    /// Name of a joint to look at closely.
+    near: Option<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct BindInput {
+    /// Path to the .rig.toml that `joints` made.
+    rig: PathBuf,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -133,6 +152,26 @@ impl Server {
     #[tool(description = "Show the bones and sizes of a character.", annotations(read_only_hint = true))]
     async fn rig(&self, Parameters(input): Parameters<RigInput>) -> CallToolResult {
         run(move || Ok(vec![ContentBlock::text(work::Figure::load(&input.character)?.describe())])).await
+    }
+
+    #[tool(
+        description = "See a model that has no skeleton, from the front and the side, with rulers and its joints. The first call writes a .rig.toml beside it, with guessed joints for a two-legged body. Correct the joints in that file and call it again.",
+        annotations(read_only_hint = false, destructive_hint = false)
+    )]
+    async fn joints(&self, Parameters(input): Parameters<JointsInput>) -> CallToolResult {
+        run(move || {
+            let kind = body::kind(input.kind.as_deref())?;
+            shown(body::joints(&input.model, kind, input.guess.unwrap_or(false), input.near.as_deref())?)
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Give the model the skeleton marked in its .rig.toml. It writes a new GLB, leaves the original alone, and shows the result in test poses with the places where the skin tears.",
+        annotations(read_only_hint = false, destructive_hint = false)
+    )]
+    async fn bind(&self, Parameters(input): Parameters<BindInput>) -> CallToolResult {
+        run(move || shown(body::bind(&input.rig)?)).await
     }
 
     #[tool(
@@ -383,6 +422,10 @@ async fn run(work: impl FnOnce() -> Result<Vec<ContentBlock>> + Send + 'static) 
         Ok(Err(error)) => CallToolResult::error(vec![ContentBlock::text(format!("{error:#}"))]),
         Err(error) => CallToolResult::error(vec![ContentBlock::text(format!("Aviato failed: {error}"))]),
     }
+}
+
+fn shown(result: body::Picture) -> Result<Vec<ContentBlock>> {
+    Ok(vec![picture(&result.image)?, ContentBlock::text(result.text)])
 }
 
 fn picture(sheet: &image::RgbImage) -> Result<ContentBlock> {

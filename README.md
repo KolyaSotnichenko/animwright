@@ -20,6 +20,15 @@ Try variants. The clip's `[[vary]]` sections say what may change and how much. B
 cargo run --release -- vary examples/knight/character.toml examples/knight/attack.toml variants
 ```
 
+## A model without a skeleton
+
+```
+cargo run --release -- joints hero.glb joints.png
+cargo run --release -- bind hero.rig.toml poses.png
+```
+
+`joints` guesses the joints of a two-legged model, writes them to `hero.rig.toml` and draws them over the model with rulers. The agent or a person corrects the text. `bind` writes `hero-rigged.glb`, with bones named as in Unreal's mannequin, and a `character.toml`, and draws the model in test poses. With `--kind creature` the agent marks the joints of any other body itself. It runs on the processor and needs no neural network.
+
 ## Sprites and 2D characters
 
 Turn a clip into sprites from 8 directions. It writes `attack.png` and `attack.json`, which has the places, durations and pivots of the frames in TexturePacker's format, with the hit and the steps beside them:
@@ -53,7 +62,7 @@ codex mcp add aviato -- "$HOME/.cargo/bin/aviato" mcp
 
 On Windows the program is `%USERPROFILE%\.cargo\bin\aviato.exe`. The full path matters: some installations of Rust, such as Homebrew's, do not add that folder to `PATH`, and then the agent cannot start `aviato` by name.
 
-The agent gets ten tools: `guide`, `rig`, `look`, `check`, `vary`, `sprites`, `align`, `cut`, `feedback` and `close_mark`. `look`, `vary`, `sprites` and `align` return pictures in the answer. `skills/aviato` holds the same guide as a skill, for agents that work through the command line; `aviato guide` prints it.
+The agent gets twelve tools: `guide`, `rig`, `joints`, `bind`, `look`, `check`, `vary`, `sprites`, `align`, `cut`, `feedback` and `close_mark`. `joints`, `bind`, `look`, `vary`, `sprites` and `align` return pictures in the answer. `skills/aviato` holds the same guide as a skill, for agents that work through the command line; `aviato guide` prints it.
 
 ## The window
 
@@ -71,6 +80,7 @@ On Linux it needs WebKitGTK: `apt install libwebkit2gtk-4.1-dev`.
 
 - `crates/core`: reads a GLB, solves a clip into bone placements, checks it against its requirements.
 - `crates/view`: draws the frame sheets on the processor, without a graphics card.
+- `crates/autorig`: finds the joints of a model without a skeleton and binds its skin.
 - `crates/sprites`: sprites of 3D clips, characters made of parts, and ready-made sprites put in line.
 - `crates/project`: versions, marks and everything else that the window and the agent share.
 - `crates/app`: the window, in Tauri. Its page is plain JavaScript in `crates/app/ui`.

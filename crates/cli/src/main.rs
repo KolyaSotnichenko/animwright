@@ -4,7 +4,7 @@ use std::process::ExitCode;
 use anyhow::{Context, Result, bail};
 use aviato_cli::carry::carry_set;
 use aviato_cli::work::{Figure, load_rig};
-use aviato_cli::{mcp, work};
+use aviato_cli::{body, mcp, work};
 use aviato_core::{Clip, Rig, solve};
 use aviato_project::{CHARACTER, Project};
 use aviato_view::View;
@@ -19,6 +19,9 @@ aviato: check game animations written as text
                                                    draw what the motion looks like
   aviato vary <character.toml> <clip.toml> <out-folder> [--count 300] [--keep 6] [--seed 1]
                                                    try variants of the [[vary]] section
+  aviato joints <model.glb | model.rig.toml> <out.png> [--kind creature] [--guess] [--near hand_l]
+                                                   mark the joints of a model without a skeleton
+  aviato bind <model.rig.toml> <out.png>           give it the skeleton and show test poses
   aviato sprites <character.toml> <clip.toml> [<out-folder>]
                                                    draw the clip as sprites, as sprites.toml beside the character says
   aviato align <job.toml> [<out-folder>]           put ready-made sprites in line
@@ -50,6 +53,10 @@ fn run() -> Result<bool> {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     let json = args.iter().any(|a| a == "--json");
     args.retain(|a| a != "--json");
+    let guess = args.iter().any(|a| a == "--guess");
+    args.retain(|a| a != "--guess");
+    let kind = body::kind(option(&mut args, "--kind")?.as_deref())?;
+    let near = option(&mut args, "--near")?;
     let before = option(&mut args, "--before")?.map(PathBuf::from);
     let side = work::side(option(&mut args, "--side")?.as_deref())?;
     let frames = match option(&mut args, "--frames")? {
@@ -82,6 +89,8 @@ fn run() -> Result<bool> {
         (Some("vary"), [character, clip, out]) => {
             return vary(&load_rig(character)?, clip, out, count as usize, keep as usize, seed);
         }
+        (Some("joints"), [model, out]) => show_body(body::joints(model, kind, guess, near.as_deref())?, out)?,
+        (Some("bind"), [model, out]) => show_body(body::bind(model)?, out)?,
         (Some("sprites"), [character, clip, out @ ..]) if out.len() < 2 => {
             show(&work::sprites(character, clip, out.first().map(PathBuf::as_path))?, &sheet)?;
         }
@@ -134,6 +143,12 @@ fn look(figure: &Figure, clip: &Path, out: &Path, before: Option<&Path>, side: V
     let look = figure.look(clip, before, side, frames)?;
     look.sheet.save(out).with_context(|| format!("cannot write {}", out.display()))?;
     println!("{}\n{}", look.report, out.display());
+    Ok(())
+}
+
+fn show_body(picture: body::Picture, out: &Path) -> Result<()> {
+    picture.image.save(out).with_context(|| format!("cannot write {}", out.display()))?;
+    println!("{}\n{}", picture.text, out.display());
     Ok(())
 }
 

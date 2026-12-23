@@ -10,6 +10,7 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow.workspace = true
+aviato-autorig = { path = "../autorig" }
 aviato-core = { path = "../core" }
 aviato-project = { path = "../project" }
 aviato-sprites = { path = "../sprites" }
@@ -19,6 +20,7 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "png"]
 rmcp = { version = "3", default-features = false, features = ["base64", "macros", "schemars", "server", "transport-io"] }
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
+toml.workspace = true
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-std"] }
 
 [dev-dependencies]
