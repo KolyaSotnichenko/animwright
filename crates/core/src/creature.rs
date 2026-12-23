@@ -94,12 +94,13 @@ pub(crate) fn plan(
                     toes.and_then(|t| surface.get(&t)).into_iter().flatten().chain(&skin).copied().collect();
                 let front = all.iter().map(|p| p.y).fold(ankle.y - (ankle.z - low), f64::min);
                 let back = all.iter().map(|p| p.y).fold(ankle.y, f64::max);
-                // A paw in one piece rolls over its front edge, one with toes over the joint of the toes.
-                let ball = toes.map_or(ankle.y + (front - ankle.y) * 0.9, |t| at(t).y);
+                // A paw in one piece rolls over its front edge, one with toes over the joint of the toes,
+                // so that the toes stay where they are when the heel lifts.
+                let edge = DVec3::new(ankle.x, ankle.y + (front - ankle.y) * 0.9, low);
                 paw = Some(Paw {
                     bone: last,
                     toes,
-                    ball: DVec3::new(ankle.x, ball, low),
+                    ball: toes.map_or(edge, at),
                     heel: DVec3::new(ankle.x, ankle.y + (back - ankle.y) * 0.8, low),
                 });
                 end = ankle;

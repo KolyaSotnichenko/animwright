@@ -223,6 +223,10 @@ fn a_foot_with_toes_stays_flat_and_knees_bend_forward() {
             assert!(now.position.distance(then.position) < 1e-3, "{part}.{side}");
             assert!((now.turn.x_axis - then.turn.x_axis).length() < 1e-6, "{part}.{side}");
         }
+        let lifted = posed(&rig, &format!("[[key]]\nframe = 0\n[key.set]\nleg_{side}_turn = [30, 0]"));
+        let place = |motion: &Motion, part: &str| motion.frames[0].bones[&bone(&format!("{part}.{side}"))].position;
+        assert!(place(&lifted, "toes").distance(place(&rest, "toes")) < 1e-6, "toes.{side} slide");
+        assert!(place(&lifted, "foot").z > place(&rest, "foot").z + 0.02, "heel.{side} stays down");
         let knee = bone(&format!("lowerleg.{side}"));
         let moved = motion.frames[0].bones[&knee].position - rest.frames[0].bones[&knee].position;
         assert!(moved.y < -0.05 && moved.x.abs() < 0.01, "{moved}");
