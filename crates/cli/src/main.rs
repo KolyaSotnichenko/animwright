@@ -5,6 +5,7 @@ use anyhow::{Context, Result, bail};
 use aviato_cli::work::load_rig;
 use aviato_cli::{mcp, work};
 use aviato_core::{Bone, Clip, Rig, solve};
+use aviato_unreal::Options;
 use aviato_view::View;
 use serde_json::json;
 
@@ -17,12 +18,17 @@ aviato: check game animations written as text
                                                    draw what the motion looks like
   aviato vary <character.toml> <clip.toml> <out-folder> [--count 300] [--keep 6] [--seed 1]
                                                    try variants of the [[vary]] section
+  aviato unreal <character.toml> <out-folder> [<clip.toml>...] [--to /Game/Folder] [--skeleton /Game/Path]
+                                                   write accepted clips for Unreal Engine, with an import script
+  aviato imported <out-folder>                     what Unreal made of them, after the script has run
   aviato guide                                     how to write a clip, for agents
   aviato mcp                                       serve the same to an agent over MCP
   aviato solve <character.toml> <clip.toml>        print bone positions as JSON
 
 Add --json to `check` for machine-readable output, with every measured value.
 `vary` writes sheet.png with one row per variant, and each variant as a clip.
+`unreal` takes every accepted clip if none is named. --drafts also takes clips that are not accepted,
+--no-root-motion keeps the travel of the body in the hips.
 `check` exits with 1 when any clip has a problem, 2 when a file cannot be used.";
 
 fn main() -> ExitCode {
@@ -40,6 +46,18 @@ fn run() -> Result<bool> {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     let json = args.iter().any(|a| a == "--json");
     args.retain(|a| a != "--json");
+    let mut flag = |name: &str| {
+        let count = args.len();
+        args.retain(|a| a != name);
+        args.len() < count
+    };
+    let (drafts, still_root) = (flag("--drafts"), flag("--no-root-motion"));
+    let for_unreal = Options {
+        to: option(&mut args, "--to")?,
+        skeleton: option(&mut args, "--skeleton")?,
+        root_motion: !still_root,
+        drafts,
+    };
     let before = option(&mut args, "--before")?.map(PathBuf::from);
     let side = work::side(option(&mut args, "--side")?.as_deref())?;
     let frames = match option(&mut args, "--frames")? {
@@ -69,6 +87,14 @@ fn run() -> Result<bool> {
         }
         (Some("vary"), [character, clip, out]) => {
             return vary(&load_rig(character)?, clip, out, count as usize, keep as usize, seed);
+        }
+        (Some("unreal"), [character, out, clips @ ..]) => {
+            println!("{}", aviato_unreal::export(character, clips, out, &for_unreal)?.summary());
+        }
+        (Some("imported"), [out]) => {
+            let Some(found) = aviato_unreal::imported(out)? else { bail!("{}", work::NOT_IMPORTED) };
+            println!("{}", found.summary());
+            return Ok(found.passed());
         }
         (Some("solve"), [character, clip]) => print_motion(&load_rig(character)?, clip)?,
         _ => bail!("cannot understand the command\n\n{HELP}"),

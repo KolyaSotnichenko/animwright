@@ -7,7 +7,7 @@ description: Make or fix a game character animation with Aviato. Use when asked 
 
 A clip is a TOML file of named poses and timed keys. You write poses; the engine solves the joints. You are the animator: look at every result before you go on.
 
-`look`, `check`, `vary` and `rig` exist as MCP tools and as commands. `feedback` and `close_mark` are MCP tools. The MCP tools show pictures directly. After a command, open the PNG it wrote.
+`look`, `check`, `vary`, `rig`, `unreal` and `imported` exist as MCP tools and as commands. `feedback` and `close_mark` are MCP tools. The MCP tools show pictures directly. After a command, open the PNG it wrote.
 
 ## Work in this order
 
@@ -96,6 +96,12 @@ channels = ["hips_turn.yaw", "chest.yaw"]
 ```
 
 `vary` writes each kept variant as a clip. To use one, copy it over the clip.
+
+## Unreal Engine
+
+`unreal` writes the clips that the person accepted, with an import script. Clips that are not accepted are skipped; pass `drafts` only if the person asked for them. If the model is already in the game, give its `skeleton`, so that only animations are added.
+
+The person, or you if you can control their editor, runs `aviato_import.py` from that folder in Unreal. Then read `imported`: it lists the assets and every problem. `Hit` comes from `hit_frame`, and `Step_L` and `Step_R` from the feet coming down, so fix those in the clip and not in Unreal.
 
 ## Common mistakes
 

@@ -12,6 +12,9 @@ use serde_json::{Value, json};
 
 const SKILL: &str = include_str!("../../../skills/aviato/SKILL.md");
 
+pub const NOT_IMPORTED: &str =
+    "Unreal has not imported this export yet: run aviato_import.py from the folder there first";
+
 /// The agent instructions without the header that skill files need.
 pub fn guide() -> &'static str {
     SKILL.splitn(3, "---").nth(2).unwrap_or(SKILL).trim_start()

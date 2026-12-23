@@ -2,7 +2,7 @@
 
 A desktop tool with which a coding agent makes game animations: it writes poses as text, sees and measures the result, and fixes it.
 
-This is an early stage: the Rust engine, a command line, an MCP server and the first version of the window. There is no export to a game engine yet.
+This is an early stage: the Rust engine, a command line, an MCP server, the first version of the window and export to Unreal Engine.
 
 ```
 cargo run -- check examples/knight/character.toml examples/knight/attack.toml
@@ -31,7 +31,7 @@ codex mcp add aviato -- "$HOME/.cargo/bin/aviato" mcp
 
 On Windows the program is `%USERPROFILE%\.cargo\bin\aviato.exe`. The full path matters: some installations of Rust, such as Homebrew's, do not add that folder to `PATH`, and then the agent cannot start `aviato` by name.
 
-The agent gets seven tools: `guide`, `rig`, `look`, `check`, `vary`, `feedback` and `close_mark`. `look` and `vary` return pictures in the answer. `skills/aviato` holds the same guide as a skill, for agents that work through the command line; `aviato guide` prints it.
+The agent gets nine tools: `guide`, `rig`, `look`, `check`, `vary`, `feedback`, `close_mark`, `unreal` and `imported`. `look` and `vary` return pictures in the answer. `skills/aviato` holds the same guide as a skill, for agents that work through the command line; `aviato guide` prints it.
 
 ## The window
 
@@ -45,11 +45,26 @@ The window and the agent's server meet in the `.aviato` folder beside the charac
 
 On Linux it needs WebKitGTK: `apt install libwebkit2gtk-4.1-dev`.
 
+## Unreal Engine 5.8
+
+```
+aviato unreal character.toml for-unreal --to /Game/Characters/Knight
+```
+
+It takes the accepted version of every clip and writes a folder with the character, the clips and `aviato_import.py`. In the editor, run that script with Tools > Execute Python Script (the Python Editor Script Plugin must be on). It makes:
+
+- the skeletal mesh, or only animations if `--skeleton` names the skeleton that the project already has;
+- a sequence for each clip, with the notifies `Hit`, `Step_L` and `Step_R`, and sync markers for the steps of a loop;
+- a montage for each clip that does not loop. `Play Montage` hears its `Hit`. After a clip that ends in another pose, such as a death, the montage stays in that pose.
+
+One model unit is one metre, so a model that is 1.8 units tall is 180 cm in Unreal. Running the script again updates the same assets and leaves your own notify tracks alone. The script also compares the joints in Unreal with Aviato's; `aviato imported for-unreal` shows the result.
+
 ## Layout
 
 - `crates/core`: reads a GLB, solves a clip into bone placements, checks it against its requirements.
 - `crates/view`: draws the frame sheets on the processor, without a graphics card.
 - `crates/project`: versions, marks and everything else that the window and the agent share.
+- `crates/unreal`: the files and the import script for Unreal Engine.
 - `crates/app`: the window, in Tauri. Its page is plain JavaScript in `crates/app/ui`.
 - `crates/cli`: the `aviato` command. Run it without arguments for help.
 - `examples/knight`: the KayKit Knight (CC0) and its clips: the five from the first trial and a jump.

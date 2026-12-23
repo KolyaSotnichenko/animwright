@@ -85,7 +85,7 @@ fn an_agent_can_look_check_and_vary() {
     let tools = agent.ask("tools/list", json!({}));
     let mut names: Vec<_> = tools["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
     names.sort_unstable();
-    assert_eq!(names, ["check", "close_mark", "feedback", "guide", "look", "rig", "vary"]);
+    assert_eq!(names, ["check", "close_mark", "feedback", "guide", "imported", "look", "rig", "unreal", "vary"]);
 
     let look = agent.call("look", json!({"character": "character.toml", "clip": "attack.toml"}));
     assert_eq!(look["isError"], false);
