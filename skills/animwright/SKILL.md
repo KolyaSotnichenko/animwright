@@ -7,7 +7,13 @@ description: Make, change or check game animations with Animwright, in 3D or 2D,
 
 A clip is a TOML file of named poses and timed keys. You write poses; the engine solves the joints. You are the animator: look at every result before you go on.
 
-`look`, `check`, `vary`, `rig`, `joints`, `bind`, `sprites`, `align`, `cut`, `unreal`, `unreal_sprites`, `export`, `export_sprites` and `imported` exist as MCP tools and as commands (`animwright help`). `feedback`, `close_mark` and `guide` are MCP tools. The MCP tools show pictures directly. After a command, open the PNG it wrote.
+`look`, `check`, `vary`, `rig`, `joints`, `bind`, `sprites`, `align`, `cut`, `unreal`, `unreal_sprites`, `export`, `export_sprites`, `imported`, `show` and `guide` exist as MCP tools and as commands. `feedback` and `close_mark` are MCP tools only, `solve` and `carry` commands only. The MCP tools show pictures directly. After a command, open the PNG it wrote.
+
+This guide writes a command as `animwright <command>`; `animwright help` lists them. If the shell does not know `animwright`, use the program of the installed app in its place:
+
+- Mac: `/Applications/Animwright.app/Contents/MacOS/animwright-app`
+- Windows: `%LOCALAPPDATA%\Animwright\animwright-app.exe`
+- Linux: `animwright-app`
 
 Read a topic only when the work needs it. Each is a file beside this one; without the files, call `guide` with the topic, or run `animwright guide <topic>`.
 
@@ -26,6 +32,10 @@ Read a topic only when the work needs it. Each is a file beside this one; withou
 | [parts](references/parts.md) | `character.toml` has `kind = "parts"`, or a 2D character is wanted |
 | [align](references/align.md) | ready-made sprites tremble or stand unevenly |
 
+## Where the character lives
+
+A character is a folder with the model, `character.toml` and `clips`. It is the person's work, so keep it where they will find it next month: beside their model or in their game's project. If you work in a temporary or hidden folder, such as the scratch folder of a chat without a project, it is deleted together with the chat: make the character in the person's `Documents/Animwright/<name>` instead. If it is already in such a folder, the tools warn you: copy the whole folder there and go on in the copy. When a tool says that the person keeps the character in another folder now, go on in that one. If you cannot write there, tell the person that the work will be lost with the chat and which folder to move. Name the full path in your answer.
+
 ## Work in this order
 
 If you have the MCP tools, start with `feedback`: the person's open marks, what they accepted and what they like. They may be watching in the Animwright window, so pass `note` to `look`: what you saw and what you changed, in their language. If a tool says that the person asked you to stop, stop.
@@ -37,6 +47,7 @@ If you have the MCP tools, start with `feedback`: the person's open marks, what 
 5. **Fix one thing.** Say what is wrong and at which frame, change only that, and `look` again with `before` set to the version before, whose path `look` gave you (with the command, copy the file first). If it got worse, copy that version back.
 6. **Vary.** When the motion works but is not lively enough, add `[[vary]]` and use `vary`.
 7. **Stop** when the checks pass and you see nothing wrong. Close each mark that you fixed with `close_mark`. After two changes in a row without improvement, show the best version and ask.
+8. **Show it.** Call `show` with the character and the clip: the Animwright window opens on it, also when it is already running. The person has not seen your pictures, and a file path or an exported GLB does not show them the motion. Do this without being asked, also when you stop to ask, and whenever they want to see or open a clip. Do not start the app yourself, which shows only its launch screen. If `show` says that the person may not see it, tell them how: start Animwright, press the folder button and choose the character's folder, whose full path you give.
 
 Passing checks means nothing is broken. It does not mean that the motion looks alive. Each `look` costs more than this whole guide and already contains the check, so change everything that one fault needs before the next look, and use `check` alone when only a number is in question.
 
