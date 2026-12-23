@@ -50,7 +50,7 @@ async function convert(path) {
   M.busy = t('Converting the FBX…');
   draw();
   const [{ fbxToGlb }, bytes] = await Promise.all([import('./vendor/convert.js'), invoke('read_model', { path })]);
-  return invoke('keep_model', new Uint8Array(await fbxToGlb(bytes)));
+  return invoke('keep_model', new Uint8Array(await fbxToGlb(bytes, M.name)));
 }
 
 /** Shows the character of the open project. */
