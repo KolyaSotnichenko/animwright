@@ -294,3 +294,14 @@ fn the_exported_file_moves_as_the_engine_does() {
         }
     }
 }
+
+#[test]
+fn a_clip_can_be_taken_to_a_larger_object() {
+    let same = "kind = 'object'\nmodel = 'Turret.glb'\n[[part]]\nname = 'gun'\nbones = ['Group#1']\nslide = { axis = [0, 1, 0] }";
+    let (_, small) = load("turret", Some(same)).unwrap();
+    let (_, large) = load("turret", Some(&same.replacen('\n', "\nscale = 2\n", 1))).unwrap();
+    let text = "name = 'x'\nframes = 9\nloop = true\n[advance]\nbody = [0, 1, 0]\nbody_turn = [0, 90, 0]\n[[key]]\nframe = 0\n[key.set]\ngun_slide = 0.1";
+    let carried = aviato_core::carry::carry(text, &small, &large).unwrap();
+    assert!(carried.contains("gun_slide = 0.2") && carried.contains("body_turn = [0, 90, 0]"), "{carried}");
+    assert!(carried.contains("body = [0.0, 2.0, 0.0]"), "{carried}");
+}

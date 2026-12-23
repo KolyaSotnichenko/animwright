@@ -74,9 +74,14 @@ pub struct Curve {
 }
 
 impl Curve {
-    /// `keys` must be sorted by frame, without duplicates. `period` makes the
-    /// curve repeat, and `advance` is how much it grows every time.
-    pub fn new(keys: &[(f64, Vec<f64>, Ease)], period: Option<f64>, advance: Option<&[f64]>) -> Self {
+    /// A smooth curve. `keys` must be sorted by frame, without duplicates. `period` makes it repeat.
+    pub fn new(keys: &[(f64, Vec<f64>)], period: Option<f64>) -> Self {
+        let keys: Vec<_> = keys.iter().map(|(frame, value)| (*frame, value.clone(), Ease::Smooth)).collect();
+        Self::eased(&keys, period, None)
+    }
+
+    /// `advance` is how much the curve grows with every period.
+    pub fn eased(keys: &[(f64, Vec<f64>, Ease)], period: Option<f64>, advance: Option<&[f64]>) -> Self {
         let mut frames = Vec::new();
         let mut values: Vec<Vec<f64>> = Vec::new();
         let mut eases = Vec::new();

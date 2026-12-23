@@ -130,7 +130,10 @@ impl Server {
         work::guide().to_owned()
     }
 
-    #[tool(description = "Show the parts, sizes and channels of a character or an object.", annotations(read_only_hint = true))]
+    #[tool(
+        description = "Show the parts, sizes and channels of a character or an object.",
+        annotations(read_only_hint = true)
+    )]
     async fn rig(&self, Parameters(input): Parameters<RigInput>) -> CallToolResult {
         run(move || Ok(vec![ContentBlock::text(work::Figure::load(&input.character)?.describe())])).await
     }

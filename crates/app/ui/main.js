@@ -1,9 +1,11 @@
 import { $, fill, h, icon, sign, tool } from './dom.js';
 import * as character from './character.js';
+import { Flat } from './flat.js';
+import * as sprites from './sprites.js';
 import { Stage } from './stage.js';
 import { tips } from './tip.js';
-import { drawLines, drawPoses } from './timeline.js';
-import { CHECKS, about, ago, count, measured, partName, wanted } from './words.js';
+import { drawLines, drawPoses, tall } from './timeline.js';
+import { CHECKS, PARTS, about, ago, count, measured, part as partName, wanted } from './words.js';
 
 const { invoke } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
@@ -19,9 +21,12 @@ const S = {
   clip: null, before: null, beforeVersion: null, error: '', pictures: '',
   time: 0, playing: false, speed: 1, tool: 'look', side: 'over', follow: true, compare: false,
   grid: false, cells: [], picked: null, rejecting: false, query: '', pending: null, cell: null, client: 'Claude Code',
+  mode: 'main', made: null, spriteError: '',
 };
 const kept = new Map(); // motion and pictures that were read already
-let stage;
+let stage; // the view that suits the open character: `solid` or `flat`
+let solid;
+let flat;
 let dirty = true;
 let skew = 0; // difference between this clock and the one that wrote the times
 let latest = 0;
@@ -52,6 +57,15 @@ async function remember(command, input) {
   return kept.get(key);
 }
 
+/** Shows the character: a model in 3D, or a drawing made of parts. */
+async function loadModel() {
+  const block = await ask('model');
+  const size = new DataView(block).getUint32(0, true);
+  const model = JSON.parse(new TextDecoder().decode(new Uint8Array(block, 4, size)));
+  stage = model.flat ? flat : solid;
+  await stage.load(model, block, 4 + size);
+}
+
 /** Reads the project again. Called at the start and whenever any file in it changes. */
 async function refresh() {
   const turn = ++latest;
@@ -63,16 +77,16 @@ async function refresh() {
   S.data = data;
   if (other || data.reloaded || !stage.model) {
     kept.clear();
-    await stage.load(await ask('model'));
+    await loadModel();
     if (turn !== latest) return;
   }
   if (other || !item()) {
-    Object.assign(S, { id: data.clips[0]?.id ?? null, version: null, clip: null, before: null, grid: false, time: 0 });
+    Object.assign(S, { id: data.clips[0]?.id ?? null, version: null, clip: null, before: null, grid: false, time: 0, made: null });
   }
   const news = data.activity;
   if (before && !other && news.at !== before.activity.at && news.clip && S.follow && data.clips.some((c) => c.id === news.clip)) {
     if (news.clip !== S.id) Object.assign(S, { id: news.clip, time: 0, grid: false, picked: null });
-    Object.assign(S, { tab: 'clip', side: 'agent', version: null });
+    Object.assign(S, { tab: 'clip', mode: 'main', side: 'agent', version: null });
     if (news.tool === 'varied') await openGrid();
   }
   await show();
@@ -105,6 +119,36 @@ async function show() {
   }
   render();
   pictures();
+  makeSprites();
+}
+
+/** Bakes the atlas again when the clip or the settings changed. */
+async function makeSprites() {
+  const { id, clip, version } = S;
+  if (S.mode !== 'sprites' || !clip || !id) return;
+  const settings = S.data.sprites;
+  if (settings.error) { Object.assign(S, { made: null, spriteError: settings.error }); return side(); }
+  try {
+    const made = await sprites.open(await remember('sprites', { id, version, settings }));
+    if (S.id !== id || S.version !== version || S.data.sprites !== settings) return;
+    Object.assign(S, { made: { ...made, crisp: settings.pixel }, spriteError: '' });
+  } catch (error) {
+    if (S.id !== id) return;
+    S.spriteError = String(error);
+  }
+  side();
+  dirty = true;
+}
+
+async function changeSprites(settings) {
+  S.data.sprites = settings;
+  side();
+  await ask('set_sprites', { settings });
+  makeSprites();
+}
+
+async function saveSprites() {
+  toast(`Збережено: ${await ask('save_sprites', { id: S.id, version: S.version })}`);
 }
 
 async function compareWith() {
@@ -141,7 +185,7 @@ const thumb = (c) => c.error ? h('span', { cls: 'thumb' }) : painted(h('span', {
 // ---- Actions ----
 
 function select(id) {
-  Object.assign(S, { tab: 'clip', id, version: null, time: 0, grid: false, picked: null, rejecting: false, pictures: '' });
+  Object.assign(S, { tab: 'clip', id, made: null, version: null, time: 0, grid: false, picked: null, rejecting: false, pictures: '' });
   closeNote();
   show();
 }
@@ -232,11 +276,11 @@ async function addMark(event) {
 
 let picking = false;
 /** Opens the screen for a new model, once one is picked. */
-async function addModel() {
+async function addModel(carry = false) {
   if (picking) return;
   picking = true;
   try {
-    await character.pick(leaveModel, () => { S.tab = 'model'; render(); });
+    await character.pick(leaveModel, () => { S.tab = 'model'; render(); }, S.data && !S.data.flat && { name: S.data.name, count: S.data.clips.length }, carry);
   } catch (error) {
     toast(String(error), true);
   } finally {
@@ -245,10 +289,15 @@ async function addModel() {
 }
 
 /** `fresh` says whether a new character was made. It is null when nothing was saved. */
-async function leaveModel(fresh) {
-  S.tab = 'clip';
+async function leaveModel(fresh, carried, left = []) {
+  S.tab = carried ? 'tests' : 'clip';
   if (fresh === null) return render();
   await refresh();
+  if (carried) {
+    const good = S.data.clips.filter((c) => c.passed).length;
+    toast(`Перенесено рухів: ${S.data.clips.length}, пройшли тести: ${good}.${left.length ? ` Цьому тілу не підходять: ${left.join(', ')}.` : ''}`, left.length > 0);
+    return;
+  }
   toast(fresh ? 'Персонаж готовий.' : 'Персонажа змінено, усі кліпи перевірено.');
 }
 
@@ -281,14 +330,14 @@ function render() {
 function header() {
   const tab = (id, name, label, tip, go, more) => h('button', { type: 'button', 'aria-label': label, 'data-tip': tip, 'aria-current': S.tab === id, onclick: go }, icon(name), S.tab === id && label, more);
   const open = (id) => () => { S.tab = id; render(); };
-  const own = () => { open('model')(); character.edit(leaveModel).catch((e) => toast(String(e), true)); };
+  const own = () => { open('model')(); character.edit(leaveModel, S.data.clips.length > 0 && (() => addModel(true))).catch((e) => toast(String(e), true)); };
   const all = S.data?.clips.flatMap((c) => c.checks ?? []) ?? [];
   const good = all.filter((k) => k.passed).length;
   const sound = good === all.length && !S.data?.clips.some((c) => c.error);
   fill($('tabs'), S.data ? [
     tab('clip', 'clips', 'Кліпи', 'Усі рухи персонажа', open('clip')),
     tab('tests', 'tests', 'Тести', sound ? 'Уся збірка рухів пройшла' : 'Є рухи, які треба поправити', open('tests'), all.length > 0 && h('span', { cls: `num ${sound ? '' : 'warn'}` }, `${good}/${all.length}`)),
-    tab('model', 'char', 'Персонаж', 'Модель, кістки, зброя й зріст', own),
+    !S.data.flat && tab('model', 'char', 'Персонаж', 'Модель, кістки, зброя й зріст', own),
   ] : []);
   $('title').textContent = S.data?.name ?? '';
   // An agent speaks only while it works, so a quiet one is still connected. It is also the same in every folder.
@@ -304,6 +353,9 @@ function toolbar() {
   const c = item();
   const layer = (key, name, label, tip) => tool(name, label, tip, () => { stage.layers[key] = !stage.layers[key]; toolbar(); dirty = true; }, { on: stage.layers[key] });
   const mode = (key, label, tip, cls) => tool(key, label, tip, () => { S.tool = key; if (key === 'mark') { play(false); S.grid = false; } closeNote(); render(); }, { on: S.tool === key, cls });
+  const flatly = S.data.flat;
+  const main = S.mode === 'main';
+  const face = (key, name, label, tip) => tool(name, label, tip, () => { S.mode = key; S.grid = false; S.tool = 'look'; closeNote(); render(); makeSprites(); }, { on: S.mode === key });
   const many = c?.variants?.items.length;
   const accepted = c && c.current !== null && c.accepted === c.current;
   const viewing = S.version !== null && S.version !== c?.current;
@@ -315,12 +367,16 @@ function toolbar() {
     await show();
   };
   fill($('toolbar'),
-    mode('look', 'Перегляд', 'Крути й розглядай рух'), mode('mark', 'Позначити', 'Клацни по тілу й напиши, що змінити', 'i mark'), h('span', { cls: 'rule' }),
-    layer('skeleton', 'skel', 'Скелет', 'Кістки поверх моделі'), layer('near', 'near', 'Сусідні кадри', 'Напівпрозорі пози до і після цього кадру'), layer('path', 'arc', 'Траєкторія', 'Шлях зброї чи частини тіла за весь рух'),
-    tool('align', 'Вирівняти вигляд', 'Персонаж знову по центру', () => { stage.framed = false; dirty = true; }),
+    main && [mode('look', 'Перегляд', flatly ? 'Тягни й наближай' : 'Крути й розглядай рух'), mode('mark', 'Позначити', 'Клацни по тілу й напиши, що змінити', 'i mark'), h('span', { cls: 'rule' }),
+    layer('skeleton', 'skel', 'Скелет', flatly ? 'Точки обертання частин' : 'Кістки поверх моделі'), layer('near', 'near', 'Сусідні кадри', 'Напівпрозорі пози до і після цього кадру'), layer('path', 'arc', 'Траєкторія', 'Шлях зброї чи частини тіла за весь рух'),
+    tool('align', 'Вирівняти вигляд', 'Персонаж знову по центру', () => { stage.framed = false; dirty = true; })],
     h('span', { cls: 'grow' }),
-    many > 0 && tool('variants', count(many, 'варіант', 'варіанти', 'варіантів'), 'Порівняти й обрати інший', async () => { if (S.grid) S.grid = false; else await openGrid(); render(); }, { on: S.grid, more: h('span', { cls: 'num' }, many) }),
-    S.beforeVersion && !S.grid && tool('compare', `Порівняти з v${S.beforeVersion}`, 'Стара версія синім поверх нової', async () => { S.compare = !S.compare; await compareWith(); render(); }, { on: S.compare }),
+    h('div', { cls: 'modes', role: 'group', 'aria-label': 'Вигляд' },
+      flatly ? face('main', 'parts', 'З частин', 'Плаский персонаж, у якого рухається кожна частина') : face('main', 'cube', '3D', 'Модель зі скелетом'),
+      face('sprites', 'sprites', 'Спрайти', 'Кадри для 2D-гри, як вони виглядатимуть у ній')),
+    h('span', { cls: 'grow' }),
+    main && many > 0 && tool('variants', count(many, 'варіант', 'варіанти', 'варіантів'), 'Порівняти й обрати інший', async () => { if (S.grid) S.grid = false; else await openGrid(); render(); }, { on: S.grid, more: h('span', { cls: 'num' }, many) }),
+    main && S.beforeVersion && !S.grid && tool('compare', `Порівняти з v${S.beforeVersion}`, 'Стара версія синім поверх нової', async () => { S.compare = !S.compare; await compareWith(); render(); }, { on: S.compare }),
     viewing
       ? tool('undo', `Повернути v${S.version}`, 'Теперішній стан теж збережеться', bring, { cls: 'b p wide' })
       : tool('ok', accepted ? 'Прийнято' : `Прийняти${c?.current ? ` v${c.current}` : ''}`, !c ? 'Спершу потрібен кліп' : c.error ? 'Файл кліпу не читається' : accepted ? 'Клацни, щоб скасувати' : 'Позначити рух готовим для гри', accept, { cls: `b wide ${accepted ? 'good' : 'p'}`, off: !c || !!c.error }),
@@ -395,6 +451,7 @@ function controls() {
       : 'Пози'),
     (S.clip?.rows ?? []).map((r) => h('div', { cls: 'name' }, partName(r.name))));
   $('scrub').max = S.clip?.frames ?? 0;
+  $('track').style.height = `${tall(S.clip?.rows.length ?? 0)}px`;
 }
 
 function poses() {
@@ -408,9 +465,12 @@ function side() {
     const phrase = `Працюй з персонажем ${S.data.root}/character.toml. Зроби першу анімацію: спокійну стійку.`;
     return fill($('side'), h('h2', {}, 'Перший рух'), h('p', {}, `Скажи агенту: «${phrase}»`), h('button', { type: 'button', cls: 'b', onclick: () => copy(phrase) }, 'Скопіювати'));
   }
+  if (S.mode === 'sprites') {
+    return fill($('side'), sprites.side({ settings: S.data.sprites.error ? {} : S.data.sprites, made: S.made, error: S.spriteError, flat: S.data.flat, change: changeSprites, save: saveSprites }));
+  }
   if (S.grid) return fill($('side'), variantSide(c));
   const tab = (key, name, label, tip) => tool(name, label, tip, () => { S.side = key; side(); }, { cls: '', on: S.side === key });
-  fill($('side'), h('div', { cls: 'segments', role: 'group', 'aria-label': 'Панель' }, tab('over', 'tests', 'Огляд', 'Тести, позначки й версії'), tab('agent', 'agent', 'Робота агента', 'Що змінив, що побачив, що виміряв')), S.side === 'over' ? overviewSide(c) : agentSide(c));
+  fill($('side'), h('div', { cls: 'segments', role: 'group', 'aria-label': 'Панель' }, tab('over', 'tests', 'Огляд', 'Тести, позначки й версії'), tab('agent', 'agent', 'Робота агента', 'Що змінив, що побачив, що виміряв'), S.data.flat && tab('parts', 'parts', 'Частини', 'З чого складений персонаж')), S.side === 'agent' ? agentSide(c) : S.side === 'parts' && S.data.flat ? partsSide() : overviewSide(c));
 }
 
 const lower = (text) => text[0].toLowerCase() + text.slice(1);
@@ -440,7 +500,7 @@ function overviewSide(c) {
       tool('copy', 'Скопіювати фразу для агента', phrase(c.name, bad), () => copy(phrase(c.name, bad)))),
     h('div', { cls: 'head' }, h('h2', {}, 'Позначки'),
       waits ? tool('copy', 'Скопіювати фразу для агента', `Встав агенту: «${again}»`, () => copy(again))
-        : tool('plus', 'Позначити', 'Клацни по тілу й напиши, що змінити', () => { S.tool = 'mark'; play(false); render(); })),
+        : tool('plus', 'Позначити', 'Клацни по тілу й напиши, що змінити', () => { Object.assign(S, { tool: 'mark', mode: 'main' }); play(false); render(); })),
     marks.map((m) => h('div', { cls: 'card' },
       h('button', { type: 'button', onclick: () => seek(m.frame) }, h('span', { cls: m.answer ? 'good' : 'warn' }, where(m)), h('br'), m.text, m.answer && [h('br'), h('span', { cls: 'm' }, m.answer)]),
       m.answer && sign('ok', 'Виправлено', 'good'),
@@ -471,6 +531,15 @@ function agentSide(c) {
       h('div', { style: { display: 'flex', marginBottom: '6px' } }, h('b', { cls: 'grow' }, `v${v.number}`, h('span', { cls: 'm', style: { fontWeight: 400 } }, `, ${ago(Date.now() - skew - v.at)}`)), state),
       h('p', {}, v.by === 'person' ? sign('char', 'Твоя версія') : sign('mark', 'Що змінив агент'), h('span', {}, about(v))), strip, got);
   });
+}
+
+/** Parts from the front to the back, as layers in a drawing program. */
+function partsSide() {
+  const show = (name) => { if (!flat.hidden.delete(name)) flat.hidden.add(name); dirty = true; };
+  const choose = (name) => { flat.chosen = flat.chosen === name ? null : name; side(); dirty = true; };
+  return flat.model.parts.map(({ name }, i) => h('div', { cls: `r ${flat.chosen === name ? 'lit' : ''}` },
+    h('input', { type: 'checkbox', id: `part-${i}`, 'aria-label': `Показувати: ${partName(name)}`, checked: !flat.hidden.has(name), onchange: () => show(name) }),
+    h('button', { type: 'button', cls: 'grow', style: { textAlign: 'left', padding: '6px 0' }, 'aria-pressed': flat.chosen === name, onclick: () => choose(name) }, partName(name))));
 }
 
 function variantSide(c) {
@@ -526,7 +595,7 @@ function first() {
     h('h1', {}, 'Перший рух за три кроки'),
     h('h2', {}, 'Підключи агента'), h('p', {}, 'Aviato працює через твого кодингового агента.'), h('button', { type: 'button', cls: 'b', onclick: dialog }, 'Підключити'),
     h('h2', {}, 'Обери персонажа'), h('p', {}, 'Візьми свою модель GLB, VRM чи FBX зі скелетом або готового лицаря.'),
-    h('div', { cls: 'buttons' }, h('button', { type: 'button', cls: 'b p', onclick: addModel }, 'Моя модель'), h('button', { type: 'button', cls: 'b', onclick: go('take_knight') }, 'Взяти лицаря'), h('button', { type: 'button', cls: 'b', onclick: go('choose_folder') }, 'Відкрити папку')),
+    h('div', { cls: 'buttons' }, h('button', { type: 'button', cls: 'b p', onclick: () => addModel() }, 'Моя модель'), h('button', { type: 'button', cls: 'b', onclick: go('take_knight') }, 'Взяти лицаря'), h('button', { type: 'button', cls: 'b', onclick: go('choose_folder') }, 'Відкрити папку')),
     h('h2', {}, 'Попроси рух'), h('p', {}, 'Запусти агента в тій самій папці й напиши: «Зроби лицарю удар ногою, влучання на кадрі 8». Тут одразу видно, як він ставить пози.')));
   footer();
 }
@@ -579,7 +648,12 @@ function tick(now) {
   }
   if (!dirty) return;
   dirty = false;
-  if (S.grid) stage.drawCells(S.cells, S.time / S.clip.frames, COLUMNS);
+  const baked = S.mode === 'sprites';
+  $('stage').hidden = baked || stage !== solid;
+  $('over').hidden = baked || stage !== solid;
+  $('flat').hidden = !baked && stage !== flat;
+  if (baked) sprites.draw($('flat'), S.made, S.time, S.clip.fps);
+  else if (S.grid) stage.drawCells(S.cells, S.time / S.clip.frames, COLUMNS);
   else {
     const marks = openMarks(S.id).filter((m) => m.part && m.frame === frame()).map((m) => m.part);
     if (S.pending?.part) marks.push(S.pending.part);
@@ -603,21 +677,25 @@ function keys(event) {
 }
 
 async function begin() {
-  stage = new Stage($('stage'), $('over'), () => { dirty = true; });
+  const changed = () => { dirty = true; };
+  solid = new Stage($('stage'), $('over'), changed);
+  flat = new Flat($('flat'), changed);
+  stage = solid;
   let pressed = null;
-  $('stage').addEventListener('pointerdown', (e) => { pressed = [e.clientX, e.clientY]; });
-  $('stage').addEventListener('click', (e) => {
-    const moved = pressed && Math.hypot(e.clientX - pressed[0], e.clientY - pressed[1]) > 4;
-    if (S.tool !== 'mark' || moved || !S.clip) return;
-    const part = stage.pick(e.offsetX, e.offsetY);
-    openNote(part, e.offsetX, e.offsetY);
-  });
+  for (const canvas of [$('stage'), $('flat')]) {
+    canvas.addEventListener('pointerdown', (e) => { pressed = [e.clientX, e.clientY]; });
+    canvas.addEventListener('click', (e) => {
+      const moved = pressed && Math.hypot(e.clientX - pressed[0], e.clientY - pressed[1]) > 4;
+      if (S.tool !== 'mark' || S.mode !== 'main' || moved || !S.clip) return;
+      openNote(stage.pick(e.offsetX, e.offsetY), e.offsetX, e.offsetY);
+    });
+  }
   $('note').addEventListener('submit', addMark);
   $('note-text').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) addMark(e); });
   $('note-cancel').addEventListener('click', closeNote);
   $('scrub').addEventListener('input', (e) => seek(+e.target.value));
   $('open').addEventListener('click', async () => { if (await ask('choose_folder')) await refresh(); });
-  $('add').addEventListener('click', addModel);
+  $('add').addEventListener('click', () => addModel());
   $('agent').addEventListener('click', dialog);
   fill($('open'), icon('folder'));
   fill($('add'), icon('add'));

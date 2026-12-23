@@ -8,6 +8,9 @@ const TOP = 100;
 /** Rows of parts that have no row of their own. */
 const LIMB = { hand_r: 'arm_r', lower_arm_r: 'arm_r', hand_l: 'arm_l', lower_arm_l: 'arm_l', toes_r: 'foot_r', lower_leg_r: 'foot_r', toes_l: 'foot_l', lower_leg_l: 'foot_l' };
 
+/** How tall the panel is inside. */
+export const tall = (rows) => TOP + rows * ROW;
+
 export function place(frame, last, width) {
   return LEFT + (frame / Math.max(1, last)) * (width - LEFT - RIGHT);
 }

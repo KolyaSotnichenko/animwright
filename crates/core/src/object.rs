@@ -467,7 +467,7 @@ pub(crate) fn plan(
             if drive.axis.is_none() && !single && (drive.limits.is_some() || drive.follows.is_some()) {
                 return invalid(format!("{place}: {what} needs an axis to have limits or to follow a channel"));
             }
-            if drive.limits.is_some_and(|[a, b]| !(a <= b)) {
+            if drive.limits.is_some_and(|[a, b]| a > b || a.is_nan() || b.is_nan()) {
                 return invalid(format!("{place}: limits of {what} must be [smallest, largest]"));
             }
             if drive.ratio.is_some_and(|r| !r.is_finite()) || (drive.ratio.is_some() && drive.follows.is_none()) {

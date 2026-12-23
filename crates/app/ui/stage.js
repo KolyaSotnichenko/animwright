@@ -68,10 +68,9 @@ export class Stage {
     this.cells = [];
   }
 
-  async load(buffer) {
-    const size = new DataView(buffer).getUint32(0, true);
-    const model = JSON.parse(new TextDecoder().decode(new Uint8Array(buffer, 4, size)));
-    const numbers = new Float32Array(buffer, 4 + size);
+  /** `model` is the header of the block. Its numbers start at `from` in `buffer`. */
+  async load(model, buffer, from) {
+    const numbers = new Float32Array(buffer, from);
     const pack = new T.InterleavedBuffer(numbers, FLOAT);
     model.geometry = new T.BufferGeometry();
     for (const [name, length, start] of [['position', 3, 0], ['uv', 2, 3], ['color', 3, 5], ['skinIndex', 4, 8], ['skinWeight', 4, 12]]) {

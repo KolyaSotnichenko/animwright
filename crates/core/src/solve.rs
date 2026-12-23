@@ -73,7 +73,7 @@ impl<'a> Curves<'a> {
             }
             let advance = clip.advance.get(&channel.name).map(|v| v.to_vec());
             let lag = clip.lag.get(&channel.name).copied().unwrap_or(0.0);
-            let curve = Curve::new(&keys, clip.looped.then_some(last), advance.as_deref());
+            let curve = Curve::eased(&keys, clip.looped.then_some(last), advance.as_deref());
             (channel.name.as_str(), Channel { curve, lag, advance })
         };
         Self { clip, curves: rig.channels.iter().map(curve).collect() }
