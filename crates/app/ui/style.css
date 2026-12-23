@@ -37,6 +37,7 @@ svg { flex: none; }
 .segments button { flex: 1; height: 26px; }
 .dot { flex: none; width: 8px; height: 8px; border-radius: 8px; background: #7c828b; }
 .dot.live { background: #7fdcae; }
+.dot.idle { background: none; box-shadow: inset 0 0 0 2px #7fdcae; }
 
 header { flex: none; height: 36px; background: var(--panel); display: flex; align-items: center; padding: 0 8px 0 14px; gap: 14px; }
 header nav { display: flex; align-self: stretch; }

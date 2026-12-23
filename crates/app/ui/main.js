@@ -252,8 +252,11 @@ function header() {
   const tab = (id, label) => h('button', { type: 'button', 'aria-current': S.tab === id, onclick: () => { S.tab = id; render(); } }, label);
   fill($('tabs'), S.data ? [tab('clip', 'Кліпи'), tab('tests', 'Тести')] : []);
   $('title').textContent = S.data?.name ?? '';
-  const agent = S.data?.activity.agent;
-  fill($('agent'), h('span', { cls: `dot${working() ? ' live' : ''}` }), agent && working() ? agent : 'Підключити агента');
+  // An agent speaks only while it works, so a quiet one is still connected.
+  const { agent, at } = S.data?.activity ?? {};
+  const state = !at ? 'Підключити агента' : working() ? agent || 'Агент' : `${agent || 'Агент'}, ${ago(Date.now() - skew - at)}`;
+  $('agent').title = !at ? '' : working() ? 'Агент працює' : 'Агент уже працював у цій папці й чекає на твоє прохання. Час показує його останній крок.';
+  fill($('agent'), h('span', { cls: `dot${at ? working() ? ' live' : ' idle' : ''}` }), state);
 }
 
 function toolbar() {
