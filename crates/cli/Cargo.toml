@@ -12,6 +12,7 @@ path = "src/main.rs"
 anyhow.workspace = true
 aviato-core = { path = "../core" }
 aviato-project = { path = "../project" }
+aviato-sprites = { path = "../sprites" }
 aviato-view = { path = "../view" }
 base64 = "0.22"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }

@@ -20,6 +20,28 @@ Try variants. The clip's `[[vary]]` sections say what may change and how much. B
 cargo run --release -- vary examples/knight/character.toml examples/knight/attack.toml variants
 ```
 
+## Sprites and 2D characters
+
+Turn a clip into sprites from 8 directions. It writes `attack.png` and `attack.json`, which has the places, durations and pivots of the frames in TexturePacker's format, with the hit and the steps beside them:
+
+```
+cargo run --release -- sprites examples/knight/character.toml examples/knight/attack.toml sprites
+```
+
+A 2D character made of PNG parts is animated in the same way as a 3D one. `cut` makes such a character from a 3D model:
+
+```
+cargo run --release -- look examples/knight-2d/character.toml examples/knight-2d/attack.toml attack.png
+```
+
+Sprites that were drawn or generated one by one tremble when played. `align` puts them in line:
+
+```
+cargo run --release -- align walk.align.toml
+```
+
+`aviato guide` explains the settings of all three.
+
 ## Connect an agent
 
 Build it once with `cargo install --path crates/cli`. Then, in the folder of your game:
@@ -31,7 +53,7 @@ codex mcp add aviato -- "$HOME/.cargo/bin/aviato" mcp
 
 On Windows the program is `%USERPROFILE%\.cargo\bin\aviato.exe`. The full path matters: some installations of Rust, such as Homebrew's, do not add that folder to `PATH`, and then the agent cannot start `aviato` by name.
 
-The agent gets seven tools: `guide`, `rig`, `look`, `check`, `vary`, `feedback` and `close_mark`. `look` and `vary` return pictures in the answer. `skills/aviato` holds the same guide as a skill, for agents that work through the command line; `aviato guide` prints it.
+The agent gets ten tools: `guide`, `rig`, `look`, `check`, `vary`, `sprites`, `align`, `cut`, `feedback` and `close_mark`. `look`, `vary`, `sprites` and `align` return pictures in the answer. `skills/aviato` holds the same guide as a skill, for agents that work through the command line; `aviato guide` prints it.
 
 ## The window
 
@@ -49,10 +71,12 @@ On Linux it needs WebKitGTK: `apt install libwebkit2gtk-4.1-dev`.
 
 - `crates/core`: reads a GLB, solves a clip into bone placements, checks it against its requirements.
 - `crates/view`: draws the frame sheets on the processor, without a graphics card.
+- `crates/sprites`: sprites of 3D clips, characters made of parts, and ready-made sprites put in line.
 - `crates/project`: versions, marks and everything else that the window and the agent share.
 - `crates/app`: the window, in Tauri. Its page is plain JavaScript in `crates/app/ui`.
 - `crates/cli`: the `aviato` command. Run it without arguments for help.
 - `examples/knight`: the KayKit Knight (CC0) and its clips: the five from the first trial and a jump.
+- `examples/knight-2d`: the same knight cut into parts, with two clips.
 
 ## Clip format
 
@@ -62,4 +86,4 @@ A clip is a TOML file: named poses, and keys that place them in time. A key can 
 
 ## License
 
-GPL-3.0-only, see `LICENSE`. The Knight model is CC0, see `examples/knight/KNIGHT-LICENSE.txt`.
+GPL-3.0-only, see `LICENSE`. The Knight model, and the 2D knight cut from it, are CC0, see `examples/knight/KNIGHT-LICENSE.txt`.
