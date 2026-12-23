@@ -8,11 +8,12 @@ use glam::{DMat3, DVec3};
 use serde::{Deserialize, Serialize};
 
 use crate::biped::read_name;
+use crate::object::Drive;
 use crate::rig::Character;
 use crate::skeleton::Joints;
 use crate::{Error, Result};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum PartKind {
     /// Stands on the ground: a pose places the foot and the engine bends the joints.
@@ -21,21 +22,47 @@ pub enum PartKind {
     Chain,
     /// Like a chain, but the same numbers mean the mirrored turn on the other side: a wing, fin or arm.
     Wing,
+    /// Objects only: a stiff part that slides, turns and grows about its pivot.
+    #[default]
+    Rigid,
+    /// Objects only: links that travel along a line, such as the treads of a tank or a conveyor.
+    Track,
 }
 
-/// A `[[part]]` of `character.toml`, for models whose build the engine does not recognise.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+/// A `[[part]]` of `character.toml`, for objects, and for creatures whose build the engine does not recognise.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Part {
     /// What clips call it. Mirrored parts end in `_l` and `_r`.
     pub name: String,
+    #[serde(default)]
     pub kind: PartKind,
-    /// The model's joints, from the base to the tip.
+    /// The model's joints, from the base to the tip. In an object: the nodes that move together, or the
+    /// links of a track in their order. `Link_*` means all that start so,
+    /// and `Wheel#2` the second of several with one name. The node called `name` if left out.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub bones: Vec<String>,
     /// Leg only: whether the last bone is a foot that lies on the ground. Guessed from its height if left out.
     pub foot: Option<bool>,
     /// Leg only: a joint after the foot that stays on the ground when the heel lifts.
     pub toes: Option<String>,
+    // Everything below is for objects.
+    /// The part that carries this one. What the model says if left out.
+    pub parent: Option<String>,
+    /// `[left, forward, up]` in model units: what the part turns about. Its own origin if left out.
+    pub pivot: Option<[f64; 3]>,
+    /// Without `slide`, `turn`, `size` and `aim` the part moves freely.
+    pub slide: Option<Drive>,
+    pub turn: Option<Drive>,
+    pub size: Option<Drive>,
+    /// A part that this one keeps pointing at, as a piston rod does.
+    pub aim: Option<String>,
+    /// Parts that this one is allowed to pass through.
+    pub through: Option<Vec<String>>,
+    /// Track only: the points that the links travel through. The links' own places if left out.
+    pub path: Option<Vec<[f64; 3]>>,
+    /// Track only: whether the end leads back to the start. True without `path`.
+    pub closed: Option<bool>,
 }
 
 /// A part in terms of the model's nodes.
@@ -255,7 +282,7 @@ pub enum Forward {
 }
 
 impl Forward {
-    fn axis(self) -> DVec3 {
+    pub(crate) fn axis(self) -> DVec3 {
         match self {
             Forward::PlusX => DVec3::X,
             Forward::MinusX => DVec3::NEG_X,
@@ -326,6 +353,12 @@ impl Body<'_> {
         let mut waiting = Vec::new();
         let mut taken = vec![root];
         for part in &character.part {
+            if matches!(part.kind, PartKind::Rigid | PartKind::Track) || part.bones.is_empty() {
+                return Err(Error::Invalid(format!(
+                    "part \"{}\": a part of a creature needs bones, and kind = \"leg\", \"chain\" or \"wing\"",
+                    part.name
+                )));
+            }
             let nodes = part.bones.iter().map(|b| node(b)).collect::<Result<Vec<_>>>()?;
             let toes = part.toes.as_deref().map(&node).transpose()?;
             let place = format!("[[part]] {}", part.name);

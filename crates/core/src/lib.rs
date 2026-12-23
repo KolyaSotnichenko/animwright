@@ -11,8 +11,11 @@ pub mod clip;
 pub mod creature;
 pub mod export;
 pub mod math;
+pub mod object;
+mod path;
 pub mod rig;
 mod skeleton;
+mod solid;
 pub mod solve;
 pub mod vary;
 

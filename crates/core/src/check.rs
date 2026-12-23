@@ -3,6 +3,7 @@ use std::ops::RangeInclusive;
 use glam::DVec3;
 
 use crate::clip::Clip;
+use crate::object::{self, Fault};
 use crate::rig::{Bone, Foot, Rig, RigBone, Side};
 use crate::solve::{Frame, Motion};
 
@@ -15,10 +16,13 @@ pub enum Kind {
     Reach,
     Ground,
     Turn,
+    Limit,
+    Through,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 6] = [Kind::Hit, Kind::Force, Kind::Slide, Kind::Ground, Kind::Turn, Kind::Reach];
+    pub const ALL: [Kind; 8] =
+        [Kind::Hit, Kind::Force, Kind::Slide, Kind::Ground, Kind::Turn, Kind::Reach, Kind::Limit, Kind::Through];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -28,6 +32,8 @@ impl Kind {
             Kind::Reach => "reach",
             Kind::Ground => "ground",
             Kind::Turn => "turn",
+            Kind::Limit => "limit",
+            Kind::Through => "through",
         }
     }
 }
@@ -99,8 +105,10 @@ pub fn check(clip: &Clip, rig: &Rig, motion: &Motion) -> Report {
         contacts.push(on);
     }
 
+    // An object may hang, be held or go under the ground, so only the clip can say that it must not.
+    let on_ground = rig.object.is_none() || require.max_below_ground.is_some();
     let limit = require.max_below_ground.unwrap_or(0.02 * rig.scale);
-    for RigBone { bone, name, .. } in &rig.bones {
+    for RigBone { bone, name, .. } in rig.bones.iter().filter(|_| on_ground) {
         let Some(points) = rig.surface.get(bone) else { continue };
         let depth: Vec<f64> = frames.iter().map(|f| depth(f, *bone, rig.joints[bone], points)).collect();
         worst(Kind::Ground, &depth, limit, format!("{name} is below the ground"), &mut checks);
@@ -112,7 +120,7 @@ pub fn check(clip: &Clip, rig: &Rig, motion: &Motion) -> Report {
     }
 
     let limit = require.max_limb_turn.unwrap_or(150.0);
-    for RigBone { bone, name, .. } in &rig.bones {
+    for RigBone { bone, name, .. } in rig.bones.iter().filter(|_| rig.object.is_none()) {
         let turns: Vec<f64> = std::iter::once(0.0)
             .chain(frames.windows(2).map(|w| {
                 let step = w[0].bones[bone].turn.transpose() * w[1].bones[bone].turn;
@@ -121,6 +129,16 @@ pub fn check(clip: &Clip, rig: &Rig, motion: &Motion) -> Report {
             }))
             .collect();
         worst(Kind::Turn, &turns, limit, format!("{name} snaps round in one frame"), &mut checks);
+    }
+
+    for fault in object::faults(clip, rig, frames) {
+        match fault {
+            Fault::Limit(what, over) => worst(Kind::Limit, &over, 0.0, what, &mut checks),
+            Fault::Turn(what, step) => worst(Kind::Turn, &step, limit, what, &mut checks),
+            Fault::Through(what, depth) => {
+                worst(Kind::Through, &depth, require.max_overlap.unwrap_or(0.02 * rig.scale), what, &mut checks);
+            }
+        }
     }
 
     let speeds = strike_speeds(clip, rig, motion);
@@ -149,6 +167,12 @@ pub fn check(clip: &Clip, rig: &Rig, motion: &Motion) -> Report {
 
 /// Where the striking part is in every frame. Empty when the clip strikes with a weapon and there is none.
 pub fn strike_path(clip: &Clip, rig: &Rig, motion: &Motion) -> Vec<DVec3> {
+    if let Some(piece) = rig.object.as_ref().and_then(|o| o.piece(clip.striker())) {
+        // The pivot of a hammer stays where it is while its head strikes.
+        let bone = piece.bones[0];
+        let tip = |f: &Frame| f.bones[&bone].carry(piece.tip - rig.joints[&bone]);
+        return motion.frames.iter().map(tip).collect();
+    }
     let bone = rig.find(clip.striker());
     motion.frames.iter().filter_map(|f| bone.map_or(f.weapon_tip, |b| Some(f.bones[&b].position))).collect()
 }
@@ -170,7 +194,7 @@ fn depth(frame: &Frame, bone: Bone, rest: DVec3, points: &[DVec3]) -> f64 {
     let placed = &frame.bones[&bone];
     // Only the height matters, so turn the vertical axis into the bone's rest space.
     let up = placed.turn.transpose() * DVec3::Z;
-    let lowest = points.iter().map(|p| up.dot(*p - rest)).fold(f64::INFINITY, f64::min);
+    let lowest = points.iter().map(|p| up.dot(*p - rest) * placed.size).fold(f64::INFINITY, f64::min);
     (-(placed.position.z + lowest)).max(0.0)
 }
 

@@ -108,7 +108,7 @@ impl Session {
             let Some(name) = channel.row.as_deref().filter(|r| *r != "weapon" || self.rig.weapon.is_some()) else {
                 continue;
             };
-            let keys = clip.channel_keys(channel).into_iter().map(|(frame, _)| frame);
+            let keys = clip.channel_keys(channel).into_iter().map(|(frame, ..)| frame);
             match rows.iter_mut().find(|(row, _)| *row == name) {
                 Some((_, frames)) => frames.extend(keys),
                 None => rows.push((name, keys.collect())),

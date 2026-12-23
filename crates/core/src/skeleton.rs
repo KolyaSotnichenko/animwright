@@ -6,7 +6,7 @@ use glam::{DMat3, DMat4, DQuat, DVec3};
 
 use crate::anatomy::{self, Anatomy};
 use crate::rig::{Bone, Character, Kind, Side};
-use crate::{Error, Result, biped, creature};
+use crate::{Error, Result, biped, creature, object};
 
 /// The model's nodes at rest, in glTF's space.
 pub(crate) struct Skeleton {
@@ -24,6 +24,7 @@ pub(crate) struct Skeleton {
     pub missing: Vec<Bone>,
     /// The parts of a creature.
     pub anatomy: Option<Anatomy>,
+    pub object: Option<object::Build>,
 }
 
 /// Names and family of the joints, for finding out which is which.
@@ -94,6 +95,7 @@ impl Skeleton {
             parents: &parents,
             all: &joints,
         };
+        let mut object = None;
         let (bones, missing, anatomy, facing) = match character.kind {
             Kind::Biped => {
                 let (bones, missing) = biped::find(&known, &character.bones)?;
@@ -106,6 +108,14 @@ impl Skeleton {
                 let of = creature::bones(&anatomy, &|_| String::new()).1;
                 let facing = anatomy.facing;
                 (of.into_iter().map(|(node, bone)| (bone, node)).collect(), Vec::new(), Some(anatomy), facing)
+            }
+            Kind::Object => {
+                let build = object::find(&known, character)?;
+                let of = object::bones(&build, &|_| String::new()).1;
+                object = Some(build);
+                let front = character.forward.map_or(DVec3::Z, |f| f.axis());
+                let facing = DMat3::from_cols(DVec3::Y.cross(front), DVec3::Y, front).transpose();
+                (of.into_iter().map(|(node, bone)| (bone, node)).collect(), Vec::new(), None, facing)
             }
         };
 
@@ -143,22 +153,25 @@ impl Skeleton {
                 }
             }
         }
-        // Small differences are the artist's choice.
-        let off = if soles.is_finite() && soles.abs() > (top - soles) * 0.02 { soles } else { 0.0 };
+        // Small differences are the artist's choice, and so is the place of an object: a gun is held, a lamp hangs.
+        let off = if object.is_none() && soles.is_finite() && soles.abs() > (top - soles) * 0.02 { soles } else { 0.0 };
         let fix = DMat4::from_translation(DVec3::NEG_Y * off) * turn;
         skins.iter_mut().for_each(|m| *m = fix * *m);
         bind.values_mut().for_each(|m| *m = fix * *m);
         let rest = (0..nodes.len()).map(|i| place(&bind, i)).collect();
         let height = if soles.is_finite() { top - off } else { 0.0 };
-        Ok(Self { rest, joints, skins, bones, missing, anatomy, height, parents })
+        Ok(Self { rest, joints, skins, bones, missing, anatomy, object, height, parents })
     }
 
     /// The bone that moves a node: its own, or that of the closest node above it.
     pub fn carrier(&self, node: usize) -> Option<Bone> {
-        std::iter::successors(Some(node), |i| self.parents[*i]).find_map(|i| {
-            let follows = self.anatomy.as_ref().and_then(|a| a.follows.get(&i));
-            self.role(i).or_else(|| follows.and_then(|f| self.role(*f)))
-        })
+        std::iter::successors(Some(node), |i| self.parents[*i]).find_map(|i| self.role(i).or_else(|| self.follows(i)))
+    }
+
+    /// The bone that a joint moves along with, though it does not hang from it.
+    pub fn follows(&self, node: usize) -> Option<Bone> {
+        let all = self.anatomy.as_ref().map(|a| &a.follows).or(self.object.as_ref().map(|o| &o.follows))?;
+        all.get(&node).and_then(|f| self.role(*f))
     }
 
     pub fn role(&self, node: usize) -> Option<Bone> {

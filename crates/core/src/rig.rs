@@ -9,7 +9,7 @@ use crate::clip::Channel;
 use crate::creature::Plan;
 use crate::skeleton::Skeleton;
 use crate::solve::Frame;
-use crate::{Error, Result, biped, creature};
+use crate::{Error, Result, biped, creature, object};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Side {
@@ -102,6 +102,8 @@ pub enum Kind {
     Biped,
     /// Any other body: four legs, eight, wings, none.
     Creature,
+    /// Not a body: stiff parts that slide and turn, such as a door, a turret or a car.
+    Object,
 }
 
 /// The `character.toml` beside a model.
@@ -128,11 +130,12 @@ pub struct Character {
     /// An empty name says that the model does not have this bone.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub bones: BTreeMap<String, String>,
-    /// Where the front of a creature is in the model's file, if the engine guesses wrong.
+    /// Where the front of a creature is in the model's file, if the engine guesses wrong, or that of an
+    /// object, if it is not +z.
     pub forward: Option<Forward>,
     /// The bone that carries the body of a creature.
     pub root: Option<String>,
-    /// What a creature is made of. Found from the model when left out.
+    /// What a creature or an object is made of. Found from the model when left out.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub part: Vec<Part>,
 }
@@ -218,6 +221,8 @@ pub struct Rig {
     pub channels: Vec<Channel>,
     /// How a creature is built. None for bodies of a known build.
     pub plan: Option<Plan>,
+    /// The parts of an object.
+    pub object: Option<object::Plan>,
     pub height: f64,
     /// Size compared with the knight of the examples. The default limits of the checks grow with it.
     pub scale: f64,
@@ -239,7 +244,8 @@ pub(crate) fn engine(v: DVec3) -> DVec3 {
 
 impl Rig {
     pub fn from_glb(bytes: &[u8], character: &Character) -> Result<Self> {
-        let gltf::Gltf { document, blob } = gltf::Gltf::from_slice(bytes)?;
+        let prepared = object::prepare(bytes, character)?;
+        let gltf::Gltf { document, blob } = gltf::Gltf::from_slice(prepared.as_deref().unwrap_or(bytes))?;
         let blob = blob.ok_or_else(|| Error::Invalid("the model must be a single .glb file".into()))?;
         let data = |buffer: gltf::Buffer| match buffer.source() {
             gltf::buffer::Source::Bin => Some(blob.as_slice()),
@@ -367,7 +373,19 @@ impl Rig {
             let of = skeleton.bones.iter().map(|(b, i)| (*i, *b)).collect();
             creature::plan(anatomy, &joints, &surface, &of)
         });
+        let mut object = None;
         let (bones, feet, channels) = match (&plan, &skeleton.anatomy) {
+            _ if skeleton.object.is_some() => {
+                let build = skeleton.object.as_ref().expect("just checked");
+                let (bones, of) = object::bones(build, &name);
+                let others = (0..nodes.len()).filter(|i| !of.contains_key(i) && !name(*i).is_empty()).filter_map(|i| {
+                    let carrier = nearest[i].unwrap_or(Bone::Hips);
+                    Some((name(i), bones.iter().find(|b| b.bone == carrier)?.name.clone()))
+                });
+                let (plan, channels) = object::plan(build, &of, &joints, &mesh_out, others.collect())?;
+                object = Some(plan);
+                (bones, Vec::new(), channels)
+            }
             (Some(plan), Some(anatomy)) => {
                 let bones = creature::bones(anatomy, &name).0;
                 let channels = creature::channels(plan, &bones);
@@ -382,14 +400,14 @@ impl Rig {
         for points in surface.values_mut() {
             *points = outline(points);
         }
-        let height = match plan {
+        let height = match plan.is_some() || object.is_some() {
             // Long, low bodies such as snakes are bigger than they are high.
-            Some(_) => {
+            true => {
                 let points = || surface.values().flatten().copied();
                 let size = points().fold(DVec3::MIN, DVec3::max) - points().fold(DVec3::MAX, DVec3::min);
                 size.z.max(size.x.max(size.y) / 2.0)
             }
-            None => surface.values().flatten().map(|p| p.z).fold(joints[&Bone::Head].z, f64::max),
+            false => surface.values().flatten().map(|p| p.z).fold(joints[&Bone::Head].z, f64::max),
         };
         Ok(Self {
             kind: character.kind,
@@ -397,6 +415,7 @@ impl Rig {
             feet,
             channels,
             plan,
+            object,
             height,
             scale: height / KNIGHT,
             joints,

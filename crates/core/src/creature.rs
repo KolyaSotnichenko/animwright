@@ -181,7 +181,8 @@ pub(crate) fn channels(plan: &Plan, bones: &[RigBone]) -> Vec<Channel> {
                 }
                 add(format!("{name}_knee"), &[], row);
             }
-            PartKind::Chain | PartKind::Wing => {
+            // `anatomy` lets no other kind into a creature.
+            PartKind::Chain | PartKind::Wing | PartKind::Rigid | PartKind::Track => {
                 let parts = if part.kind == PartKind::Wing { &WING } else { &TURN };
                 add(name.clone(), parts, row);
                 if part.bones.len() > 1 {
@@ -214,7 +215,8 @@ pub(crate) fn solve_frame(pose: &dyn Fn(&str, f64) -> Vec<f64>, trail: &dyn Fn(&
 
     let moved = authored(&pose("body", 0.0));
     let turned = turn(&pose("body_turn", 0.0));
-    let body = Placed { position: plan.center + moved + turned * (rest(Bone::Hips) - plan.center), turn: turned };
+    let body =
+        Placed { position: plan.center + moved + turned * (rest(Bone::Hips) - plan.center), turn: turned, size: 1.0 };
     let mut bones = HashMap::from([(Bone::Hips, body)]);
     let mut foot_missed_by = Vec::new();
     let hang = if rig.feet.is_empty() { 0.0 } else { pose("legs_hang", 0.0)[0].clamp(0.0, 1.0) };
@@ -245,14 +247,15 @@ pub(crate) fn solve_frame(pose: &dyn Fn(&str, f64) -> Vec<f64>, trail: &dyn Fn(&
             foot_missed_by.push(missed);
             let mut at = base;
             for (i, bone) in part.bones.iter().enumerate() {
-                bones.insert(*bone, Placed { position: at, turn: turns[i] });
+                bones.insert(*bone, Placed { position: at, turn: turns[i], size: 1.0 });
                 at += turns[i] * (part.pivots.get(i + 1).copied().unwrap_or(part.end) - part.pivots[i]);
             }
             if let Some(paw) = &part.paw {
-                let placed = Placed { position: at, turn: paw_turn };
+                let placed = Placed { position: at, turn: paw_turn, size: 1.0 };
                 bones.insert(paw.bone, placed);
                 if let Some(toes) = paw.toes {
-                    bones.insert(toes, Placed { position: carry(&placed, paw.bone, rest(toes)), turn: flat });
+                    bones
+                        .insert(toes, Placed { position: carry(&placed, paw.bone, rest(toes)), turn: flat, size: 1.0 });
                 }
             }
             continue;
@@ -283,7 +286,7 @@ pub(crate) fn solve_frame(pose: &dyn Fn(&str, f64) -> Vec<f64>, trail: &dyn Fn(&
             };
             let turned = before.1.turn * local;
             let pivot = carry(&before.1, before.0, part.pivots[i]);
-            let placed = Placed { position: pivot + turned * (rest(*bone) - part.pivots[i]), turn: turned };
+            let placed = Placed { position: pivot + turned * (rest(*bone) - part.pivots[i]), turn: turned, size: 1.0 };
             bones.insert(*bone, placed);
             before = (*bone, placed);
         }

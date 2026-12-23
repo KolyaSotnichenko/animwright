@@ -5,10 +5,10 @@ use std::collections::BTreeMap;
 use glam::{DMat3, DMat4, DQuat, DVec3};
 use serde_json::{Map, Value, json};
 
-use crate::rig::{Bone, Character, Side, plain};
+use crate::rig::{Bone, Character, Kind, Side, plain};
 use crate::skeleton::Skeleton;
 use crate::solve::Motion;
-use crate::{Error, Result};
+use crate::{Error, Result, object};
 
 const FLOAT: u32 = 5126;
 
@@ -37,6 +37,8 @@ struct Joint {
 
 impl Exporter {
     pub fn new(model: &[u8], character: &Character) -> Result<Self> {
+        let prepared = object::prepare(model, character)?;
+        let model = prepared.as_deref().unwrap_or(model);
         let gltf::Gltf { document, blob } = gltf::Gltf::from_slice(model)?;
         let blob = blob.ok_or_else(|| Error::Invalid("the model must be a single .glb file".into()))?;
         let skeleton = Skeleton::read(&document, &blob, character)?;
@@ -73,9 +75,9 @@ impl Exporter {
                     above: skeleton.parents[i].map_or(DMat4::IDENTITY, |p| skeleton.rest[p]),
                     rest: skeleton.rest[i],
                     bone: skeleton.role(i),
-                    follows: match &skeleton.anatomy {
-                        Some(anatomy) => anatomy.follows.get(&i).and_then(|f| skeleton.role(*f)),
-                        None => helper(&plain(&name)),
+                    follows: match character.kind {
+                        Kind::Biped => helper(&plain(&name)),
+                        Kind::Creature | Kind::Object => skeleton.follows(i),
                     },
                     name,
                 }
@@ -109,7 +111,8 @@ impl Exporter {
     pub fn clip(&self, name: &str, motion: &Motion, fps: f64, root_motion: bool) -> Vec<u8> {
         let root = root_motion.then(|| self.root()).flatten();
         let start = motion.frames[0].bones[&Bone::Hips].position;
-        let mut tracks: Vec<Vec<(DVec3, DQuat)>> = vec![Vec::with_capacity(motion.frames.len()); self.joints.len()];
+        let mut tracks: Vec<Vec<(DVec3, DQuat, DVec3)>> =
+            vec![Vec::with_capacity(motion.frames.len()); self.joints.len()];
         for frame in &motion.frames {
             let moved = |bone: Bone, rest: DMat4, joint: DVec3| {
                 let placed = &frame.bones[&bone];
@@ -117,7 +120,7 @@ impl Exporter {
                 let axes = DMat3::from_cols(DVec3::X, DVec3::Z, DVec3::NEG_Y);
                 let turn = axes.transpose() * placed.turn * axes;
                 DMat4::from_translation(gltf(placed.position))
-                    * DMat4::from_mat3(turn)
+                    * DMat4::from_mat3(turn * placed.size)
                     * DMat4::from_translation(-joint)
                     * rest
             };
@@ -136,19 +139,19 @@ impl Exporter {
                     above * at_rest.inverse() * joint.rest
                 };
                 now.push(place);
-                let (_, turn, position) = (above.inverse() * place).to_scale_rotation_translation();
+                let (size, turn, position) = (above.inverse() * place).to_scale_rotation_translation();
                 // The same turn has two spellings. Keep to one, so that blending takes the short way.
                 let turn = match tracks[i].last() {
-                    Some((_, before)) if before.dot(turn) < 0.0 => -turn,
+                    Some((_, before, _)) if before.dot(turn) < 0.0 => -turn,
                     _ => turn,
                 };
-                tracks[i].push((position, turn.normalize()));
+                tracks[i].push((position, turn.normalize(), size));
             }
         }
         self.write(name, &tracks, fps)
     }
 
-    fn write(&self, name: &str, tracks: &[Vec<(DVec3, DQuat)>], fps: f64) -> Vec<u8> {
+    fn write(&self, name: &str, tracks: &[Vec<(DVec3, DQuat, DVec3)>], fps: f64) -> Vec<u8> {
         let mut document = self.document.clone();
         let mut blob = self.blob.clone();
         let count = tracks.first().map_or(0, Vec::len);
@@ -172,10 +175,15 @@ impl Exporter {
         let input = add(&times, "SCALAR", 1);
         let (mut samplers, mut channels) = (Vec::new(), Vec::new());
         for (joint, track) in self.joints.iter().zip(tracks) {
-            let places: Vec<f32> = track.iter().flat_map(|(p, _)| p.as_vec3().to_array()).collect();
-            let turns: Vec<f32> = track.iter().flat_map(|(_, q)| q.as_quat().to_array()).collect();
+            let places: Vec<f32> = track.iter().flat_map(|(p, ..)| p.as_vec3().to_array()).collect();
+            let turns: Vec<f32> = track.iter().flat_map(|(_, q, _)| q.as_quat().to_array()).collect();
             // Every joint gets both tracks, so that a game never fills a missing one with another pose.
-            for (path, output) in [("translation", add(&places, "VEC3", 3)), ("rotation", add(&turns, "VEC4", 4))] {
+            let mut outputs = vec![("translation", add(&places, "VEC3", 3)), ("rotation", add(&turns, "VEC4", 4))];
+            if track.iter().any(|(.., s)| s.distance(track[0].2) > 1e-5 * track[0].2.length()) {
+                let sizes: Vec<f32> = track.iter().flat_map(|(.., s)| s.as_vec3().to_array()).collect();
+                outputs.push(("scale", add(&sizes, "VEC3", 3)));
+            }
+            for (path, output) in outputs {
                 channels.push(json!({"sampler": samplers.len(), "target": {"node": joint.node, "path": path}}));
                 samplers.push(json!({"input": input, "interpolation": "LINEAR", "output": output}));
             }
@@ -206,7 +214,7 @@ fn helper(name: &str) -> Option<Bone> {
     })
 }
 
-fn list<'a>(document: &'a mut Value, name: &str) -> &'a mut Vec<Value> {
+pub(crate) fn list<'a>(document: &'a mut Value, name: &str) -> &'a mut Vec<Value> {
     if !document[name].is_array() {
         document[name] = json!([]);
     }
@@ -347,7 +355,7 @@ fn each_view(document: &mut Value, visit: &mut dyn FnMut(&mut Value)) {
     }
 }
 
-fn glb(document: &Value, blob: &[u8]) -> Vec<u8> {
+pub(crate) fn glb(document: &Value, blob: &[u8]) -> Vec<u8> {
     let mut document = document.clone();
     document["asset"]["generator"] = json!("Aviato");
     document["buffers"] = json!([{"byteLength": blob.len()}]);

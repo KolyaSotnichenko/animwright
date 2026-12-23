@@ -11,6 +11,7 @@ path = "src/main.rs"
 [dependencies]
 anyhow.workspace = true
 aviato-core = { path = "../core" }
+glam.workspace = true
 aviato-project = { path = "../project" }
 aviato-view = { path = "../view" }
 base64 = "0.22"
