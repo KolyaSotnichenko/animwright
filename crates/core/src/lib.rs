@@ -4,9 +4,11 @@
 //! forward. Clip files use the friendlier `[left, forward, up]` order.
 
 pub mod adopt;
+pub mod anatomy;
 pub mod biped;
 pub mod check;
 pub mod clip;
+pub mod creature;
 pub mod export;
 pub mod math;
 pub mod rig;

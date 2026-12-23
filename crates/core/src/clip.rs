@@ -3,6 +3,8 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+use crate::anatomy::PartKind;
+use crate::creature::Part;
 use crate::rig::Rig;
 use crate::{Error, Result};
 
@@ -85,6 +87,9 @@ pub struct Clip {
     /// Frames by which a channel trails the rest of the body.
     #[serde(default)]
     pub lag: BTreeMap<String, f64>,
+    /// Creatures only: frames by which each bone of a part trails the bone before it, so that a wave runs along it.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub trail: BTreeMap<String, f64>,
     #[serde(default)]
     pub pose: BTreeMap<String, Pose>,
     #[serde(rename = "key")]
@@ -214,6 +219,17 @@ impl Clip {
         }
         for name in self.lag.keys() {
             rig.channel(name).ok_or_else(|| unknown_channel("lag", name, rig))?;
+        }
+        for (name, step) in &self.trail {
+            let bends = |p: &&Part| p.kind != PartKind::Leg && p.bones.len() > 1;
+            let known: Vec<&str> =
+                rig.plan.iter().flat_map(|p| &p.parts).filter(bends).map(|p| p.name.as_str()).collect();
+            if !known.contains(&name.as_str()) || !step.is_finite() {
+                return Err(Error::Invalid(format!(
+                    "trail: \"{name}\" needs a finite number and must be one of: {}",
+                    known.join(", ")
+                )));
+            }
         }
         for vary in &self.vary {
             if let Some(bad) = vary.channels.iter().find(|c| rig.component(c).is_none()) {

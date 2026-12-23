@@ -36,6 +36,18 @@ pub fn describe_rig(rig: &Rig) -> String {
             p.z
         );
     }
+    if let Some(plan) = &rig.plan {
+        let name = |bone| rig.name(bone);
+        for part in &plan.parts {
+            let bones: Vec<&str> =
+                part.bones.iter().chain(part.paw.iter().map(|p| &p.bone)).map(|b| name(*b)).collect();
+            let kind = format!("{:?}", part.kind).to_lowercase();
+            let _ = writeln!(out, "{kind:<6} {:<14} on {:<12} {}", part.name, name(part.parent), bones.join(" "));
+        }
+        let channels: Vec<&str> = rig.channels.iter().map(|c| c.name.as_str()).collect();
+        let _ = write!(out, "size         {:.3}\nchannels     {}", rig.height, channels.join(" "));
+        return out;
+    }
     let _ = match &rig.weapon {
         Some(w) => write!(out, "weapon       length {:.3}", w.tip.distance(w.grip)),
         None => write!(out, "weapon       none"),
@@ -60,7 +72,7 @@ pub fn describe_report(clip: &Clip, rig: &Rig, report: &Report) -> String {
     }
     for i in report.issues() {
         let (from, to) = (i.frames.start(), i.frames.end());
-        let _ = write!(out, "\n     frames {from}-{to}: {} ({:.3}, limit {})", i.what, i.value, i.limit);
+        let _ = write!(out, "\n     frames {from}-{to}: {} ({:.3}, limit {:.3})", i.what, i.value, i.limit);
     }
     out
 }
