@@ -5,6 +5,7 @@ import { Flat } from './flat.js';
 import * as sprites from './sprites.js';
 import { Stage } from './stage.js';
 import { tips } from './tip.js';
+import { watch } from './updates.js';
 import { drawLines, drawPoses, tall } from './timeline.js';
 import { CHECKS, PARTS, about, ago, count, measured, part as partName, wanted } from './words.js';
 
@@ -17,7 +18,7 @@ const COLUMNS = 3;
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
 
 const S = {
-  tab: 'clip', data: null, id: null,
+  tab: 'clip', data: null, id: null, agents: [], // names of the connected agents
   version: null, // null shows the file as it is now
   clip: null, before: null, beforeVersion: null, error: '', pictures: '',
   time: 0, playing: false, speed: 1, tool: 'look', side: 'over', follow: true, compare: false,
@@ -347,8 +348,7 @@ function header() {
   $('title').textContent = S.data?.name ?? '';
   // An agent speaks only while it works, so a quiet one is still connected. It is also the same in every folder.
   const { agent, at } = S.data?.activity ?? {};
-  if (agent) localStorage.setItem('agent', agent);
-  const known = agent || localStorage.getItem('agent');
+  const known = agent || S.agents.join(', ');
   const state = at ? working() ? known || 'Агент' : `${known || 'Агент'}, ${ago(Date.now() - skew - at)}` : known || 'Підключити агента';
   $('agent').dataset.tip = working() ? 'Агент працює' : at ? 'Агент чекає на твоє прохання. Час показує його останній крок.' : known ? 'З цим персонажем агент ще не працював' : 'Показати, як підключити';
   fill($('agent'), h('span', { cls: `dot${working() ? ' live' : known ? ' idle' : ''}` }), state);
@@ -647,7 +647,7 @@ async function dropped(path) {
 }
 
 const agentPanel = (place) => agents.panel(place, {
-  open: Boolean(S.data) && !S.home, copy, connected: (name) => { localStorage.setItem('agent', name); header(); },
+  open: Boolean(S.data) && !S.home, copy, changed: (names) => { S.agents = names; header(); },
 });
 
 async function dialog() {
@@ -743,6 +743,8 @@ async function begin() {
   fill($('open'), icon('folder'));
   fill($('add'), icon('add'));
   tips();
+  agents.connected().then((names) => { S.agents = names; header(); }).catch(console.error);
+  watch($('update'), (text) => toast(text, true));
   document.addEventListener('keydown', keys);
   new ResizeObserver(() => { poses(); dirty = true; }).observe($('view'));
   setInterval(() => { if (S.data && !S.home) { header(); bar(); } }, 15_000);
