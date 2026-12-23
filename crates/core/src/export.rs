@@ -120,7 +120,9 @@ impl Exporter {
         let mut taken: BTreeSet<String> = self.joints.iter().map(|j| plain(&j.name)).collect();
         let joints: BTreeSet<usize> = self.joints.iter().map(|j| j.node).collect();
         for (i, node) in list(&mut self.document, "nodes").iter_mut().enumerate() {
-            let Some(name) = node["name"].as_str().map(str::to_owned).filter(|_| !joints.contains(&i)) else { continue };
+            let Some(name) = node["name"].as_str().map(str::to_owned).filter(|_| !joints.contains(&i)) else {
+                continue;
+            };
             if taken.contains(&plain(&name)) {
                 let mut free = std::iter::once(format!("{name}_mesh")).chain((2..).map(|n| format!("{name}_mesh_{n}")));
                 node["name"] = json!(free.find(|n| taken.insert(plain(n))));
@@ -263,7 +265,14 @@ impl Exporter {
     }
 
     /// Adds one animation's numbers to the file and returns the animation.
-    fn write(&self, take: &Take, tracks: &[Vec<Key>], sized: &[bool], document: &mut Value, blob: &mut Vec<u8>) -> Value {
+    fn write(
+        &self,
+        take: &Take,
+        tracks: &[Vec<Key>],
+        sized: &[bool],
+        document: &mut Value,
+        blob: &mut Vec<u8>,
+    ) -> Value {
         let motion = take.motion;
         let count = tracks.first().map_or(0, Vec::len);
         let times: Vec<f32> = (0..count).map(|i| (i as f64 / take.fps) as f32).collect();

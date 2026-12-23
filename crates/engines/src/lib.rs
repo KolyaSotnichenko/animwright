@@ -71,13 +71,7 @@ pub struct Exported {
 
 /// Writes the folder. Without `clips` it takes every accepted clip beside the character. For Godot
 /// and Unity the folder must be inside the game's project.
-pub fn export(
-    engine: Engine,
-    character: &Path,
-    clips: &[PathBuf],
-    out: &Path,
-    options: &Options,
-) -> Result<Exported> {
+pub fn export(engine: Engine, character: &Path, clips: &[PathBuf], out: &Path, options: &Options) -> Result<Exported> {
     let folder = std::path::absolute(out)?;
     // Before the slow part, so that a wrong folder is noticed at once.
     let home = home(engine, &folder)?;

@@ -67,7 +67,7 @@ The button writes only what belongs to Aviato and leaves the rest of the agent's
 
 Without the window, install the command with `cargo install --path crates/cli` and run `aviato connect`, or `aviato connect codex` for only one. `aviato disconnect codex` undoes it. For any other agent, the server is started with `aviato mcp`; give it the full path of the program.
 
-The agent gets fifteen tools: `guide`, `rig`, `joints`, `bind`, `look`, `check`, `vary`, `sprites`, `align`, `cut`, `feedback`, `close_mark`, `unreal`, `unreal_sprites` and `imported`. `joints`, `bind`, `look`, `vary`, `sprites` and `align` return pictures in the answer. `skills/aviato` holds the same guide as a skill, with details in `references`; `aviato guide` and `aviato guide <topic>` print them.
+The agent gets seventeen tools: `guide`, `rig`, `joints`, `bind`, `look`, `check`, `vary`, `sprites`, `align`, `cut`, `feedback`, `close_mark`, `unreal`, `unreal_sprites`, `export`, `export_sprites` and `imported`. `joints`, `bind`, `look`, `vary`, `sprites` and `align` return pictures in the answer. `skills/aviato` holds the same guide as a skill, with details in `references`; `aviato guide` and `aviato guide <topic>` print them.
 
 ## The window
 
@@ -97,6 +97,24 @@ One model unit is one metre, so a model that is 1.8 units tall is 180 cm in Unre
 
 For Paper2D, `aviato unreal-sprites folder` adds a similar script to a folder of sprite sheets. It makes the texture, the sprites and a flipbook for each direction. Flipbooks have no notifies, so the times of the strike and the steps, in seconds, are in the flipbook's metadata, as `Aviato.Hit` and `Aviato.Step_L`. Sprites seen from above reach a little below the point on the ground, so a floor in front of them would cut them off.
 
+## Godot, Unity and other engines
+
+```
+aviato export godot character.toml my-game/characters/knight
+aviato export unity character.toml MyGame/Assets/Characters/Knight
+aviato export glb character.toml for-any-engine
+```
+
+Each takes the accepted version of every clip and writes one GLB with all of them. For Godot and Unity the folder must be inside the game's project, and the engine imports it by itself when its window is next in front.
+
+- **Godot 4**: the scene of the GLB has an `AnimationPlayer` with the clips, repeating those that loop, and a node `AviatoEvents` whose signal `event(name, clip)` tells of `Hit`, `Step_L` and `Step_R`. For root motion, set `root_motion_track` to the bone that the command names. Tested in Godot 4.7 with every example.
+- **Unity 6**: a script builds a clip with events for each animation, an Animator Controller and a prefab whose `AviatoEvents` component has the event `onEvent`. It needs Unity's package `com.unity.cloud.gltfast` and offers to add it. The script compiles against Unity 6.6 but has not been run in the editor yet.
+- **Any other engine**: `aviato.json` beside the GLB lists loops, events in frames and seconds, and where the joints must be. The same, without the joints, is in the `extras` of each animation in the GLB.
+
+The import in Godot and Unity compares the joints with Aviato's; `aviato imported <folder>` shows the result.
+
+Sprites work the same way: put the sheets into a folder of the project and run `aviato export-sprites godot <folder>`, or `unity`. Godot gets a ready `AnimatedSprite2D` scene with all clips and directions, and Unity a prefab. Other engines read the sheets as they are, in TexturePacker's format.
+
 ## Layout
 
 - `crates/core`: reads a GLB, solves a clip into bone placements, checks it against its requirements.
@@ -104,6 +122,7 @@ For Paper2D, `aviato unreal-sprites folder` adds a similar script to a folder of
 - `crates/autorig`: finds the joints of a model without a skeleton and binds its skin.
 - `crates/sprites`: sprites of 3D clips, characters made of parts, and ready-made sprites put in line.
 - `crates/project`: versions, marks and everything else that the window and the agent share.
+- `crates/engines`: export to Godot, Unity and plain GLB, and what all engines share.
 - `crates/unreal`: the files and the import script for Unreal Engine.
 - `crates/agents`: tells the agents on this computer how to start Aviato.
 - `crates/app`: the window, in Tauri. Its page is plain JavaScript in `crates/app/ui`.

@@ -14,7 +14,10 @@ const EVENTS: &str = "aviato_events.gd";
 pub fn project(folder: &Path) -> Result<PathBuf> {
     match folder.ancestors().find(|f| f.join("project.godot").exists()) {
         Some(home) => Ok(home.to_owned()),
-        None => bail!("{} is not inside a Godot project. Write to a folder beside or below its project.godot", folder.display()),
+        None => bail!(
+            "{} is not inside a Godot project. Write to a folder beside or below its project.godot",
+            folder.display()
+        ),
     }
 }
 
@@ -107,6 +110,12 @@ mod tests {
     fn settings_of_the_person_stay() {
         let old = "[remap]\nuid=\"uid://x\"\n[params]\nnodes/root_scale=2.0\nanimation/fps=30\n";
         let new = with(old, &[("animation/fps", "60".into()), ("animation/trimming", "false".into())]);
-        assert_eq!(new, "[remap]\nuid=\"uid://x\"\n[params]\nnodes/root_scale=2.0\nanimation/fps=60\nanimation/trimming=false\n".to_owned() + EVERY_KEY + "\n");
+        assert_eq!(
+            new,
+            "[remap]\nuid=\"uid://x\"\n[params]\nnodes/root_scale=2.0\nanimation/fps=60\nanimation/trimming=false\n"
+                .to_owned()
+                + EVERY_KEY
+                + "\n"
+        );
     }
 }

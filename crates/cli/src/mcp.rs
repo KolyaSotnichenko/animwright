@@ -4,6 +4,7 @@ use std::io::Cursor;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
+use aviato_engines::Engine as Game;
 use aviato_project::{Author, Project, Variants};
 use aviato_unreal::Options;
 use base64::Engine;
@@ -24,7 +25,7 @@ The person may be watching in the Aviato window, so say in `note` what you saw a
 
 #[derive(Deserialize, schemars::JsonSchema)]
 struct GuideInput {
-    /// Part of the guide: "moves", "creatures", "objects", "details", "autorig", "unreal", "sprites", "parts" or "align". The main part, which says when to read the others, if left out.
+    /// Part of the guide: "moves", "creatures", "objects", "details", "autorig", "unreal", "godot", "unity", "glb", "sprites", "parts" or "align". The main part, which says when to read the others, if left out.
     topic: Option<String>,
 }
 
@@ -102,8 +103,32 @@ struct UnrealSpritesInput {
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
+struct ExportInput {
+    /// "godot", "unity", or "glb" for any other engine.
+    engine: String,
+    /// Path to the character.toml beside the model.
+    character: PathBuf,
+    /// Folder to write to, one for each character. For Godot and Unity it must be inside the game's project.
+    out: PathBuf,
+    /// Paths to the clips. Without it, every clip that the person accepted.
+    clips: Option<Vec<PathBuf>>,
+    /// Export clips that the person has not accepted too. Only if they asked for it.
+    drafts: Option<bool>,
+    /// Let the root bone carry a character that travels. On by default.
+    root_motion: Option<bool>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct ExportSpritesInput {
+    /// "godot" or "unity". Any other engine reads the sheets as they are.
+    engine: String,
+    /// Folder with the sprite sheets, each a .png with its .json, inside the game's project.
+    folder: PathBuf,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
 struct ImportedInput {
-    /// The folder that `unreal` or `unreal_sprites` prepared.
+    /// The folder that `unreal`, `export` or one of their sprite tools prepared.
     out: PathBuf,
 }
 
@@ -342,12 +367,42 @@ impl Server {
     }
 
     #[tool(
-        description = "Read what Unreal made of an export, after its script has run: assets, notifies, and how far each joint is from where it should be.",
+        description = "Write the accepted clips for Godot 4 or Unity 6, into the game's project, or as one GLB for any other engine. Loops and events of strikes and steps are included. For Unreal use `unreal`.",
+        annotations(read_only_hint = false, destructive_hint = false)
+    )]
+    async fn export(&self, Parameters(input): Parameters<ExportInput>) -> CallToolResult {
+        run(move || {
+            let options = aviato_engines::Options {
+                root_motion: input.root_motion.unwrap_or(true),
+                drafts: input.drafts.unwrap_or(false),
+            };
+            let clips = input.clips.unwrap_or_default();
+            let engine = Game::named(&input.engine)?;
+            let exported = aviato_engines::export(engine, &input.character, &clips, &input.out, &options)?;
+            Ok(vec![ContentBlock::text(exported.summary())])
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Make a folder of sprite sheets inside a Godot or Unity project ready to use: a scene or prefab with every clip and direction, and events of strikes and steps.",
+        annotations(read_only_hint = false, destructive_hint = false)
+    )]
+    async fn export_sprites(&self, Parameters(input): Parameters<ExportSpritesInput>) -> CallToolResult {
+        run(move || {
+            let ready = aviato_engines::export_sprites(Game::named(&input.engine)?, &input.folder)?;
+            Ok(vec![ContentBlock::text(ready.summary())])
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Read what the game engine made of an export, after it has imported it: assets, events, and how far each joint is from where it should be.",
         annotations(read_only_hint = true)
     )]
     async fn imported(&self, Parameters(input): Parameters<ImportedInput>) -> CallToolResult {
         run(move || {
-            let found = aviato_unreal::result(&input.out)?;
+            let found = work::imported(&input.out)?;
             Ok(vec![ContentBlock::text(found.map_or(work::NOT_IMPORTED.to_owned(), |(_, text)| text))])
         })
         .await

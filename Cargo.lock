@@ -193,6 +193,7 @@ dependencies = [
  "aviato-core",
  "aviato-project",
  "glam",
+ "image",
  "serde",
  "serde_json",
  "tempfile",

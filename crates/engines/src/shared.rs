@@ -210,10 +210,7 @@ fn samples(
                 .bones
                 .iter()
                 .filter_map(|b| {
-                    Some((
-                        exporter.joint_name(b.bone)?.to_owned(),
-                        place(motion.frames[frame].bones[&b.bone].position),
-                    ))
+                    Some((exporter.joint_name(b.bone)?.to_owned(), place(motion.frames[frame].bones[&b.bone].position)))
                 })
                 .collect(),
         })
