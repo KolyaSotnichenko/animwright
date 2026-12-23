@@ -8,6 +8,6 @@
 
 Then connect your agent (Claude Code, Codex, Cursor, Gemini CLI or VS Code) with the button beside its name and pick a character. No Rust or terminal is needed.
 
-If you have version 0.2.0 or later, press the button with the new version in the header instead: the app updates itself.
+If you have version 0.2.0 or later, press the button with the new version at the top right instead (in 0.2.0 and 0.3.0 it appears once a character is open): the app updates itself.
 
 If you have Aviato 0.1.0, which is what this app was called before, install this version and remove the old app. Characters, versions and connected agents carry over when Animwright starts.
