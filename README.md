@@ -9,6 +9,8 @@
 
 <p align="center">
   <a href="https://github.com/KolyaSotnichenko/aviato/actions/workflows/ci.yml"><img src="https://github.com/KolyaSotnichenko/aviato/actions/workflows/ci.yml/badge.svg?branch=main" alt="Tests"></a>
+  <a href="https://github.com/KolyaSotnichenko/aviato/releases"><img src="https://img.shields.io/github/v/release/KolyaSotnichenko/aviato?include_prereleases&label=version&color=ff6a3d" alt="Latest version"></a>
+  <a href="#install"><img src="https://img.shields.io/badge/platform-Mac%20%7C%20Windows%20%7C%20Linux-96969c" alt="Platforms: Mac, Windows, Linux"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-ff6a3d" alt="License: GPL-3.0"></a>
   <img src="https://img.shields.io/badge/status-early-96969c" alt="Status: early">
 </p>
