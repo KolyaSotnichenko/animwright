@@ -16,6 +16,7 @@
 </p>
 
 <p align="center">
+  <a href="https://animwright.vercel.app">Website</a> ·
   <a href="#install">Install</a> ·
   <a href="#make-your-first-animation">First animation</a> ·
   <a href="docs/usage.md">Docs</a> ·

@@ -43,7 +43,7 @@ dependencies = [
 
 [[package]]
 name = "animwright-agents"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "include_dir",
  "serde",
@@ -55,7 +55,7 @@ dependencies = [
 
 [[package]]
 name = "animwright-app"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "animwright-agents",
  "animwright-autorig",
@@ -80,7 +80,7 @@ dependencies = [
 
 [[package]]
 name = "animwright-autorig"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "animwright-core",
  "animwright-view",
@@ -97,7 +97,7 @@ dependencies = [
 
 [[package]]
 name = "animwright-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "animwright-agents",
  "animwright-autorig",
@@ -121,7 +121,7 @@ dependencies = [
 
 [[package]]
 name = "animwright-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "glam",
  "gltf",
@@ -135,7 +135,7 @@ dependencies = [
 
 [[package]]
 name = "animwright-engines"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "animwright-core",
  "animwright-project",
@@ -149,7 +149,7 @@ dependencies = [
 
 [[package]]
 name = "animwright-project"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "dunce",
@@ -160,7 +160,7 @@ dependencies = [
 
 [[package]]
 name = "animwright-sprites"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "animwright-core",
  "animwright-view",
@@ -176,7 +176,7 @@ dependencies = [
 
 [[package]]
 name = "animwright-unreal"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "animwright-core",
  "animwright-engines",
@@ -190,7 +190,7 @@ dependencies = [
 
 [[package]]
 name = "animwright-view"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "animwright-core",
  "anyhow",
