@@ -184,3 +184,59 @@ fn bones_that_a_model_has_can_be_cloth() {
     let moved = |f: usize| motion.frames[f].bones[&hem].position - motion.frames[f].bones[&Bone::Hips].position;
     assert!((1..16).any(|f| moved(f).distance(moved(0)) > 0.02));
 }
+
+/// The knight with its cape, read as another kind of body.
+fn knight_as(kind: aviato_core::rig::Kind) -> Rig {
+    let character = Character::read(&example("knight/character.toml")).unwrap();
+    let model = std::fs::read(example("knight/Knight.glb")).unwrap();
+    let weapon = None;
+    Rig::from_glb(&model, &Character { kind, weapon, ..character }).unwrap()
+}
+
+fn clip(rig: &Rig, keys: &[(usize, &str)]) -> (Clip, Motion) {
+    let mut text = format!("name = \"t\"\nframes = {}\n", keys.last().unwrap().0);
+    keys.iter().for_each(|(f, set)| text += &format!("[[key]]\nframe = {f}\n[key.set]\n{set}\n"));
+    let clip = Clip::parse(&text).unwrap();
+    clip.fits(rig).unwrap();
+    let motion = solve(&clip, rig);
+    (clip, motion)
+}
+
+fn cloth_issues(clip: &Clip, rig: &Rig, motion: &Motion) -> Vec<String> {
+    check(clip, rig, motion).issues().filter(|i| i.kind == Kind::Cloth).map(|i| i.what.clone()).collect()
+}
+
+#[test]
+fn a_creature_has_cloth_and_a_face() {
+    let rig = knight_as(aviato_core::rig::Kind::Creature);
+    let (clip_, motion) =
+        clip(&rig, &[(0, "body_turn = [0, 0, 0]"), (12, "body_turn = [0, 70, 0]"), (24, "body_turn = [0, 0, 0]")]);
+    assert_eq!(cloth_issues(&clip_, &rig, &motion), Vec::<String>::new());
+    // The hem trails behind the turn of the body.
+    let (hem, body) = (named(&rig, "cape_4_5"), rig.bones[0].bone);
+    let seen = |f: usize| {
+        let bones = &motion.frames[f].bones;
+        bones[&body].turn.transpose() * (bones[&hem.bone].position - bones[&body].position)
+    };
+    let trails = (0..24).map(|f| seen(f).distance(seen(0))).fold(0.0, f64::max);
+    assert!(trails > 0.05, "{trails}");
+
+    let (character, _) = human();
+    let model = std::fs::read(&character.model).unwrap();
+    let creature = Character { kind: aviato_core::rig::Kind::Creature, weapon: None, ..character.clone() };
+    let rig = Rig::from_glb(&model, &creature).unwrap();
+    let (_, motion) = held(&rig, "blink = [1, 1]");
+    assert_eq!(shape(&rig, &motion, 0, "eyeBlinkLeft"), 1.0);
+}
+
+#[test]
+fn cloth_grows_with_what_carries_it() {
+    let rig = knight_as(aviato_core::rig::Kind::Object);
+    let (clip, motion) = clip(&rig, &[(0, "body_size = 0.5"), (20, "body_size = 1.0"), (40, "body_size = 1.0")]);
+    assert_eq!(cloth_issues(&clip, &rig, &motion), Vec::<String>::new());
+    let long = |f: usize| {
+        let at = |name: &str| motion.frames[f].bones[&named(&rig, name).bone].position;
+        at("cape_4_1").distance(at("cape_4_2")) + at("cape_4_2").distance(at("cape_4_3"))
+    };
+    assert!((long(0) / long(40) - 0.5).abs() < 0.08, "{} {}", long(0), long(40));
+}
