@@ -1,0 +1,114 @@
+kind = "parts"
+facing = "right"
+ground = [157.0, 258.0]
+
+[[part]]
+name = "hand_r"
+image = "hand_r.png"
+at = [127.0, 182.0]
+pivot = [161.8, 191.1]
+parent = "lower_arm_r"
+
+[[part]]
+name = "lower_arm_r"
+image = "lower_arm_r.png"
+at = [141.0, 165.0]
+pivot = [150.3, 166.7]
+parent = "upper_arm_r"
+
+[[part]]
+name = "upper_arm_r"
+image = "upper_arm_r.png"
+at = [138.0, 125.0]
+pivot = [157.0, 143.1]
+parent = "body"
+
+[[part]]
+name = "head"
+image = "head.png"
+at = [100.0, 2.0]
+pivot = [157.0, 129.2]
+parent = "body"
+
+[[part]]
+name = "body"
+image = "body.png"
+at = [117.0, 123.0]
+pivot = [157.0, 215.9]
+
+[[part]]
+name = "foot_r"
+image = "foot_r.png"
+at = [143.0, 239.0]
+pivot = [155.1, 242.9]
+parent = "shin_r"
+
+[[part]]
+name = "shin_r"
+image = "shin_r.png"
+at = [144.0, 227.0]
+pivot = [157.8, 227.7]
+parent = "thigh_r"
+
+[[part]]
+name = "thigh_r"
+image = "thigh_r.png"
+at = [145.0, 203.0]
+pivot = [157.0, 204.1]
+parent = "body"
+
+[[part]]
+name = "foot_l"
+image = "foot_l.png"
+at = [143.0, 239.0]
+pivot = [155.1, 242.9]
+parent = "shin_l"
+
+[[part]]
+name = "shin_l"
+image = "shin_l.png"
+at = [144.0, 227.0]
+pivot = [157.8, 227.7]
+parent = "thigh_l"
+
+[[part]]
+name = "thigh_l"
+image = "thigh_l.png"
+at = [145.0, 203.0]
+pivot = [157.0, 204.1]
+parent = "body"
+
+[[part]]
+name = "hand_l"
+image = "hand_l.png"
+at = [152.0, 192.0]
+pivot = [161.8, 191.1]
+parent = "lower_arm_l"
+
+[[part]]
+name = "lower_arm_l"
+image = "lower_arm_l.png"
+at = [140.0, 165.0]
+pivot = [150.3, 166.7]
+parent = "upper_arm_l"
+
+[[part]]
+name = "upper_arm_l"
+image = "upper_arm_l.png"
+at = [138.0, 125.0]
+pivot = [157.0, 143.1]
+parent = "body"
+
+[[limb]]
+name = "leg_r"
+parts = ["thigh_r", "shin_r", "foot_r"]
+tip = [155.1, 242.9]
+bend = "right"
+stands = true
+
+[[limb]]
+name = "leg_l"
+parts = ["thigh_l", "shin_l", "foot_l"]
+tip = [155.1, 242.9]
+bend = "right"
+stands = true

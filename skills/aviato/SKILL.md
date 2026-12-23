@@ -1,13 +1,13 @@
 ---
 name: aviato
-description: Make or fix a game character animation with Aviato. Use when asked to create, change or check a clip such as an idle, run, attack, hit or death, or to give a skeleton to a model that has none.
+description: Make or fix a game character animation with Aviato, in 3D or 2D. Use when asked to create, change or check a clip such as an idle, run, attack, hit or death, to turn a clip into sprites, to align a sprite sheet, or to give a skeleton to a model that has none.
 ---
 
 # Making an animation with Aviato
 
 A clip is a TOML file of named poses and timed keys. You write poses; the engine solves the joints. You are the animator: look at every result before you go on.
 
-`look`, `check`, `vary`, `rig`, `joints` and `bind` exist as MCP tools and as commands. `feedback` and `close_mark` are MCP tools. The MCP tools show pictures directly. After a command, open the PNG it wrote.
+`look`, `check`, `vary`, `rig`, `joints`, `bind`, `sprites`, `align` and `cut` exist as MCP tools and as commands. `feedback` and `close_mark` are MCP tools. The MCP tools show pictures directly. After a command, open the PNG it wrote.
 
 ## Work in this order
 
@@ -141,6 +141,79 @@ name = "leg_back_l"
 kind = "leg"
 bones = ["leg_back_l_1", "leg_back_l_2", "leg_back_l_3"]
 ```
+
+## Sprites
+
+`sprites` draws a finished clip from 8 directions and writes a PNG atlas and a JSON. `sprites.toml` beside the character holds the look of the whole set, so that the character keeps its size from clip to clip. Everything in it may be left out:
+
+```toml
+size = 96            # side of a frame in pixels; a clip that does not fit gets larger frames
+height = 48          # height of the standing character in pixels
+frames = 12          # frames to keep of each clip; the hit and the named phases stay
+directions = ["right", "down_right", "down", "down_left", "left", "up_left", "up", "up_right"]
+tilt = 30            # how far the camera looks down: 0 for a side-scroller, 30 to 45 for a view from above
+pixel = true         # solid pixels without smoothing
+# colors = 24        # one palette for the whole clip
+```
+
+Look at the result in its own size: a pose that reads in 3D may be lost at 48 pixels. Then make the pose wider or the frame larger. If two phases fall on one kept frame, raise `frames`.
+
+## 2D characters made of parts
+
+A `character.toml` with `kind = "parts"` describes pictures instead of a model. `cut` makes one from a two-legged 3D model. `rig`, `look`, `check` and `sprites` work with it as usual; `vary` does not yet. All places are in pixels of one common drawing of the figure at rest, x to the right and y down:
+
+```toml
+kind = "parts"
+facing = "right"
+ground = [157, 258]          # the point under the figure
+
+[[part]]                     # from the front to the back
+name = "arm"
+image = "arm.png"
+images = { open = "arm_open.png" }   # other pictures in the same place, for poses
+at = [141, 165]              # top left corner of the picture in the drawing
+pivot = [150, 167]           # the joint it turns around
+parent = "body"
+
+[[limb]]                     # two parts that bend so that the end goes where you put it
+name = "leg_r"
+parts = ["thigh_r", "shin_r", "foot_r"]   # the third is optional and keeps its own angle
+tip = [155, 243]             # end of the second part
+bend = "right"               # where the knee points
+stands = true
+```
+
+Its clips have the same poses, keys, phases, `[lag]`, `loop` and `in_place`, but other channels:
+
+| Channel | Meaning |
+| --- | --- |
+| a part | Its turn in degrees, clockwise, relative to its parent. Or `{ turn = 20, move = [right, up], scale = [1, 1], over = "head", image = "open" }`. `over` and `under` put it in front of or behind another part; they and `image` hold until the next key |
+| a limb | `[right, up]` from where its end is at rest. Keep it equal between keys to keep the foot planted |
+| `root` | `[right, up]` of the whole figure, but limbs stay where they are put, so for a jump raise them too |
+
+In `[require]`: `hit_frame` with `hit_with = "a part"`, `max_slide`, `max_below_ground`, `max_reach_miss` (pixels) and `max_turn` (degrees per frame).
+
+## Ready-made sprites
+
+Frames that were drawn or generated one by one stand in slightly different places. Write a job file beside them and call `align`:
+
+```toml
+name = "walk"
+sheet = "walk.png"           # or images = ["walk_0.png", "walk_1.png"]
+grid = [8, 1]                # columns and rows; without it the drawings are found by the space around them
+# count = 7                  # when the last cells are empty
+fps = 12
+loop = true
+across = "match"             # by what looks the same; or "middle", "keep"
+down = "ground"              # the lowest point stands on the ground; "match", or "keep" for a jump
+# same_height = true         # when the figure changes its size from frame to frame; not for crouching
+# height = 64                # height of the figure in the result
+pixel = true
+[shift]                      # corrections by hand, [right, up] in pixels of the source
+3 = [1, 0]
+```
+
+In "all frames before" and "after" what stands still must be sharp. An even background is removed; `clear_background = false` keeps it.
 
 ## Common mistakes
 
