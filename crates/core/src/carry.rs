@@ -6,13 +6,13 @@
 
 use toml_edit::{DocumentMut, Item, Table, TableLike, Value};
 
-use crate::check::check;
+use crate::check::{Kind, check};
 use crate::clip::Clip;
 use crate::rig::{Bone, Rig};
 use crate::solve::solve;
 use crate::{Error, Result};
 
-const LIMITS: [&str; 3] = ["max_foot_slide", "max_below_ground", "max_reach_miss"];
+const LIMITS: [&str; 4] = ["max_foot_slide", "max_below_ground", "max_reach_miss", "max_cloth_overlap"];
 
 /// The same clip for a character of another size. Fails when that character lacks what the clip moves.
 pub fn carry(text: &str, from: &Rig, to: &Rig) -> Result<String> {
@@ -24,7 +24,10 @@ pub fn carry(text: &str, from: &Rig, to: &Rig) -> Result<String> {
         let text = resize(text, to, step * f64::from(part) / 20.0, to.scale / from.scale)?;
         let clip = Clip::parse(&text)?;
         clip.fits(to)?;
-        let broken = check(&clip, to, &solve(&clip, to)).checks.iter().filter(|c| !c.passed()).count();
+        let report = check(&clip, to, &solve(&clip, to));
+        // A shorter step does nothing for cloth, fingers or the face.
+        let of_body = |kind: Kind| !matches!(kind, Kind::Cloth | Kind::Fingers | Kind::Face);
+        let broken = report.checks.iter().filter(|c| !c.passed() && of_body(c.kind)).count();
         if best.as_ref().is_none_or(|(least, _)| broken < *least) {
             best = Some((broken, text));
         }

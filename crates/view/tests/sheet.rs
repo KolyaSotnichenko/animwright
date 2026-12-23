@@ -1,7 +1,8 @@
 use std::path::Path;
 
+use aviato_core::rig::Side;
 use aviato_core::{Character, Clip, check, solve};
-use aviato_view::{Renderer, View, closeup, overview};
+use aviato_view::{Renderer, View, Zoom, closeup, overview};
 
 #[test]
 fn the_knight_is_visible_and_moves() {
@@ -41,4 +42,22 @@ fn the_knight_is_visible_and_moves() {
     let large = |side| closeup(&renderer, &clip, &motion, &report, None, side, &[7, 12]);
     assert!(large(View::Right).width() < plain.width());
     assert_ne!(large(View::Right).as_raw(), large(View::Left).as_raw());
+}
+
+#[test]
+fn a_close_picture_shows_what_it_is_about() {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
+    let (_, rig) = Character::load(&folder.join("human/character.toml")).unwrap();
+    let clip = Clip::load(&folder.join("human/talk.toml"), &rig).unwrap();
+    let motion = solve(&clip, &rig);
+    let renderer = Renderer::new(&rig).unwrap();
+    let draw = |zoom, frame: usize| {
+        let framing = renderer.close(zoom, &motion.frames[frame], false).unwrap();
+        renderer.draw(&framing, &motion.frames[frame], None, 200)
+    };
+    // The eyes are shut in frame 30, the hand points in frame 40.
+    for (zoom, a, b) in [(Zoom::Face, 24, 30), (Zoom::Hand(Side::Left), 9, 40)] {
+        let changed = draw(zoom, a).pixels().zip(draw(zoom, b).pixels()).filter(|(a, b)| a != b).count();
+        assert!(changed > 400, "{zoom:?}: only {changed} pixels changed");
+    }
 }

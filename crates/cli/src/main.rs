@@ -9,7 +9,7 @@ use aviato_cli::{mcp, work};
 use aviato_core::{Clip, Rig, solve};
 use aviato_project::{CHARACTER, Project};
 use aviato_unreal::Options;
-use aviato_view::View;
+use aviato_view::{View, Zoom};
 use serde_json::json;
 
 const HELP: &str = "\
@@ -18,6 +18,7 @@ aviato: check game animations written as text
   aviato rig <character.toml>                      show the bones found in a model
   aviato check <character.toml> <clip.toml>...     solve the clips and check them
   aviato look <character.toml> <clip.toml> <out.png> [--before <old-clip.toml>] [--side left] [--frames 7,12]
+                                                   [--zoom face|hand_r|hand_l|cloth]
                                                    draw what the motion looks like
   aviato vary <character.toml> <clip.toml> <out-folder> [--count 300] [--keep 6] [--seed 1]
                                                    try variants of the [[vary]] section
@@ -77,6 +78,7 @@ fn run() -> Result<bool> {
     };
     let before = option(&mut args, "--before")?.map(PathBuf::from);
     let side = work::side(option(&mut args, "--side")?.as_deref())?;
+    let zoom = work::zoom(option(&mut args, "--zoom")?.as_deref())?;
     let frames = match option(&mut args, "--frames")? {
         Some(list) => list
             .split(',')
@@ -105,7 +107,7 @@ fn run() -> Result<bool> {
             return check_all(&Figure::load(character)?, clips, json);
         }
         (Some("look"), [character, clip, out]) => {
-            look(&Figure::load(character)?, clip, out, before.as_deref(), side, &frames)?
+            look(&Figure::load(character)?, clip, out, before.as_deref(), side, zoom, &frames)?
         }
         (Some("vary"), [character, clip, out]) => {
             return vary(&Figure::load(character)?, clip, out, count as usize, keep as usize, seed);
@@ -190,8 +192,16 @@ fn check_all(figure: &Figure, clips: &[PathBuf], as_json: bool) -> Result<bool> 
     Ok(passed)
 }
 
-fn look(figure: &Figure, clip: &Path, out: &Path, before: Option<&Path>, side: View, frames: &[usize]) -> Result<()> {
-    let look = figure.look(clip, before, side, frames)?;
+fn look(
+    figure: &Figure,
+    clip: &Path,
+    out: &Path,
+    before: Option<&Path>,
+    side: View,
+    zoom: Option<Zoom>,
+    frames: &[usize],
+) -> Result<()> {
+    let look = figure.look(clip, before, side, zoom, frames)?;
     look.sheet.save(out).with_context(|| format!("cannot write {}", out.display()))?;
     println!("{}\n{}", look.report, out.display());
     Ok(())

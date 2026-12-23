@@ -5,5 +5,5 @@ pub mod paint;
 mod render;
 mod sheet;
 
-pub use render::{Framing, Renderer, View};
-pub use sheet::{closeup, overview, variants};
+pub use render::{Framing, Renderer, View, Zoom};
+pub use sheet::{closeup, overview, variants, zoomed};

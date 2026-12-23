@@ -97,9 +97,12 @@ For Paper2D, `aviato unreal-sprites folder` adds a similar script to a folder of
 - `crates/app`: the window, in Tauri. Its page is plain JavaScript in `crates/app/ui`.
 - `crates/cli`: the `aviato` command. Run it without arguments for help.
 - `examples/knight`: the KayKit Knight (CC0) and its clips: the five from the first trial and a jump.
+- `examples/human`: a person with fingers, a face of 52 shapes and a tunic (CC0), and two clips that use them.
 - `examples/knight-2d`: the same knight cut into parts, with two clips.
 
 ## Clip format
+
+The body, the fingers and the face are posed. Capes, skirts and hair are not: `[[cloth]]` in `character.toml` names them, the engine simulates them against the body, and the export bakes the result into bones. The face is exported as animated blend shapes.
 
 A clip is a TOML file: named poses, and keys that place them in time. A key can change some channels of its pose under `[key.set]`. Directions are `[left, forward, up]`, turns are `[pitch forward, yaw left, roll left]` in degrees. `aviato guide` explains every channel. `[require]` holds what must stay true after every edit, such as `hit_frame`.
 
@@ -107,4 +110,4 @@ A clip is a TOML file: named poses, and keys that place them in time. A key can 
 
 ## License
 
-GPL-3.0-only, see `LICENSE`. The Knight model, and the 2D knight cut from it, are CC0, see `examples/knight/KNIGHT-LICENSE.txt`.
+GPL-3.0-only, see `LICENSE`. The Knight model, and the 2D knight cut from it, are CC0, see `examples/knight/KNIGHT-LICENSE.txt`. The person is CC0 as well, see `examples/human/HUMAN-LICENSE.txt`.

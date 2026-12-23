@@ -3,6 +3,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+use crate::detail::speech::Say;
 use crate::rig::Rig;
 use crate::{Error, Result};
 
@@ -65,6 +66,12 @@ pub struct Require {
     pub max_reach_miss: Option<f64>,
     /// Degrees per frame, for any limb bone.
     pub max_limb_turn: Option<f64>,
+    /// Degrees, for any joint of a finger.
+    pub max_finger_bend: Option<f64>,
+    /// Degrees that the eyes may turn away from the direction of the head.
+    pub max_eye_turn: Option<f64>,
+    /// How deep the body may stick into cloth, in model units.
+    pub max_cloth_overlap: Option<f64>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -89,6 +96,9 @@ pub struct Clip {
     pub pose: BTreeMap<String, Pose>,
     #[serde(rename = "key")]
     pub keys: Vec<Key>,
+    /// Words that the mouth follows.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub say: Vec<Say>,
     /// What `aviato vary` may change.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub vary: Vec<Vary>,
@@ -184,6 +194,11 @@ impl Clip {
             vary.validate(&frames)?;
         }
         let last = self.frames as f64;
+        for say in &self.say {
+            if !(say.from >= 0.0 && say.to > say.from && say.to <= last && say.loud.is_finite()) {
+                return invalid(format!("say \"{}\": needs from and to inside the clip (0 to {last})", say.text));
+            }
+        }
         for pair in self.keys.windows(2) {
             if pair[1].frame <= pair[0].frame {
                 return invalid(format!("key at frame {} must come after frame {}", pair[1].frame, pair[0].frame));
@@ -224,6 +239,9 @@ impl Clip {
         }
         for key in &self.keys {
             fits(&format!("key at frame {}", key.frame), &key.set, rig)?;
+        }
+        if !self.say.is_empty() && rig.channel("jaw").is_none() && rig.channel("lips").is_none() {
+            return Err(Error::Invalid("the clip has [[say]], but this character has no mouth that can move".into()));
         }
         for name in self.lag.keys() {
             rig.channel(name).ok_or_else(|| unknown_channel("lag", name, rig))?;

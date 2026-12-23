@@ -4,6 +4,7 @@ use std::collections::{BTreeSet, HashMap};
 
 use glam::{DMat3, DMat4, DQuat, DVec3};
 
+use crate::detail::Found;
 use crate::rig::{Bone, Character, Side};
 use crate::{Error, Result, biped};
 
@@ -21,6 +22,8 @@ pub(crate) struct Skeleton {
     pub height: f64,
     /// Bones that a character of this kind needs and that were not found.
     pub missing: Vec<Bone>,
+    /// Fingers, face and cloth. Their bones are in `bones` too.
+    pub found: Found,
 }
 
 /// Names and family of the joints, for finding out which is which.
@@ -91,7 +94,9 @@ impl Skeleton {
             parents: &parents,
             all: &joints,
         };
-        let (bones, missing) = biped::find(&known, &character.bones)?;
+        let (mut bones, missing) = biped::find(&known, &character.bones)?;
+        let found = Found::read(&known, &bones, &|b| b.name(), character, Bone::biped().len())?;
+        bones.extend(found.bones.iter().map(|(b, node)| (b.bone, *node)));
 
         // Every node hangs from the joint above it, or stays where the scene has it.
         let place = |bind: &HashMap<usize, DMat4>, node: usize| {
@@ -135,7 +140,7 @@ impl Skeleton {
         bind.values_mut().for_each(|m| *m = fix * *m);
         let rest = (0..nodes.len()).map(|i| place(&bind, i)).collect();
         let height = if soles.is_finite() { top - off } else { 0.0 };
-        Ok(Self { rest, joints, skins, bones, missing, height, parents })
+        Ok(Self { rest, joints, skins, bones, missing, height, parents, found })
     }
 
     pub fn role(&self, node: usize) -> Option<Bone> {

@@ -1,10 +1,12 @@
 use std::collections::{BTreeMap, HashMap};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use glam::DVec3;
 use serde::{Deserialize, Serialize};
 
 use crate::clip::Channel;
+use crate::detail::{Details, attach, cloth};
 use crate::skeleton::Skeleton;
 use crate::{Error, Result, biped};
 
@@ -123,6 +125,12 @@ pub struct Character {
     /// An empty name says that the model does not have this bone.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub bones: BTreeMap<String, String>,
+    /// Blend shapes with names that the engine does not recognise, e.g. `jawOpen = "Mouth_A"`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub face: BTreeMap<String, String>,
+    /// Capes, skirts and hair that move by themselves.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cloth: Vec<cloth::Made>,
 }
 
 fn is_default<T: Default + PartialEq>(value: &T) -> bool {
@@ -160,6 +168,25 @@ pub struct Mesh {
     pub triangles: Vec<Triangle>,
     /// Encoded PNG or JPEG files.
     pub textures: Vec<Vec<u8>>,
+    pub shapes: Vec<Shape>,
+    /// Which vertices came from which node of the model, in order.
+    pub parts: Vec<Part>,
+}
+
+/// A blend shape: another form of the mesh, such as a smile.
+#[derive(Debug, Clone)]
+pub struct Shape {
+    pub name: String,
+    /// Vertices that it moves, and by how much at rest.
+    pub moves: Vec<(u32, DVec3)>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Part {
+    pub node: String,
+    pub index: usize,
+    pub vertices: Range<usize>,
+    pub loose: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -210,7 +237,10 @@ pub struct Rig {
     pub surface: HashMap<Bone, Vec<DVec3>>,
     pub weapon: Option<Weapon>,
     pub weapon_surface: Vec<DVec3>,
+    pub weapon_triangles: Vec<[DVec3; 3]>,
     pub mesh: Mesh,
+    /// Fingers, face and cloth.
+    pub details: Details,
 }
 
 /// Height of the example that the default limits were chosen on.
@@ -250,13 +280,17 @@ impl Rig {
         let mut surface: HashMap<Bone, Vec<DVec3>> = HashMap::new();
         let mut weapon = None;
         let mut weapon_surface = Vec::new();
+        let mut weapon_triangles = Vec::new();
         for node in &nodes {
             let name = node.name().unwrap_or_default();
             let Some(mesh) = node.mesh() else { continue };
             if character.hide.iter().any(|h| h == name) {
                 continue;
             }
-            let is_loose = character.loose.iter().any(|h| h == name);
+            let is_cloth = character.cloth.iter().any(|c| c.mesh.as_deref() == Some(name));
+            let is_loose = is_cloth || character.loose.iter().any(|h| h == name);
+            let shape_names = shape_names(&mesh);
+            let start = mesh_out.vertices.len();
             let is_weapon = character.weapon.as_deref() == Some(name);
             // A skinned mesh is placed by its skeleton, not by its node.
             let place = node.skin().map_or_else(|| global(node.index()), |s| skeleton.skins[s.index()]);
@@ -305,6 +339,17 @@ impl Rig {
                     }
                     mesh_out.vertices.push(Vertex { position, uv: uvs.get(i).copied().unwrap_or_default(), weights });
                 }
+                for (i, (moved, _, _)) in reader.read_morph_targets().enumerate() {
+                    let name = shape_names.get(i).cloned().unwrap_or_else(|| format!("{name}_{i}"));
+                    let moves = moved.into_iter().flatten().enumerate().filter_map(|(v, by)| {
+                        let by = engine(place.transform_vector3(glam::Vec3::from(by).as_dvec3()));
+                        (by.length_squared() > 1e-12).then_some(((base + v) as u32, by))
+                    });
+                    match mesh_out.shapes.iter_mut().find(|s| s.name == name) {
+                        Some(shape) => shape.moves.extend(moves),
+                        None => mesh_out.shapes.push(Shape { name, moves: moves.collect() }),
+                    }
+                }
                 if primitive.mode() != gltf::mesh::Mode::Triangles {
                     continue;
                 }
@@ -334,6 +379,13 @@ impl Rig {
                     }),
                 );
             }
+            let vertices = start..mesh_out.vertices.len();
+            if is_weapon {
+                let inside = |t: &&Triangle| vertices.contains(&t.vertices[0]);
+                let corners = |t: &Triangle| t.vertices.map(|i| mesh_out.vertices[i].position);
+                weapon_triangles.extend(mesh_out.triangles.iter().filter(inside).map(corners));
+            }
+            mesh_out.parts.push(Part { node: name.to_owned(), index: node.index(), vertices, loose: is_loose });
             if is_weapon {
                 let grip = engine(place.w_axis.truncate());
                 let far = |a: &&DVec3, b: &&DVec3| a.distance_squared(grip).total_cmp(&b.distance_squared(grip));
@@ -347,9 +399,15 @@ impl Rig {
         for points in surface.values_mut() {
             *points = outline(points);
         }
+        let mut found = skeleton.found.clone();
+        for chain in &found.fingers {
+            if let Some(tip) = chain.tip {
+                found.tips.insert(chain.bones[0], engine(global(tip).w_axis.truncate()));
+            }
+        }
         let names = skeleton.bones.iter().map(|(b, i)| (*b, nodes[*i].name().unwrap_or_default().to_owned())).collect();
         let height = surface.values().flatten().map(|p| p.z).fold(joints[&Bone::Head].z, f64::max);
-        Ok(Self {
+        let mut rig = Self {
             kind: character.kind,
             bones: biped::bones(&names),
             feet: biped::feet(),
@@ -360,8 +418,12 @@ impl Rig {
             surface,
             weapon,
             weapon_surface: outline(&weapon_surface),
+            weapon_triangles,
             mesh: mesh_out,
-        })
+            details: Details::default(),
+        };
+        attach(&mut rig, &found, character)?;
+        Ok(rig)
     }
 
     /// The bone that clips call by this name.
@@ -384,6 +446,17 @@ impl Rig {
     pub fn length(&self, from: Bone, to: Bone) -> f64 {
         self.joints[&from].distance(self.joints[&to])
     }
+}
+
+/// Exporters write the names of blend shapes beside the mesh, because the format has no place for them.
+fn shape_names(mesh: &gltf::Mesh) -> Vec<String> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Extras {
+        target_names: Vec<String>,
+    }
+    let extras = mesh.extras().as_ref().and_then(|e| serde_json::from_str::<Extras>(e.get()).ok());
+    extras.map(|e| e.target_names).unwrap_or_default()
 }
 
 /// Keeps the outermost points in evenly spread directions. Enough to find the

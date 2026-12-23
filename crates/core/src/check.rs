@@ -3,6 +3,7 @@ use std::ops::RangeInclusive;
 use glam::DVec3;
 
 use crate::clip::Clip;
+use crate::detail;
 use crate::rig::{Bone, Foot, Rig, RigBone, Side};
 use crate::solve::{Frame, Motion};
 
@@ -15,10 +16,23 @@ pub enum Kind {
     Reach,
     Ground,
     Turn,
+    Fingers,
+    Face,
+    Cloth,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 6] = [Kind::Hit, Kind::Force, Kind::Slide, Kind::Ground, Kind::Turn, Kind::Reach];
+    pub const ALL: [Kind; 9] = [
+        Kind::Hit,
+        Kind::Force,
+        Kind::Slide,
+        Kind::Ground,
+        Kind::Turn,
+        Kind::Reach,
+        Kind::Fingers,
+        Kind::Face,
+        Kind::Cloth,
+    ];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -28,6 +42,9 @@ impl Kind {
             Kind::Reach => "reach",
             Kind::Ground => "ground",
             Kind::Turn => "turn",
+            Kind::Fingers => "fingers",
+            Kind::Face => "face",
+            Kind::Cloth => "cloth",
         }
     }
 }
@@ -126,6 +143,8 @@ pub fn check(clip: &Clip, rig: &Rig, motion: &Motion) -> Report {
         worst(Kind::Turn, &turns, limit, format!("{name} snaps round in one frame"), &mut checks);
     }
 
+    detail::check(clip, rig, frames, &mut checks);
+
     let speeds = strike_speeds(clip, rig, motion);
     let fastest = (0..speeds.len()).max_by(|a, b| speeds[*a].total_cmp(&speeds[*b])).map(|i| (i + 1, speeds[i]));
     if let (Some(wanted), Some((frame, _))) = (require.hit_frame, fastest) {
@@ -178,7 +197,7 @@ fn depth(frame: &Frame, bone: Bone, rest: DVec3, points: &[DVec3]) -> f64 {
 }
 
 /// Records the worst frame, or the whole span around it that is over the limit.
-fn worst(kind: Kind, values: &[f64], limit: f64, what: String, checks: &mut Vec<Check>) {
+pub(crate) fn worst(kind: Kind, values: &[f64], limit: f64, what: String, checks: &mut Vec<Check>) {
     let Some(peak) = (0..values.len()).max_by(|a, b| values[*a].total_cmp(&values[*b])) else { return };
     let start = (0..peak).rev().take_while(|i| values[*i] > limit).last().unwrap_or(peak);
     let end = (peak..values.len()).take_while(|i| values[*i] > limit).last().unwrap_or(peak);

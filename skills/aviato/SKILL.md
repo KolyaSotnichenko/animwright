@@ -29,6 +29,8 @@ Passing checks means nothing is broken. It does not mean that the motion looks a
 - Green and blue marks: the right and the left foot stand on the ground.
 - Blue shape behind: the version before.
 
+The sheet is too small for fingers, a face or a cape. After changing them, ask `look` for `zoom`: `face`, `hand_r`, `hand_l` or `cloth`. The picture then follows that part, and `frames` chooses the moments.
+
 ## Clip file
 
 ```toml
@@ -41,7 +43,8 @@ fps = 24
 [require]
 hit_frame = 12       # the striking part is fastest here, give or take one frame
 # hit_with = "foot_r" # what strikes, if not the weapon: any bone that `rig` lists, such as foot_r or hand_l
-# max_foot_slide, max_below_ground, max_reach_miss (model units), max_limb_turn (degrees per frame)
+# max_foot_slide, max_below_ground, max_reach_miss (model units), max_limb_turn (degrees per frame),
+# max_finger_bend, max_eye_turn (degrees), max_cloth_overlap (model units)
 
 [lag]                # frames by which a channel trails the body
 arm_l = 1.0
@@ -83,6 +86,63 @@ Vectors are `[left, forward, up]`, so the character's right is negative. Turns a
 | `knee_r`, `knee_l` | Where the knee points |
 
 `rig` shows the size of the model. A step longer than the leg makes the foot miss its target.
+
+## Fingers
+
+Only for a model with finger bones; `rig` lists what it has. 0 is straight and 1 is closed on every model.
+
+| Channel | Meaning |
+| --- | --- |
+| `fingers_r`, `fingers_l` | `[index, middle, ring, pinky, spread]`. A fist is `[1, 1, 1, 1, 0]`, pointing is `[0, 1, 1, 1, 0]`, an open palm is `[0, 0, 0, 0, 0.7]` |
+| `thumb_r`, `thumb_l` | `[bend, across]`: across lays it over the palm |
+| `claw_r`, `claw_l` | Bends the fingertips and keeps the knuckles straight |
+| `grip_r` | How firmly the hand holds the weapon. It is 1 without a key: the fingers close until they touch the handle. Below 1 the other channels show through |
+| `hand_r` | Turn of the right hand, for a model without a weapon |
+
+Fingers never move all at once. Let the little finger lead or trail by a frame, and use `[lag]` on `fingers_*` so that they follow the hand.
+
+## Face
+
+| Channel | Meaning |
+| --- | --- |
+| `eyes` | `[pitch, yaw]` in degrees: positive looks down and left |
+| `blink` | `[left, right]`, 1 is shut |
+| `squint` | 1 narrows the eyes, -1 opens them wide |
+| `brows` | `[inner, outer]`, 1 raises, -1 lowers. Anger is `[-1, -0.2]`, sorrow is `[0.8, -0.3]` |
+| `smile` | `[left, right]`, negative is a frown |
+| `jaw`, `lips`, `teeth`, `sneer`, `puff` | Open mouth; `[round, press]`; bared teeth; wrinkled nose; full cheeks |
+| `shape_<name>` | Any one blend shape of the model, added to the rest |
+
+For speech write the words, and the mouth follows them. It reads Latin and Cyrillic letters:
+
+```toml
+[[say]]
+from = 8             # frames
+to = 18
+text = "Stop!"
+loud = 1.0           # how far the mouth opens
+```
+
+A blink takes 4 to 6 frames: shut within two, open in three. The eyes move before the head. A face that is at full strength in every channel tears, so use two or three at about 0.6.
+
+If the model names its shapes in its own way, `character.toml` says which is which: `[face]` with lines such as `jawOpen = "Mouth_A"`, by the names of ARKit.
+
+## Cloth
+
+The engine moves cloth itself: from the motion of the body, its weight and the air. Do not key it. `character.toml` says what is cloth:
+
+```toml
+[[cloth]]
+name = "cape"
+mesh = "Knight_Cape"           # a part without bones; the engine gives it some
+# bones = ["skirt_01", "skirt_02"]  # or the first bone of each chain that the model has, in order around the body
+stiffness = 0.35               # 0 is silk, 1 is a board; 0.3 without this line
+# air = 0.35                   # 0 is chain mail, 1 is a feather
+# columns = 8                  # chains of bones, and bones in each, for `mesh`
+# rows = 5
+```
+
+The channel `wind` blows on it: `[left, forward, up]` in model units per second.
 
 ## Variants
 
@@ -190,4 +250,5 @@ In "all frames before" and "after" what stands still must be sharp. An even back
 - **Limb snaps round:** two keys are too far apart in too few frames. Add a frame or a key on the way.
 - **Jump or step in the air:** `foot_*` is measured from the ground, not from the hips, so raise the feet together with the hips. On landing, put the feet down first and let the hips sink after them.
 - **Strike has no force:** "the strike is weak" means that the same limb moves almost as fast at another moment, often while it is lifted. Slow that part down or give the strike fewer frames. Then the hips should lead, then the chest, then the arm, and the body must move into the blow.
+- **Body comes through the cloth, or the cloth stretches:** the body moves too far in one frame there. Give it a frame more, or make the cloth stiffer. If it is crushed where nobody sees it, set `max_cloth_overlap`.
 - **Fall looks weightless:** speed up towards the ground, land part by part, and leave the weapon and limbs lying on the ground.

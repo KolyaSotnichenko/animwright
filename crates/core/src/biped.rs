@@ -123,7 +123,7 @@ const PREFIXES: [&str; 14] =
     ["mixamorig", "bip", "bip01", "bip001", "valvebiped", "cc", "base", "j", "c", "def", "b", "bn", "jnt", "bone"];
 
 /// `"mixamorig:LeftForeArm"` is `("forearm", Some(Left))`.
-fn read_name(name: &str) -> (String, Option<Side>) {
+pub(crate) fn read_name(name: &str) -> (String, Option<Side>) {
     let letters: Vec<char> = name.chars().collect();
     let mut words: Vec<String> = vec![String::new()];
     for (i, c) in letters.iter().enumerate() {
@@ -359,8 +359,7 @@ pub(crate) fn solve_frame(pose: &dyn Fn(&str) -> Vec<f64>, rig: &Rig) -> Frame {
                 hand_turn = frame(aim, forearm) * frame(weapon.tip - weapon.grip, DVec3::X * side.sign()).transpose();
                 weapon_tip = Some(limb.end + hand_turn * (weapon.tip - rest(hand)));
             }
-            (_, Side::Left) => hand_turn *= turn(&pose("hand_l")),
-            _ => {}
+            _ => hand_turn *= turn(&pose(&format!("hand_{s}"))),
         }
         bones.insert(hand, Placed { position: limb.end, turn: hand_turn });
 
@@ -392,7 +391,7 @@ pub(crate) fn solve_frame(pose: &dyn Fn(&str) -> Vec<f64>, rig: &Rig) -> Frame {
         bones.insert(foot, foot_placed);
         bones.insert(toes, Placed { position: attach(&foot_placed, foot, toes), turn: yaw * toes_up });
     }
-    Frame { bones, weapon_tip, foot_missed_by }
+    Frame { bones, weapon_tip, foot_missed_by, shapes: Vec::new() }
 }
 
 /// Turns of both limb bones, sharing one hinge so neither twists on its own.
