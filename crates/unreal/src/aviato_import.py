@@ -89,6 +89,18 @@ def one(made, kind, path):
     return found[0]
 
 
+def check_size(mesh, manifest):
+    """The pose of the joints says nothing about a mesh that lies turned or in another size."""
+    box = mesh.get_imported_bounds()
+    low, high = box.origin - box.box_extent, box.origin + box.box_extent
+    corners = manifest["corners"]
+    for axis, at in enumerate("xyz"):
+        wanted = sorted(corner[axis] for corner in corners)
+        for now, want in zip((getattr(low, at), getattr(high, at)), wanted):
+            if abs(now - want) > TOLERANCE:
+                raise RuntimeError("the model ends at %s = %.1f cm in Unreal, not at %.1f cm" % (at, now, want))
+
+
 def import_character(manifest, to):
     """Makes or updates the character, and returns its skeleton."""
     path = to + "/SK_" + manifest["character"]
@@ -97,6 +109,7 @@ def import_character(manifest, to):
     physics = before.get_editor_property("physics_asset") if before else None
     made = import_file(manifest["model"], to, "SK_" + manifest["character"], skeleton, physics)
     mesh = one(made, unreal.SkeletalMesh, path)
+    check_size(mesh, manifest)
     skeleton = mesh.get_editor_property("skeleton")
     if before is None:
         # Unreal names these after the first part of the model.
@@ -176,7 +189,7 @@ def add_montage(sequence, clip, to):
     return montage
 
 
-def measure(sequence, clip, report):
+def measure(sequence, clip, every_bone, report):
     """Compares Unreal's own reading of the clip with where Aviato put the joints."""
     wanted = clip["frames"] / clip["fps"]
     length = sequence.get_play_length()
@@ -188,6 +201,7 @@ def measure(sequence, clip, report):
     for sample in clip["joints"]:
         pose = poses.get_anim_pose_at_time(sequence, min(sample["frame"] / clip["fps"], length), options)
         bones = {plain(b): b for b in poses.get_bone_names(pose)}
+        missing.update(b for b in every_bone if plain(b) not in bones)
         for joint, at in sample["at"].items():
             bone = bones.get(plain(joint))
             if bone is None:
@@ -216,7 +230,7 @@ def check_events(sequence, clip, report):
         report["problems"].append("the notifies are not where they should be")
 
 
-def import_clip(clip, to, skeleton, report):
+def import_clip(clip, to, skeleton, every_bone, report):
     path = to + "/A_" + clip["name"]
     made = import_file(clip["file"], to, "A_" + clip["name"], skeleton, fps=clip["fps"])
     sequence = one(made, unreal.AnimSequence, path)
@@ -229,7 +243,7 @@ def import_clip(clip, to, skeleton, report):
         if abs(montage.get_play_length() - sequence.get_play_length()) > 0.001:
             report["problems"].append("the montage was made for another length, set its segment again")
         assets.save_loaded_asset(montage)
-    measure(sequence, clip, report)
+    measure(sequence, clip, every_bone, report)
     check_events(sequence, clip, report)
     assets.save_loaded_asset(sequence)
 
@@ -258,7 +272,7 @@ def main():
             report.update(events=[], problems=[])
             result["clips"].append(report)
             try:
-                import_clip(clip, to, skeleton, report)
+                import_clip(clip, to, skeleton, manifest["bones"], report)
             except Exception as error:
                 traceback.print_exc()
                 report["problems"].append(str(error))

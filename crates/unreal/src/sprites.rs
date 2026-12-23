@@ -35,7 +35,7 @@ pub fn add_sprite_import(folder: &Path, to: Option<&str>) -> Result<(PathBuf, Ve
     let settings = json!({"id": aviato_project::now(), "to": to, "sheets": sheets});
     write(SETTINGS, &serde_json::to_vec_pretty(&settings)?)?;
     write(SPRITE_SCRIPT_NAME, SCRIPT.as_bytes())?;
-    Ok((folder.canonicalize()?.join(SPRITE_SCRIPT_NAME), sheets))
+    Ok((std::path::absolute(folder)?.join(SPRITE_SCRIPT_NAME), sheets))
 }
 
 fn is_sheet(path: &Path) -> bool {
