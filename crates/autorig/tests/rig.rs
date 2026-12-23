@@ -36,6 +36,14 @@ fn a_two_legged_model_can_be_animated_after_binding() {
         assert!((sum - 1.0).abs() < 1e-3, "{weights:?}");
         assert!(weights.iter().all(|w| (w.0 as usize) < bound.bones.len() && w.1 >= 0.0));
     }
+    // The sole belongs to the foot, or it would swing into the ground with the shin.
+    let calves: Vec<_> = (0..bound.bones.len()).filter(|i| bound.bones[*i].name.starts_with("calf")).collect();
+    let low = rig.model.height * 0.01;
+    let soles = rig.model.parts.iter().zip(&bound.weights).flat_map(|(p, w)| p.points.iter().zip(w));
+    for (_, weights) in soles.filter(|(p, _)| p.y < low) {
+        let shin: f32 = weights.iter().filter(|w| calves.contains(&(w.0 as usize))).map(|w| w.1).sum();
+        assert!(shin < 0.35, "{weights:?}");
+    }
     let saved = rig.save(&bound).unwrap();
     assert!(saved.new_character);
 

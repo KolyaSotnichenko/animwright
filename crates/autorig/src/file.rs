@@ -65,6 +65,9 @@ pub struct Part {
     pub bones: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub toes: Option<String>,
+    /// Whether the last bone of a leg is a foot that lies on the ground.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub foot: Option<bool>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

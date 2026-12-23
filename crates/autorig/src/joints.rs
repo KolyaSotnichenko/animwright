@@ -238,6 +238,18 @@ pub fn skeleton(file: &RigFile, marks: &[Mark], model: &Model, volume: &Volume) 
             [] => vec![(at, tip(&bones[i].name, at, parent, model, volume))],
             children => children.iter().map(|c| (at, *c)).collect(),
         };
+        if file.kind == Kind::Biped {
+            match bones[i].name.as_str() {
+                // The seat and the hem of a shirt hang between the legs and must not follow either of them.
+                "pelvis" => {
+                    let low = children[i].iter().map(|c| c.y).fold(at.y, f32::min) - model.height * 0.03;
+                    bones[i].lines.push((at, at.with_y(low)));
+                }
+                // The heel and the sole are below the ankle, as near to the shin as to the foot.
+                "foot_l" | "foot_r" => bones[i].lines.push((at, at.with_y(at.y * 0.15))),
+                _ => {}
+            }
+        }
     }
     Ok(bones)
 }

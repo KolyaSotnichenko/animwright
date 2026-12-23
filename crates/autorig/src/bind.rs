@@ -18,6 +18,8 @@ use crate::volume::Volume;
 pub type Weights = [(u16, f32); 4];
 
 const ROUNDS: usize = 220;
+/// How far the borders between bones are evened out, in parts of the height.
+const BLUR: f32 = 0.014;
 const NOBODY: u16 = u16::MAX;
 
 /// Weights for every point of every surface of the model, in order.
@@ -51,20 +53,22 @@ pub fn bind(
 
     let strides = volume.strides();
     let free: Vec<usize> = (0..volume_solid.len()).filter(|i| reached[*i] && owner[*i] == NOBODY).collect();
-    let beside: Vec<[u32; 6]> = free
-        .par_iter()
-        .map(|i| {
-            let mut out = [u32::MAX; 6];
-            for (axis, stride) in strides.iter().enumerate() {
-                for (k, n) in [i - stride, i + stride].into_iter().enumerate() {
-                    if reached[n] {
-                        out[axis * 2 + k] = n as u32;
-                    }
+    let neighbours = |i: &usize| {
+        let mut out = [u32::MAX; 6];
+        for (axis, stride) in strides.iter().enumerate() {
+            for (k, n) in [i - stride, i + stride].into_iter().enumerate() {
+                if reached[n] {
+                    out[axis * 2 + k] = n as u32;
                 }
             }
-            out
-        })
-        .collect();
+        }
+        out
+    };
+    let beside: Vec<[u32; 6]> = free.par_iter().map(neighbours).collect();
+    let all: Vec<usize> = (0..volume_solid.len()).filter(|i| reached[*i]).collect();
+    let all_beside: Vec<[u32; 6]> = all.par_iter().map(neighbours).collect();
+    // One step moves heat by a cube along a random side six times out of seven.
+    let blurs = ((model.height * BLUR / volume.cell).powi(2) * 3.5).ceil() as usize;
     let start: Vec<u16> = free.par_iter().map(|i| nearest(bones, volume.center(cube_of(volume, *i)))).collect();
 
     // Corners of the cubes around each point, shared by all bones.
@@ -95,23 +99,35 @@ pub fn bind(
                     break;
                 }
             }
+            // The settled heat has sharp borders where bones meet, which would tear when the bones part.
+            for _ in 0..blurs {
+                let even = |(i, beside): (&usize, &[u32; 6])| {
+                    let near = beside.iter().filter(|n| **n != u32::MAX);
+                    let (sum, count) = near.fold((0.0, 0.0), |(s, c), n| (s + heat[*n as usize], c + 1.0));
+                    (heat[*i] + sum) / (1.0 + count)
+                };
+                let next: Vec<f32> = all.iter().zip(&all_beside).map(even).collect();
+                all.iter().zip(next).for_each(|(i, v)| heat[*i] = v);
+            }
             let at = samples.iter().map(|s| s.iter().map(|(i, w)| heat[*i] * w).sum::<f32>().clamp(0.0, 1.0)).collect();
             progress((done.fetch_add(1, Ordering::Relaxed) + 1) as f32 / bones.len() as f32);
             (b, at)
         })
         .collect();
 
+    let names: Vec<u16> = heat.iter().map(|h| h.0).collect();
+    let mut heat: Vec<Vec<f32>> = heat.into_iter().map(|h| h.1).collect();
+    // A loose thing that touches no bone follows the nearest one.
+    for (i, _) in samples.iter().enumerate().filter(|(_, s)| s.is_empty()) {
+        let bone = nearest(bones, points[i]);
+        names.iter().zip(&mut heat).filter(|(b, _)| **b == bone).for_each(|(_, h)| h[i] = 1.0);
+    }
+    let skin = Skin::new(model);
     let mut weights: Vec<Weights> = (0..points.len())
         .into_par_iter()
-        .map(|i| {
-            if samples[i].is_empty() {
-                // A loose thing that touches no bone follows the nearest one.
-                return [(nearest(bones, points[i]), 1.0), (0, 0.0), (0, 0.0), (0, 0.0)];
-            }
-            strongest(heat.iter().map(|(b, at)| (*b, at[i])))
-        })
+        .map(|i| strongest(names.iter().zip(&heat).map(|(b, at)| (*b, at[skin.first[i]]))))
         .collect();
-    stiffen(file, model, bones, &mut weights);
+    stiffen(file, model, bones, &skin, &mut weights);
     let mut rest = weights.as_slice();
     let split = |p: &crate::model::Surface| {
         let (own, after) = rest.split_at(p.points.len());
@@ -199,10 +215,38 @@ fn around(volume: &Volume, reached: &[bool], p: Vec3) -> Vec<(usize, f32)> {
     out
 }
 
+/// The surface as one skin, whatever pieces the file cuts it into.
+struct Skin {
+    /// For every point, the first one in the same place. The file lists a point again at every seam.
+    first: Vec<usize>,
+    edges: Vec<(u32, u32)>,
+}
+
+impl Skin {
+    fn new(model: &Model) -> Self {
+        let mut same = std::collections::HashMap::new();
+        let grain = model.height * 1e-4;
+        let points: Vec<Vec3> = model.parts.iter().flat_map(|p| p.points.iter().copied()).collect();
+        let key = |p: &Vec3| (p / grain).round().to_array().map(|v| v as i32);
+        let first: Vec<usize> = points.iter().enumerate().map(|(i, p)| *same.entry(key(p)).or_insert(i)).collect();
+        let mut pairs = Vec::new();
+        let mut base = 0;
+        for part in &model.parts {
+            for t in &part.triangles {
+                let [a, b, c] = t.map(|i| first[base + i as usize] as u32);
+                pairs.extend([(a, b), (b, c), (c, a)].map(|(a, b)| (a.min(b), a.max(b))).iter().filter(|p| p.0 != p.1));
+            }
+            base += part.points.len();
+        }
+        pairs.sort_unstable();
+        pairs.dedup();
+        Self { first, edges: pairs }
+    }
+}
+
 /// Separate small pieces, such as a buckle or an eye, move as one hard thing.
-fn stiffen(file: &RigFile, model: &Model, bones: &[Bone], weights: &mut [Weights]) {
-    let mut base = 0;
-    let mut group: Vec<usize> = (0..weights.len()).collect();
+fn stiffen(file: &RigFile, model: &Model, bones: &[Bone], skin: &Skin, weights: &mut [Weights]) {
+    let mut group: Vec<usize> = skin.first.clone();
     fn find(group: &mut [usize], mut i: usize) -> usize {
         while group[i] != i {
             group[i] = group[group[i]];
@@ -210,23 +254,13 @@ fn stiffen(file: &RigFile, model: &Model, bones: &[Bone], weights: &mut [Weights
         }
         i
     }
-    let mut same = std::collections::HashMap::new();
-    let grain = model.height * 1e-4;
+    for (from, to) in &skin.edges {
+        let (a, b) = (find(&mut group, *from as usize), find(&mut group, *to as usize));
+        group[a] = b;
+    }
     let mut fixed = vec![None; weights.len()];
+    let mut base = 0;
     for part in &model.parts {
-        for (i, p) in part.points.iter().enumerate() {
-            // Points in one place are one point, however many times the file lists it.
-            let key = (p / grain).round().to_array().map(|v| v as i32);
-            let first = *same.entry(key).or_insert(base + i);
-            let (a, b) = (find(&mut group, first), find(&mut group, base + i));
-            group[a] = b;
-        }
-        for t in &part.triangles {
-            for k in 1..3 {
-                let (a, b) = (find(&mut group, base + t[0] as usize), find(&mut group, base + t[k] as usize));
-                group[a] = b;
-            }
-        }
         if let Some(bone) = file.rigid.get(&part.name).and_then(|n| bone_of(file, bones, n)) {
             fixed[base..base + part.points.len()].fill(Some(bone as u16));
         }
@@ -238,6 +272,12 @@ fn stiffen(file: &RigFile, model: &Model, bones: &[Bone], weights: &mut [Weights
         pieces.entry(root).or_default().push(i);
     }
     let largest = pieces.values().map(Vec::len).max().unwrap_or(0);
+    let points: Vec<Vec3> = model.parts.iter().flat_map(|p| p.points.iter().copied()).collect();
+    let size = |piece: &[usize]| {
+        let all = piece.iter().map(|i| points[*i]);
+        let (low, high) = all.fold((Vec3::MAX, Vec3::MIN), |(a, b), p| (a.min(p), b.max(p)));
+        low.distance(high)
+    };
     for piece in pieces.values() {
         let mut sums = vec![0f32; bones.len()];
         piece.iter().flat_map(|i| weights[*i]).for_each(|(b, w)| sums[b as usize] += w / piece.len() as f32);
@@ -245,6 +285,10 @@ fn stiffen(file: &RigFile, model: &Model, bones: &[Bone], weights: &mut [Weights
             sums.iter().enumerate().max_by(|a, b| a.1.total_cmp(b.1)).map(|(b, s)| (b as u16, *s)).unwrap_or_default();
         if share > 0.75 && piece.len() * 4 < largest {
             piece.iter().for_each(|i| weights[*i] = one(bone));
+        } else if piece.len() * 4 < largest && size(piece) < model.height * 0.1 {
+            // A badge between two bones follows both, but every point of it in the same way.
+            let shared = strongest(sums.iter().enumerate().map(|(b, s)| (b as u16, *s)));
+            piece.iter().for_each(|i| weights[*i] = shared);
         }
     }
     for (weights, bone) in weights.iter_mut().zip(fixed) {
