@@ -45,6 +45,8 @@ pub struct Plan {
     pub pieces: Vec<Piece>,
     /// Nodes of the model that move with a part without being one, and the part they move with.
     pub others: Vec<(String, String)>,
+    /// Pieces that share skin, the smaller place first.
+    joined: HashSet<(usize, usize)>,
 }
 
 #[derive(Debug, Clone)]
@@ -599,7 +601,8 @@ pub(crate) fn plan(
             high,
         });
     }
-    let plan = Plan { pieces, others };
+    let joined = joined(&pieces, mesh);
+    let plan = Plan { pieces, others, joined };
     for (i, piece) in plan.pieces.iter().enumerate() {
         let Some(target) = piece.aim else { continue };
         if plan.pieces[target].pivot.distance(piece.pivot) < 1e-9 {
@@ -610,6 +613,25 @@ pub(crate) fn plan(
         }
     }
     Ok((plan, channels))
+}
+
+/// Pairs of parts with common skin, such as a hose and the piston it is fixed to. They touch by design.
+fn joined(pieces: &[Piece], mesh: &Mesh) -> HashSet<(usize, usize)> {
+    // Less than this is a leftover of painting the weights.
+    const LEAST: f64 = 0.05;
+    let of: HashMap<Bone, usize> =
+        pieces.iter().enumerate().flat_map(|(i, p)| p.bones.iter().map(move |b| (*b, i))).collect();
+    let mut pairs = HashSet::new();
+    for triangle in &mesh.triangles {
+        let weights = triangle.vertices.iter().flat_map(|v| &mesh.vertices[*v].weights);
+        let mut on: Vec<usize> = weights.filter(|w| w.1 >= LEAST).filter_map(|w| of.get(&w.0).copied()).collect();
+        on.sort_unstable();
+        on.dedup();
+        for (k, a) in on.iter().enumerate() {
+            pairs.extend(on[k + 1..].iter().map(|b| (*a, *b)));
+        }
+    }
+    pairs
 }
 
 /// The triangles that a bone moves, and points spread over them.
@@ -783,7 +805,7 @@ fn overlaps(plan: &Plan, rig: &Rig, frames: &[Frame]) -> Vec<Fault> {
     let pairs: Vec<(usize, usize)> = (0..count).flat_map(|i| (i + 1..count).map(move |j| (i, j))).collect();
     let test = |(i, j): (usize, usize)| {
         let (a, b) = (&plan.pieces[i], &plan.pieces[j]);
-        if a.through.contains(&j) || b.through.contains(&i) {
+        if a.through.contains(&j) || b.through.contains(&i) || plan.joined.contains(&(i, j)) {
             return None;
         }
         let mut depth = vec![0.0f64; frames.len()];
