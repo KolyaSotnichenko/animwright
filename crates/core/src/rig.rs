@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
 use glam::{DMat4, DVec3};
@@ -100,7 +100,7 @@ impl Bone {
     }
 }
 
-fn plain(name: &str) -> String {
+pub(crate) fn plain(name: &str) -> String {
     name.chars().filter(|c| c.is_alphanumeric()).collect::<String>().to_lowercase()
 }
 
@@ -175,32 +175,35 @@ pub struct Rig {
     pub mesh: Mesh,
 }
 
-fn engine(v: DVec3) -> DVec3 {
+pub(crate) fn engine(v: DVec3) -> DVec3 {
     // glTF is Y-up and faces +Z.
     DVec3::new(v.x, -v.z, v.y)
 }
 
-impl Rig {
-    pub fn from_glb(bytes: &[u8], character: &Character) -> Result<Self> {
-        let gltf::Gltf { document, blob } = gltf::Gltf::from_slice(bytes)?;
-        let blob = blob.ok_or_else(|| Error::Invalid("the model must be a single .glb file".into()))?;
-        let data = |buffer: gltf::Buffer| match buffer.source() {
-            gltf::buffer::Source::Bin => Some(blob.as_slice()),
-            gltf::buffer::Source::Uri(_) => None,
-        };
+/// The model's own nodes at rest, in glTF's space.
+pub(crate) struct Skeleton {
+    pub parents: Vec<Option<usize>>,
+    /// Where each node is in the scene.
+    pub rest: Vec<DMat4>,
+    /// Nodes that move the skin.
+    pub joints: BTreeSet<usize>,
+    pub bones: HashMap<Bone, usize>,
+}
 
-        let nodes: Vec<gltf::Node> = document.nodes().collect();
-        let mut parent = vec![None; nodes.len()];
+impl Skeleton {
+    pub fn read(document: &gltf::Document, blob: &[u8], character: &Character) -> Result<Self> {
+        let nodes: Vec<_> = document.nodes().collect();
+        let mut parents = vec![None; nodes.len()];
         for node in &nodes {
             for child in node.children() {
-                parent[child.index()] = Some(node.index());
+                parents[child.index()] = Some(node.index());
             }
         }
         // Joints take their place from the bind pose, because the nodes may be
         // saved in the middle of an animation.
         let mut bind: HashMap<usize, DMat4> = HashMap::new();
         for skin in document.skins() {
-            let reader = skin.reader(data);
+            let reader = skin.reader(|buffer| (buffer.index() == 0).then_some(blob));
             let Some(inverse) = reader.read_inverse_bind_matrices() else { continue };
             for (joint, m) in skin.joints().zip(inverse) {
                 bind.insert(joint.index(), glam::Mat4::from_cols_array_2d(&m).as_dmat4().inverse());
@@ -217,7 +220,7 @@ impl Rig {
                     return *b * m;
                 }
                 m = glam::Mat4::from_cols_array_2d(&nodes[i].transform().matrix()).as_dmat4() * m;
-                at = parent[i];
+                at = parents[i];
             }
             m
         };
@@ -250,19 +253,31 @@ impl Rig {
                 missing.join(", ")
             )));
         }
-        let joints: HashMap<Bone, DVec3> =
-            index_of.iter().map(|(b, i)| (*b, engine(global(*i).w_axis.truncate()))).collect();
-        let role_of: HashMap<usize, Bone> = index_of.iter().map(|(b, i)| (*i, *b)).collect();
-        let nearest_role = |index: usize| {
-            let mut at = Some(index);
-            while let Some(i) = at {
-                if let Some(bone) = role_of.get(&i) {
-                    return Some(*bone);
-                }
-                at = parent[i];
-            }
-            None
+        let rest = (0..nodes.len()).map(global).collect();
+        Ok(Self { parents, rest, joints: bind.into_keys().collect(), bones: index_of })
+    }
+
+    pub fn role(&self, node: usize) -> Option<Bone> {
+        self.bones.iter().find(|(_, i)| **i == node).map(|(b, _)| *b)
+    }
+}
+
+impl Rig {
+    pub fn from_glb(bytes: &[u8], character: &Character) -> Result<Self> {
+        let gltf::Gltf { document, blob } = gltf::Gltf::from_slice(bytes)?;
+        let blob = blob.ok_or_else(|| Error::Invalid("the model must be a single .glb file".into()))?;
+        let data = |buffer: gltf::Buffer| match buffer.source() {
+            gltf::buffer::Source::Bin => Some(blob.as_slice()),
+            gltf::buffer::Source::Uri(_) => None,
         };
+        let nodes: Vec<_> = document.nodes().collect();
+        let skeleton = Skeleton::read(&document, &blob, character)?;
+        let global = |index: usize| skeleton.rest[index];
+        let nearest: Vec<_> = (0..nodes.len())
+            .map(|i| std::iter::successors(Some(i), |i| skeleton.parents[*i]).find_map(|i| skeleton.role(i)))
+            .collect();
+        let joints: HashMap<Bone, DVec3> =
+            skeleton.bones.iter().map(|(b, i)| (*b, engine(global(*i).w_axis.truncate()))).collect();
 
         let mut mesh_out = Mesh::default();
         let mut texture_at: HashMap<usize, usize> = HashMap::new();
@@ -284,7 +299,7 @@ impl Rig {
             for primitive in mesh.primitives() {
                 let reader = primitive.reader(data);
                 let Some(positions) = reader.read_positions() else { continue };
-                let fixed = nearest_role(node.index());
+                let fixed = nearest[node.index()];
                 let skinned: Vec<Vec<(Bone, f64)>> = match (reader.read_joints(0), reader.read_weights(0)) {
                     (Some(j), Some(w)) if !skin_joints.is_empty() => j
                         .into_u16()
@@ -292,7 +307,7 @@ impl Rig {
                         .map(|(joints, weights)| {
                             let mut sum: Vec<(Bone, f64)> = Vec::new();
                             for (j, w) in joints.into_iter().zip(weights).filter(|(_, w)| *w > 0.0) {
-                                let Some(bone) = skin_joints.get(j as usize).and_then(|i| nearest_role(*i)) else {
+                                let Some(bone) = skin_joints.get(j as usize).and_then(|i| nearest[*i]) else {
                                     continue;
                                 };
                                 match sum.iter_mut().find(|(b, _)| *b == bone) {
@@ -365,7 +380,7 @@ impl Rig {
         for points in surface.values_mut() {
             *points = outline(points);
         }
-        let names = index_of.iter().map(|(b, i)| (*b, nodes[*i].name().unwrap_or_default().to_owned())).collect();
+        let names = skeleton.bones.iter().map(|(b, i)| (*b, nodes[*i].name().unwrap_or_default().to_owned())).collect();
         Ok(Self { joints, names, surface, weapon, weapon_surface: outline(&weapon_surface), mesh: mesh_out })
     }
 

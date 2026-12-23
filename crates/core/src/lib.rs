@@ -5,6 +5,7 @@
 
 pub mod check;
 pub mod clip;
+pub mod export;
 pub mod math;
 pub mod rig;
 pub mod solve;
