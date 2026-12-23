@@ -17,8 +17,12 @@ use serde_json::{Value, json};
 
 const SKILL: &str = include_str!("../../../skills/aviato/SKILL.md");
 
-pub const NOT_IMPORTED: &str =
-    "Unreal has not imported this export yet: run the aviato_*.py script of the folder there first";
+pub const NOT_IMPORTED: &str = "the engine has not imported this export yet. Unreal: run the aviato_*.py script of the folder there. Godot and Unity: open the project, they do it by themselves. Godot needs nothing for sprites, and has nothing to report about them";
+
+/// Whether all is well in what an engine made of an export, and what was found.
+pub fn imported(folder: &Path) -> Result<Option<(bool, String)>> {
+    if aviato_engines::is_ours(folder) { aviato_engines::result(folder) } else { aviato_unreal::result(folder) }
+}
 
 /// Prepares a folder of sprite sheets for Unreal and says what to do next.
 pub fn unreal_sprites(folder: &Path, to: Option<&str>) -> Result<String> {
@@ -28,13 +32,16 @@ pub fn unreal_sprites(folder: &Path, to: Option<&str>) -> Result<String> {
 }
 
 /// The files that the skill refers to, for agents that cannot open them.
-const TOPICS: [(&str, &str); 9] = [
+const TOPICS: [(&str, &str); 12] = [
     ("moves", include_str!("../../../skills/aviato/references/moves.md")),
     ("creatures", include_str!("../../../skills/aviato/references/creatures.md")),
     ("objects", include_str!("../../../skills/aviato/references/objects.md")),
     ("details", include_str!("../../../skills/aviato/references/details.md")),
     ("autorig", include_str!("../../../skills/aviato/references/autorig.md")),
     ("unreal", include_str!("../../../skills/aviato/references/unreal.md")),
+    ("godot", include_str!("../../../skills/aviato/references/godot.md")),
+    ("unity", include_str!("../../../skills/aviato/references/unity.md")),
+    ("glb", include_str!("../../../skills/aviato/references/glb.md")),
     ("sprites", include_str!("../../../skills/aviato/references/sprites.md")),
     ("parts", include_str!("../../../skills/aviato/references/parts.md")),
     ("align", include_str!("../../../skills/aviato/references/align.md")),

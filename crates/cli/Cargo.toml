@@ -14,6 +14,7 @@ aviato-agents = { path = "../agents" }
 aviato-autorig = { path = "../autorig" }
 aviato-core = { path = "../core" }
 glam.workspace = true
+aviato-engines = { path = "../engines" }
 aviato-project = { path = "../project" }
 aviato-unreal = { path = "../unreal" }
 aviato-sprites = { path = "../sprites" }

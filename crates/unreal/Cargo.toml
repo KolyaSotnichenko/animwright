@@ -7,6 +7,7 @@ license.workspace = true
 [dependencies]
 anyhow.workspace = true
 aviato-core = { path = "../core" }
+aviato-engines = { path = "../engines" }
 aviato-project = { path = "../project" }
 glam.workspace = true
 serde.workspace = true

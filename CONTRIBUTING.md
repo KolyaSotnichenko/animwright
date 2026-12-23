@@ -28,6 +28,7 @@ If you used an AI tool, that is fine. You answer for the change: run it, look at
 - `crates/autorig`: finds the joints of a model without a skeleton and binds its skin.
 - `crates/sprites`: sprites of 3D clips, characters made of parts, and ready-made sprites put in line.
 - `crates/project`: versions, marks and everything else that the window and the agent share.
+- `crates/engines`: export to Godot, Unity and plain GLB, and what all engines share.
 - `crates/unreal`: the files and the import script for Unreal Engine.
 - `crates/agents`: tells the agents on this computer how to start Aviato.
 - `crates/app`: the window, in Tauri. Its page is plain JavaScript in `crates/app/ui`.

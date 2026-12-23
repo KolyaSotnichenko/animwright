@@ -82,7 +82,9 @@ Aviato is not tied to one engine. Export is being added engine by engine, and ea
 
 - **Unreal Engine 5.8, tested.** Aviato writes the character, the clips and an import script. Hits and steps become notifies, and a clip that does not loop also gets a montage. [How to import](docs/usage.md#unreal-engine-58)
 - **Sprites.** Any 3D clip becomes a sprite sheet from up to 8 directions, with a JSON in TexturePacker's format, for any engine that reads such sheets.
-- **Godot and Unity, planned.**
+- **Godot 4, tested in 4.7.** One GLB with every clip, and a signal for hits and steps. [How to export](docs/usage.md#godot-unity-and-other-engines)
+- **Unity 6, not yet tried in the editor.** The same GLB, and a script that makes an Animator Controller and a prefab.
+- **Any engine that reads GLB.** The clips, with a JSON that lists loops, hits and steps.
 
 <img src="assets/sprites.webp" alt="The same attack as pixel sprites from eight directions." width="100%">
 
@@ -100,7 +102,7 @@ Aviato is not tied to one engine. Export is being added engine by engine, and ea
 Aviato is young, and files made with it may need changes in later versions.
 
 - Passing checks means that nothing is broken, not that the motion looks alive. Expect to give notes, as you would to a person.
-- The Unreal import was tested in 5.8 with the knight, the human, animals and machines. A packaged game was not tested. Export to Godot and Unity is planned and does not exist yet.
+- The Unreal import was tested in 5.8 with the knight, the human, animals and machines. A packaged game was not tested. The Godot export was tested in 4.7. The Unity script compiles but has not been run in the editor.
 - The window does not show facial expressions yet; the agent's pictures and the export do.
 - Cloth does not collide with itself or with the weapon.
 - Fluids, smoke and explosions are out of scope.
