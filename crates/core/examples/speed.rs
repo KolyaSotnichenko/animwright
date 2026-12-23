@@ -3,9 +3,9 @@
 use std::path::Path;
 use std::time::Instant;
 
-use aviato_core::{Character, Clip, check, solve};
+use animwright_core::{Character, Clip, check, solve};
 
-fn main() -> aviato_core::Result<()> {
+fn main() -> animwright_core::Result<()> {
     let args: Vec<String> = std::env::args().collect();
     let [_, character, clip] = args.as_slice() else {
         eprintln!("usage: speed <character.toml> <clip.toml>");

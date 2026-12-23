@@ -1,54 +1,59 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use animwright_agents::{Computer, Kind};
+use animwright_cli::carry::carry_set;
+use animwright_cli::work::{Figure, load_rig};
+use animwright_cli::{body, mcp, work};
+use animwright_core::{Clip, Rig, solve};
+use animwright_engines::Engine;
+use animwright_project::{CHARACTER, Project};
+use animwright_unreal::Options;
+use animwright_view::{View, Zoom};
 use anyhow::{Context, Result, bail};
-use aviato_agents::{Computer, Kind};
-use aviato_cli::carry::carry_set;
-use aviato_cli::work::{Figure, load_rig};
-use aviato_cli::{body, mcp, work};
-use aviato_core::{Clip, Rig, solve};
-use aviato_project::{CHARACTER, Project};
-use aviato_unreal::Options;
-use aviato_view::{View, Zoom};
 use serde_json::json;
 
 const HELP: &str = "\
-aviato: check game animations written as text
+animwright: check game animations written as text
 
-  aviato rig <character.toml>                      show the bones found in a model
-  aviato check <character.toml> <clip.toml>...     solve the clips and check them
-  aviato look <character.toml> <clip.toml> <out.png> [--before <old-clip.toml>] [--side left|top] [--frames 7,12]
+  animwright rig <character.toml>                      show the bones found in a model
+  animwright check <character.toml> <clip.toml>...     solve the clips and check them
+  animwright look <character.toml> <clip.toml> <out.png> [--before <old-clip.toml>] [--side left|top] [--frames 7,12]
                                                    [--zoom face|hand_r|hand_l|cloth]
                                                    draw what the motion looks like
-  aviato vary <character.toml> <clip.toml> <out-folder> [--count 300] [--keep 6] [--seed 1]
+  animwright vary <character.toml> <clip.toml> <out-folder> [--count 300] [--keep 6] [--seed 1]
                                                    try variants of the [[vary]] section
-  aviato unreal <character.toml> <out-folder> [<clip.toml>...] [--to /Game/Folder] [--skeleton /Game/Path]
+  animwright unreal <character.toml> <out-folder> [<clip.toml>...] [--to /Game/Folder] [--skeleton /Game/Path]
                                                    write accepted clips for Unreal Engine, with an import script
-  aviato unreal-sprites <folder> [--to /Game/Folder]
+  animwright unreal-sprites <folder> [--to /Game/Folder]
                                                    add an Unreal import script to a folder of sprite sheets
-  aviato imported <out-folder>                     what Unreal made of them, after the script has run
-  aviato joints <model.glb | model.rig.toml> <out.png> [--kind creature] [--guess] [--near hand_l]
+  animwright export <godot|unity|glb> <character.toml> <out-folder> [<clip.toml>...]
+                                                   the same for Godot or Unity, into a folder of the game's project,
+                                                   or as one GLB with a JSON beside it for any other engine
+  animwright export-sprites <godot|unity> <folder>     make a folder of sprite sheets, inside the project, ready to use
+  animwright imported <out-folder>                     what the engine made of them, after it has imported them
+  animwright joints <model.glb | model.rig.toml> <out.png> [--kind creature] [--guess] [--near hand_l]
                                                    mark the joints of a model without a skeleton
-  aviato bind <model.rig.toml> <out.png>           give it the skeleton and show test poses
-  aviato sprites <character.toml> <clip.toml> [<out-folder>]
+  animwright bind <model.rig.toml> <out.png>           give it the skeleton and show test poses
+  animwright sprites <character.toml> <clip.toml> [<out-folder>]
                                                    draw the clip as sprites, as sprites.toml beside the character says
-  aviato align <job.toml> [<out-folder>]           put ready-made sprites in line
-  aviato cut <character.toml> <out-folder> [--height 256]
+  animwright align <job.toml> [<out-folder>]           put ready-made sprites in line
+  animwright cut <character.toml> <out-folder> [--height 256]
                                                    make a 2D character of parts from a 3D model
-  aviato carry <character.toml> <other/character.toml>
+  animwright carry <character.toml> <other/character.toml>
                                                    take all clips to another character and check them there
-  aviato guide [<topic>]                           how to write a clip, for agents; it lists its topics
-  aviato connect [claude|codex|cursor|gemini|vscode]
+  animwright guide [<topic>]                           how to write a clip, for agents; it lists its topics
+  animwright connect [claude|codex|cursor|gemini|vscode]
                                                    make agents start this program and know the guide; all that are
                                                    found on this computer, or only the one named
-  aviato disconnect <agent>                        undo that
-  aviato mcp                                       serve the same to an agent over MCP
-  aviato solve <character.toml> <clip.toml>        print bone positions as JSON
+  animwright disconnect <agent>                        undo that
+  animwright mcp                                       serve the same to an agent over MCP
+  animwright solve <character.toml> <clip.toml>        print bone positions as JSON
 
 `sprites` and `align` write a PNG and a JSON. Add --sheet <out.png> to see them with numbers and the ground.
 Add --json to `check` for machine-readable output, with every measured value.
 `vary` writes sheet.png with one row per variant, and each variant as a clip.
-`unreal` takes every accepted clip if none is named. --drafts also takes clips that are not accepted,
+`unreal` and `export` take every accepted clip if none is named. --drafts also takes clips that are not accepted,
 --no-root-motion keeps the travel of the body in the hips.
 `check` exits with 1 when any clip has a problem, 2 when a file cannot be used.";
 
@@ -117,13 +122,23 @@ fn run() -> Result<bool> {
             return vary(&Figure::load(character)?, clip, out, count as usize, keep as usize, seed);
         }
         (Some("unreal"), [character, out, clips @ ..]) => {
-            println!("{}", aviato_unreal::export(character, clips, out, &for_unreal)?.summary());
+            println!("{}", animwright_unreal::export(character, clips, out, &for_unreal)?.summary());
+        }
+        (Some("export"), [engine, character, out, clips @ ..]) => {
+            let engine = Engine::named(&engine.to_string_lossy())?;
+            let options =
+                animwright_engines::Options { root_motion: for_unreal.root_motion, drafts: for_unreal.drafts };
+            println!("{}", animwright_engines::export(engine, character, clips, out, &options)?.summary());
+        }
+        (Some("export-sprites"), [engine, folder]) => {
+            let engine = Engine::named(&engine.to_string_lossy())?;
+            println!("{}", animwright_engines::export_sprites(engine, folder)?.summary());
         }
         (Some("unreal-sprites"), [folder]) => {
             println!("{}", work::unreal_sprites(folder, for_unreal.to.as_deref())?);
         }
         (Some("imported"), [out]) => {
-            let Some((passed, found)) = aviato_unreal::result(out)? else { bail!("{}", work::NOT_IMPORTED) };
+            let Some((passed, found)) = work::imported(out)? else { bail!("{}", work::NOT_IMPORTED) };
             println!("{found}");
             return Ok(passed);
         }

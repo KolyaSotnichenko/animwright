@@ -120,7 +120,7 @@ pub struct Clip {
     /// Words that the mouth follows.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub say: Vec<Say>,
-    /// What `aviato vary` may change.
+    /// What `animwright vary` may change.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub vary: Vec<Vary>,
 }

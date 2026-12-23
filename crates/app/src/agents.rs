@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use aviato_agents::{Agent, Computer, Kind, Problem};
+use animwright_agents::{Agent, Computer, Kind, Problem};
 use serde::Serialize;
 use tauri::State;
 

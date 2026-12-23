@@ -1,0 +1,114 @@
+{
+ "knight": {
+  "attack": {
+   "frames": 26,
+   "fps": 24,
+   "loop": false,
+   "lines": 167
+  },
+  "idle": {
+   "frames": 48,
+   "fps": 24,
+   "loop": true,
+   "lines": 48
+  },
+  "jump": {
+   "frames": 26,
+   "fps": 24,
+   "loop": false,
+   "lines": 92
+  },
+  "draft": {
+   "frames": 26,
+   "fps": 24,
+   "loop": false,
+   "lines": 141
+  }
+ },
+ "human": {
+  "run": {
+   "frames": 16,
+   "fps": 24,
+   "loop": true,
+   "lines": 145
+  },
+  "talk": {
+   "frames": 72,
+   "fps": 24,
+   "loop": false,
+   "lines": 120
+  }
+ },
+ "wolf": {
+  "gallop": {
+   "frames": 14,
+   "fps": 24,
+   "loop": true,
+   "lines": 158
+  }
+ },
+ "dragon": {
+  "roar": {
+   "frames": 48,
+   "fps": 24,
+   "loop": false,
+   "lines": 90
+  }
+ },
+ "eagle": {
+  "fly": {
+   "frames": 24,
+   "fps": 24,
+   "loop": true,
+   "lines": 76
+  }
+ },
+ "spider": {
+  "walk": {
+   "frames": 16,
+   "fps": 24,
+   "loop": true,
+   "lines": 129
+  }
+ },
+ "snake": {
+  "strike": {
+   "frames": 32,
+   "fps": 24,
+   "loop": false,
+   "lines": 64
+  }
+ },
+ "piranha": {
+  "swim": {
+   "frames": 20,
+   "fps": 24,
+   "loop": true,
+   "lines": 52
+  }
+ },
+ "digger": {
+  "dig": {
+   "frames": 150,
+   "fps": 30,
+   "loop": false,
+   "lines": 126
+  }
+ },
+ "turret": {
+  "fire": {
+   "frames": 48,
+   "fps": 30,
+   "loop": false,
+   "lines": 76
+  }
+ },
+ "fridge": {
+  "open": {
+   "frames": 50,
+   "fps": 30,
+   "loop": false,
+   "lines": 46
+  }
+ }
+}

@@ -1,0 +1,41 @@
+<!--
+order: 1
+title: How to make game animations with Claude Code
+description: Connect Claude Code to a free animation tool over MCP, ask for an attack, a run or an idle, and check every frame before it goes into the game.
+short: Connect the agent, ask for a move, check it and send it back with notes. Works with Codex, Cursor and others too.
+date: 2026-12-23
+image: /guides/attack-sheet.webp
+-->
+<p class="intro">Claude Code can write a game animation if it can also see what it wrote. %VITE_NAME% gives it both: a text format for poses, and pictures and measurements of the result. You need the agent and a character, and there is an example character if you don't have your own.</p>
+
+<h2>1. Install the app and connect the agent</h2>
+<p><a href="/#download">Download %VITE_NAME%</a> and open it. It lists the agents it finds on your computer. Press the button beside Claude Code. That adds a plugin in <code>~/.claude/skills/%VITE_COMMAND%</code> with the MCP server and a skill that teaches the agent the format. Start a new Claude Code session so that it loads them.</p>
+<p>The same list has Codex, Cursor, Gemini CLI and VS Code. Any other agent that speaks MCP can start <code>%VITE_COMMAND% mcp</code>.</p>
+
+<h2>2. Open a character</h2>
+<p>Take the example knight, or drop in your own GLB, VRM or FBX file. For a two-legged model the app finds the bones and asks about any it doesn't recognise. If the model has no skeleton, <a href="/guides/rig-3d-model-without-skeleton">give it one first</a>.</p>
+
+<h2>3. Ask for the move, with a number in it</h2>
+<p>Say what the move is for, how heavy it feels and when it lands:</p>
+<blockquote>Use %VITE_NAME% to make a heavy overhead strike for this character. The hit should land on frame 18.</blockquote>
+<p>The frame of the hit matters more than any adjective. The agent writes it into the file as a rule, and the rule is checked after every edit:</p>
+<pre>[require]
+hit_frame = 18</pre>
+
+<h2>4. See what the agent sees</h2>
+<p>After each edit the agent gets a sheet like this one. The orange line is the path of the blade. The marks under the feet show which foot stands on the ground. The graph shows where the strike is fastest, and the blue shape is the version before.</p>
+<figure><img src="/guides/attack-sheet.webp" width="1544" height="1046" alt="Sheet of a sword attack from the front and the side with the path of the blade, the previous version in blue and a graph of blade speed" loading="lazy"><figcaption>The knight's attack, compared with a first draft whose strike came four frames late.</figcaption></figure>
+
+<h2>5. Point at what looks wrong</h2>
+<p>Passing the checks means that nothing is broken. It doesn't mean the move looks alive, and that part is yours. Play the clip in the app, stop on a frame, click the body part and leave a note such as "bigger wind-up". Then ask the agent to fix your marks. It changes that pose and leaves the rest of the file alone.</p>
+
+<h2>What to ask for when a clip feels weak</h2>
+<ul>
+  <li><b>The strike has no weight.</b> Ask for a longer wind-up and fewer frames between the wind-up and the hit.</li>
+  <li><b>Everything moves at once.</b> Ask for the arms and the head to trail the body by a frame.</li>
+  <li><b>The feet slide.</b> The checks measure this. Ask the agent to keep the foot planted between two keys.</li>
+  <li><b>It's fine but dull.</b> Ask for variants. The engine tries changes within limits and shows the most different ones side by side.</li>
+</ul>
+
+<h2>Then put it in the game</h2>
+<p>Accept the version you like. From there you can <a href="/guides/unreal-engine-ai-animation">import it into Unreal Engine</a> or <a href="/guides/3d-model-to-sprite-sheet">turn it into a sprite sheet</a>.</p>

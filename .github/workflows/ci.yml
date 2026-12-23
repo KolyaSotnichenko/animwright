@@ -25,6 +25,12 @@ jobs:
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev
       - uses: Swatinem/rust-cache@v2
+      # One system is enough to see that Godot plays what the export writes.
+      - if: runner.os == 'Linux'
+        run: |
+          curl -sSfL -o godot.zip https://github.com/godotengine/godot/releases/download/4.7-stable/Godot_v4.7-stable_linux.x86_64.zip
+          unzip -q godot.zip -d "$RUNNER_TEMP/godot"
+          echo "GODOT=$RUNNER_TEMP/godot/Godot_v4.7-stable_linux.x86_64" >> "$GITHUB_ENV"
       - run: cargo test --release --workspace
       - if: github.event_name == 'push'
         run: npx --yes @tauri-apps/cli@2 build
@@ -32,7 +38,7 @@ jobs:
       - if: github.event_name == 'push'
         uses: actions/upload-artifact@v4
         with:
-          name: Aviato-${{ runner.os }}
+          name: Animwright-${{ runner.os }}
           path: |
             target/release/bundle/dmg/*.dmg
             target/release/bundle/nsis/*.exe

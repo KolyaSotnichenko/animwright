@@ -3,9 +3,10 @@
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
 
+use animwright_engines::Engine as Game;
+use animwright_project::{Author, Project, Variants};
+use animwright_unreal::Options;
 use anyhow::{Context, Result, bail};
-use aviato_project::{Author, Project, Variants};
-use aviato_unreal::Options;
 use base64::Engine;
 use image::codecs::jpeg::JpegEncoder;
 use rmcp::handler::server::{router::tool::ToolRouter, wrapper::Parameters};
@@ -16,15 +17,15 @@ use serde::Deserialize;
 
 use crate::{body, work};
 
-const INSTRUCTIONS: &str = "Aviato turns poses written in a TOML file into a game animation. \
+const INSTRUCTIONS: &str = "Animwright turns poses written in a TOML file into a game animation. \
 Edit the clip file yourself, then call `look` after every change: it returns pictures of the motion and its problems. \
-Before writing or changing a clip, call `guide`, unless you have already read the skill named aviato: it is the same text. Call `feedback` to read what the person wants. \
+Before writing or changing a clip, call `guide`, unless you have already read the skill named animwright: it is the same text. Call `feedback` to read what the person wants. \
 A model without a skeleton needs `joints` and `bind` first. \
-The person may be watching in the Aviato window, so say in `note` what you saw and changed. Paths may be relative to the folder the server was started in.";
+The person may be watching in the Animwright window, so say in `note` what you saw and changed. Paths may be relative to the folder the server was started in.";
 
 #[derive(Deserialize, schemars::JsonSchema)]
 struct GuideInput {
-    /// Part of the guide: "moves", "creatures", "objects", "details", "autorig", "unreal", "sprites", "parts" or "align". The main part, which says when to read the others, if left out.
+    /// Part of the guide: "moves", "creatures", "objects", "details", "autorig", "unreal", "godot", "unity", "glb", "sprites", "parts" or "align". The main part, which says when to read the others, if left out.
     topic: Option<String>,
 }
 
@@ -102,8 +103,32 @@ struct UnrealSpritesInput {
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
+struct ExportInput {
+    /// "godot", "unity", or "glb" for any other engine.
+    engine: String,
+    /// Path to the character.toml beside the model.
+    character: PathBuf,
+    /// Folder to write to, one for each character. For Godot and Unity it must be inside the game's project.
+    out: PathBuf,
+    /// Paths to the clips. Without it, every clip that the person accepted.
+    clips: Option<Vec<PathBuf>>,
+    /// Export clips that the person has not accepted too. Only if they asked for it.
+    drafts: Option<bool>,
+    /// Let the root bone carry a character that travels. On by default.
+    root_motion: Option<bool>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct ExportSpritesInput {
+    /// "godot" or "unity". Any other engine reads the sheets as they are.
+    engine: String,
+    /// Folder with the sprite sheets, each a .png with its .json, inside the game's project.
+    folder: PathBuf,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
 struct ImportedInput {
-    /// The folder that `unreal` or `unreal_sprites` prepared.
+    /// The folder that `unreal`, `export` or one of their sprite tools prepared.
     out: PathBuf,
 }
 
@@ -185,7 +210,7 @@ struct Server {
 #[tool_router]
 impl Server {
     #[tool(
-        description = "How to make a good clip: order of work, file format, all channels, common mistakes. Read it first, unless you have read the aviato skill. With `topic`, one part in detail, such as recipes for moves.",
+        description = "How to make a good clip: order of work, file format, all channels, common mistakes. Read it first, unless you have read the animwright skill. With `topic`, one part in detail, such as recipes for moves.",
         annotations(read_only_hint = true)
     )]
     async fn guide(&self, Parameters(input): Parameters<GuideInput>) -> CallToolResult {
@@ -221,7 +246,7 @@ impl Server {
     }
 
     #[tool(
-        description = "See a clip: pictures of the whole motion from two sides, the strike frame by frame, the path and speed of what strikes, and every problem with its frames. Call it after each change. It also keeps this version, and the person sees it in the Aviato window.",
+        description = "See a clip: pictures of the whole motion from two sides, the strike frame by frame, the path and speed of what strikes, and every problem with its frames. Call it after each change. It also keeps this version, and the person sees it in the Animwright window.",
         annotations(read_only_hint = false, destructive_hint = false)
     )]
     async fn look(
@@ -273,7 +298,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Try hundreds of variants of what [[vary]] allows, throw out the broken ones, and show the most different of the rest, one per row. Choose by eye. The person sees them in the Aviato window and may choose too.",
+        description = "Try hundreds of variants of what [[vary]] allows, throw out the broken ones, and show the most different of the rest, one per row. Choose by eye. The person sees them in the Animwright window and may choose too.",
         annotations(read_only_hint = false, destructive_hint = false)
     )]
     async fn vary(
@@ -328,7 +353,7 @@ impl Server {
                 drafts: input.drafts.unwrap_or(false),
             };
             let clips = input.clips.unwrap_or_default();
-            let exported = aviato_unreal::export(&input.character, &clips, &input.out, &options)?;
+            let exported = animwright_unreal::export(&input.character, &clips, &input.out, &options)?;
             Ok(vec![ContentBlock::text(exported.summary())])
         })
         .await
@@ -343,12 +368,42 @@ impl Server {
     }
 
     #[tool(
-        description = "Read what Unreal made of an export, after its script has run: assets, notifies, and how far each joint is from where it should be.",
+        description = "Write the accepted clips for Godot 4 or Unity 6, into the game's project, or as one GLB for any other engine. Loops and events of strikes and steps are included. For Unreal use `unreal`.",
+        annotations(read_only_hint = false, destructive_hint = false)
+    )]
+    async fn export(&self, Parameters(input): Parameters<ExportInput>) -> CallToolResult {
+        run(move || {
+            let options = animwright_engines::Options {
+                root_motion: input.root_motion.unwrap_or(true),
+                drafts: input.drafts.unwrap_or(false),
+            };
+            let clips = input.clips.unwrap_or_default();
+            let engine = Game::named(&input.engine)?;
+            let exported = animwright_engines::export(engine, &input.character, &clips, &input.out, &options)?;
+            Ok(vec![ContentBlock::text(exported.summary())])
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Make a folder of sprite sheets inside a Godot or Unity project ready to use: a scene or prefab with every clip and direction, and events of strikes and steps.",
+        annotations(read_only_hint = false, destructive_hint = false)
+    )]
+    async fn export_sprites(&self, Parameters(input): Parameters<ExportSpritesInput>) -> CallToolResult {
+        run(move || {
+            let ready = animwright_engines::export_sprites(Game::named(&input.engine)?, &input.folder)?;
+            Ok(vec![ContentBlock::text(ready.summary())])
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Read what the game engine made of an export, after it has imported it: assets, events, and how far each joint is from where it should be.",
         annotations(read_only_hint = true)
     )]
     async fn imported(&self, Parameters(input): Parameters<ImportedInput>) -> CallToolResult {
         run(move || {
-            let found = aviato_unreal::result(&input.out)?;
+            let found = work::imported(&input.out)?;
             Ok(vec![ContentBlock::text(found.map_or(work::NOT_IMPORTED.to_owned(), |(_, text)| text))])
         })
         .await
@@ -433,7 +488,7 @@ impl Server {
 impl ServerHandler for Server {
     fn get_info(&self) -> ServerConfig {
         let mut info = ServerConfig::new(ServerCapabilities::builder().enable_tools().build());
-        info.server_info.name = "aviato".into();
+        info.server_info.name = "animwright".into();
         info.server_info.version = env!("CARGO_PKG_VERSION").into();
         info.instructions = Some(INSTRUCTIONS.into());
         info
@@ -447,7 +502,7 @@ fn agent(context: &RequestContext<RoleServer>) -> String {
 fn project(character: &Path) -> Result<Project> {
     match Project::of_character(character) {
         Some(project) => Ok(project),
-        None => bail!("{} is not a file named {}", character.display(), aviato_project::CHARACTER),
+        None => bail!("{} is not a file named {}", character.display(), animwright_project::CHARACTER),
     }
 }
 
@@ -507,7 +562,7 @@ async fn run(work: impl FnOnce() -> Result<Vec<ContentBlock>> + Send + 'static) 
     match tokio::task::spawn_blocking(work).await {
         Ok(Ok(content)) => CallToolResult::success(content),
         Ok(Err(error)) => CallToolResult::error(vec![ContentBlock::text(format!("{error:#}"))]),
-        Err(error) => CallToolResult::error(vec![ContentBlock::text(format!("Aviato failed: {error}"))]),
+        Err(error) => CallToolResult::error(vec![ContentBlock::text(format!("Animwright failed: {error}"))]),
     }
 }
 

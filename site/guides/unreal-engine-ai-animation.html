@@ -1,0 +1,40 @@
+<!--
+order: 2
+title: Bring AI-written animations into Unreal Engine 5
+description: Export clips written by a coding agent to Unreal Engine 5.8 as sequences and montages, with notifies for hits and footsteps, using one import script.
+short: One script makes the skeletal mesh, sequences, montages, and notifies for hits and steps.
+date: 2026-12-23
+image: /guides/attack-sheet.webp
+-->
+<p class="intro">%VITE_NAME% writes a folder for Unreal Engine with the character, its clips and a Python script. The script builds the assets inside the editor, so you don't set import options by hand. It has been tested with Unreal Engine 5.8.</p>
+
+<h2>What you get</h2>
+<ul>
+  <li><b>A skeletal mesh</b> with its skeleton, or only animations if this character is already in the project.</li>
+  <li><b>An animation sequence for every accepted clip</b>, with notifies named <code>Hit</code>, <code>Step_L</code> and <code>Step_R</code> on the right frames, and sync markers for the steps of a loop.</li>
+  <li><b>A montage for every clip that doesn't loop</b>, such as an attack, a hit reaction or a jump.</li>
+</ul>
+
+<h2>1. Turn on Python in the editor</h2>
+<p>Open Edit, Plugins, and enable the Python Editor Script Plugin. Restart the editor if it asks.</p>
+
+<h2>2. Export the clips</h2>
+<p>Accept the versions you want in the app, then ask your agent to export the character for Unreal. From the command line it is:</p>
+<pre>%VITE_COMMAND% unreal character.toml for-unreal --to /Game/Characters/Knight</pre>
+
+<h2>3. Run the script</h2>
+<p>In the editor choose Tools, Execute Python Script, and pick the import script in the folder that was just written. The assets appear under the path after <code>--to</code>.</p>
+
+<h2>4. React to the hit</h2>
+<p>Each notify is a small Blueprint, <code>AnimNotify_Hit</code> and so on. Put what must happen, such as a sound or a damage trace, in its <code>Received Notify</code>. The frame comes from the clip, so when the agent moves the hit, the notify moves with it on the next import.</p>
+<p>To play an attack, use <code>Play Montage</code>. The character's Animation Blueprint needs a <code>DefaultSlot</code> node, or the montage plays without being seen.</p>
+
+<h2>Things that go wrong</h2>
+<ul>
+  <li><b>The character is too big or too small.</b> One model unit is one metre, so a model 1.8 units tall is 180 cm in Unreal. Set <code>scale</code> in <code>character.toml</code>.</li>
+  <li><b>You import again after a change.</b> The script updates the same assets and leaves your own notify tracks alone.</li>
+  <li><b>A pose looks different in the editor.</b> The script compares the joints in Unreal with the original and writes down the difference. Ask the agent to read the import result.</li>
+</ul>
+
+<h2>Unity, Godot and other engines</h2>
+<p>Exports for Unity and Godot are being built. For 2D games in any engine you can already use <a href="/guides/3d-model-to-sprite-sheet">sprite sheets made from the same clips</a>.</p>

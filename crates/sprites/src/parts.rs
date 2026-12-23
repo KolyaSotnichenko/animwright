@@ -6,9 +6,9 @@
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
+use animwright_core::clip::Vary;
+use animwright_core::math::Curve;
 use anyhow::{Context, Result, bail};
-use aviato_core::clip::Vary;
-use aviato_core::math::Curve;
 use glam::{DAffine2, DMat2, DVec2};
 use image::RgbaImage;
 use rayon::prelude::*;
@@ -177,7 +177,7 @@ pub struct PuppetClip {
     pub pose: BTreeMap<String, Pose>,
     #[serde(rename = "key")]
     pub keys: Vec<Key>,
-    /// What `aviato vary` may change.
+    /// What `animwright vary` may change.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub vary: Vec<Vary>,
 }

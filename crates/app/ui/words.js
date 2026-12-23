@@ -1,53 +1,63 @@
 // Everything the window says about engine names.
+import { count, lang, t } from './language.js';
+import { creature } from './uk.js';
 
 export const PARTS = {
-  hips: 'Таз', spine: 'Поперек', chest: 'Груди', head: 'Голова', weapon: 'Зброя',
-  body: 'Тулуб', root: 'Уся фігура', leg_r: 'Права нога', leg_l: 'Ліва нога', thigh_r: 'Праве стегно', thigh_l: 'Ліве стегно', shin_r: 'Права гомілка', shin_l: 'Ліва гомілка',
-  upper_arm_r: 'Праве плече', lower_arm_r: 'Правий лікоть', hand_r: 'Права кисть',
-  upper_arm_l: 'Ліве плече', lower_arm_l: 'Лівий лікоть', hand_l: 'Ліва кисть',
-  upper_leg_r: 'Праве стегно', lower_leg_r: 'Праве коліно', foot_r: 'Права стопа', toes_r: 'Права стопа, носок',
-  upper_leg_l: 'Ліве стегно', lower_leg_l: 'Ліве коліно', foot_l: 'Ліва стопа', toes_l: 'Ліва стопа, носок',
+  hips: t('Hips'), spine: t('Lower back'), chest: t('Chest'), head: t('Head'), weapon: t('Weapon'),
+  body: t('Body'), root: t('Whole figure'), leg_r: t('Right leg'), leg_l: t('Left leg'), thigh_r: t('Right thigh'), thigh_l: t('Left thigh'), shin_r: t('Right shin'), shin_l: t('Left shin'),
+  upper_arm_r: t('Right shoulder'), lower_arm_r: t('Right elbow'), hand_r: t('Right hand'),
+  upper_arm_l: t('Left shoulder'), lower_arm_l: t('Left elbow'), hand_l: t('Left hand'),
+  upper_leg_r: t('Right thigh'), lower_leg_r: t('Right knee'), foot_r: t('Right foot'), toes_r: t('Right toes'),
+  upper_leg_l: t('Left thigh'), lower_leg_l: t('Left knee'), foot_l: t('Left foot'), toes_l: t('Left toes'),
 };
 
-export const ROWS = { arm_r: 'Права рука', weapon: 'Зброя', arm_l: 'Ліва рука', foot_r: 'Права стопа', foot_l: 'Ліва стопа',
-  hand_r: 'Пальці правої', hand_l: 'Пальці лівої', face: 'Обличчя', cloth: 'Тканина' };
+export const ROWS = { arm_r: t('Right arm'), weapon: t('Weapon'), arm_l: t('Left arm'), foot_r: t('Right foot'), foot_l: t('Left foot'),
+  hand_r: t('Right fingers'), hand_l: t('Left fingers'), face: t('Face'), cloth: t('Cloth') };
 
 // Creatures are built in many ways, so their parts are named by the engine: leg_front_l, wing_r_2, tail.
 const GROUPS = {
-  body: ['Тулуб', 0], spine: ['Спина', 1], neck: ['Шия', 1], head: ['Голова', 1], tail: ['Хвіст', 0], jaw: ['Щелепа', 1],
-  leg: ['Лапа', 1], wing: ['Крило', 2], fin: ['Плавець', 0], arm: ['Рука', 1], ear: ['Вухо', 2], horn: ['Ріг', 0],
-  antenna: ['Вусик', 0], fang: ['Ікло', 2], abdomen: ['Черевце', 2], torso: ['Живіт', 0],
+  body: 'body', spine: 'spine', neck: 'neck', head: 'head', tail: 'tail', jaw: 'jaw', leg: 'leg', wing: 'wing', fin: 'fin', arm: 'arm',
+  ear: 'ear', horn: 'horn', antenna: 'antenna', fang: 'fang', abdomen: 'abdomen', torso: 'belly',
 };
-const ENDS = { front: ['передній', 'передня', 'переднє'], back: ['задній', 'задня', 'заднє'], l: ['лівий', 'ліва', 'ліве'], r: ['правий', 'права', 'праве'] };
+const ENDS = { front: 'front', back: 'back', l: 'left', r: 'right' };
 
 export const CHECKS = {
-  hit: ['Влучання', 'Кадр, на якому зброя чи частина тіла, що б’є, рухається найшвидше. Допускається різниця в один кадр.', 'hit'],
-  force: ['Сила удару', 'Швидкість найшвидшого іншого руху тієї ж частини, у відсотках від удару. Якщо вона майже така сама, удар слабкий.', 'power'],
-  slide: ['Ковзання стоп', 'Наскільки стопа зсувається, поки стоїть на землі.', 'foot'],
-  ground: ['Нижче підлоги', 'Наскільки тіло чи зброя провалюється під підлогу.', 'floor'],
-  turn: ['Ривки', 'Найбільший поворот кістки за один кадр.', 'jerk'],
-  reach: ['Крок у межах ноги', 'Наскільки ціль стопи далі, ніж дістає нога.', 'reach'],
-  limit: ['Межі руху', 'Наскільки деталь предмета виходить за межі, задані для неї: у градусах для повороту, у метрах для зсуву.', 'limit'],
-  through: ['Крізь деталь', 'Наскільки глибоко одна деталь предмета заходить в іншу.', 'through'],
+  hit: [t('Hit'), t('The frame in which the weapon or the striking body part moves fastest. One frame of difference is allowed.'), 'hit'],
+  force: [t('Strength of the hit'), t('Speed of the fastest other move of the same part, in percent of the hit. If it is almost the same, the hit is weak.'), 'power'],
+  slide: [t('Foot sliding'), t('How far a foot moves while it stands on the ground.'), 'foot'],
+  ground: [t('Below the floor'), t('How deep the body or the weapon sinks under the floor.'), 'floor'],
+  turn: [t('Jerks'), t('The largest turn of a bone within one frame.'), 'jerk'],
+  reach: [t('Step within reach'), t('How far the target of a foot is beyond what the leg can reach.'), 'reach'],
+  limit: [t('Limits of motion'), t('How far a part of the object goes beyond its limits: in degrees for turning, in metres for sliding.'), 'limit'],
+  fingers: [t('Fingers'), t('How far a finger bends, in percent of what a hand allows.'), 'fingers'],
+  face: [t('Face'), t('How far the eyes turn and the face is pulled, in percent of what looks natural.'), 'face'],
+  cloth: [t('Cloth'), t('How deep the body comes through the cloth and how far it stretches, in percent of what is allowed.'), 'cloth'],
+  through: [t('Through a part'), t('How deep one part of the object goes into another.'), 'through'],
 };
 
-const number = (value, digits) => value.toLocaleString('uk', { maximumFractionDigits: digits });
-const length = (value) => `${number(value * 100, 1)} см`;
+const number = (value, digits) => value.toLocaleString(lang, { maximumFractionDigits: digits });
+const length = (value) => t('{n} cm', { n: number(value * 100, 1) });
 
-const distance = (check, value) => check.pixels ? `${number(value, 1)} пкс` : length(value);
+const distance = (check, value) => check.pixels ? t('{n} px', { n: number(value, 1) }) : length(value);
 
-export function measured(check) {
-  if (check.kind === 'hit') return `кадр ${check.value}`;
+/** Checks that join several measures, so that only the share of the limit means something. */
+const SHARES = ['fingers', 'face', 'cloth'];
+
+/** `short` leaves out the word before a number that has an icon. */
+export function measured(check, short = false) {
+  if (check.kind === 'hit') return short ? `${check.value}` : t('frame {from}', { from: check.value });
   if (check.kind === 'force') return `${number(check.value * 100, 0)}%`;
+  if (SHARES.includes(check.kind)) return `${number((check.value / check.limit) * 100, 0)}%`;
   if (check.kind === 'limit') return number(check.value, 2);
   return check.kind === 'turn' ? `${number(check.value, 0)}°` : distance(check, check.value);
 }
 
 export function wanted(check) {
-  if (check.kind === 'hit') return `кадр ${check.limit}`;
-  if (check.kind === 'force') return `до ${number(check.limit * 100, 0)}%`;
-  if (check.kind === 'limit') return `до ${number(check.limit, 2)}`;
-  return `до ${check.kind === 'turn' ? `${number(check.limit, 0)}°` : distance(check, check.limit)}`;
+  if (check.kind === 'hit') return t('frame {from}', { from: check.limit });
+  if (check.kind === 'force') return t('up to {most}', { most: `${number(check.limit * 100, 0)}%` });
+  if (SHARES.includes(check.kind)) return t('up to {most}', { most: '100%' });
+  if (check.kind === 'limit') return t('up to {most}', { most: number(check.limit, 2) });
+  return t('up to {most}', { most: check.kind === 'turn' ? `${number(check.limit, 0)}°` : distance(check, check.limit) });
 }
 
 /** A body part or a row. A character may have parts of its own, and those keep their names. */
@@ -56,34 +66,31 @@ export function part(name) {
   if (known) return known;
   const [first, ...rest] = name.split('_');
   if (!GROUPS[first]) return name;
-  const [word, gender] = GROUPS[first];
-  return [word, ...rest.map((end) => ENDS[end]?.[gender] ?? end)].join(' ');
+  return lang === 'uk' ? creature(first, rest) : english(first, rest);
 }
 
-/** 1 кліп, 2 кліпи, 5 кліпів. */
-export function count(n, one, few, many) {
-  const tens = n % 100;
-  const ones = n % 10;
-  const word = tens > 10 && tens < 20 ? many : ones === 1 ? one : ones > 1 && ones < 5 ? few : many;
-  return `${n} ${word}`;
+/** leg_front_l_2 is "Front left leg 2". */
+function english(first, rest) {
+  const words = [...rest.filter((end) => ENDS[end]).map((end) => ENDS[end]), GROUPS[first], ...rest.filter((end) => !ENDS[end])].join(' ');
+  return words[0].toUpperCase() + words.slice(1);
 }
 
 export function ago(milliseconds) {
   const minutes = Math.floor(milliseconds / 60000);
-  if (minutes < 1) return 'щойно';
-  if (minutes < 60) return `${minutes} хв тому`;
+  if (minutes < 1) return t('just now');
+  if (minutes < 60) return t('{n} min ago', { n: minutes });
   const hours = Math.floor(minutes / 60);
-  return hours < 24 ? `${hours} год тому` : `${count(Math.floor(hours / 24), 'день', 'дні', 'днів')} тому`;
+  return hours < 24 ? t('{n} h ago', { n: hours }) : t('{days} ago', { days: count(Math.floor(hours / 24), 'day|days') });
 }
 
 /** What a version is, for the list. */
 export function about(version) {
   if (version.by === 'person') {
     const { note } = version;
-    return note.startsWith('#') ? `Варіант ${note.slice(1)}` : note.startsWith('<') ? `Перенесено з «${note.slice(1)}»` : `Повернуто ${note}`;
+    return note.startsWith('#') ? t('Variant {n}', { n: note.slice(1) }) : note.startsWith('<') ? t('Brought over from “{name}”', { name: note.slice(1) }) : t('Brought back {version}', { version: note });
   }
-  return version.note || 'Без пояснення';
+  return version.note || t('No explanation');
 }
 
 /** Parts of a creature by what they do. */
-export const LIMBS = { leg: 'стоїть на землі', chain: 'гнеться', wing: 'махає' };
+export const LIMBS = { leg: t('stands on the ground'), chain: t('bends'), wing: t('flaps') };

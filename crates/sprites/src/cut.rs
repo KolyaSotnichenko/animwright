@@ -2,9 +2,9 @@
 
 use std::path::{Path, PathBuf};
 
+use animwright_core::{Bone, Clip, Rig, Side, solve};
+use animwright_view::{Framing, Renderer};
 use anyhow::{Context, Result, bail};
-use aviato_core::{Bone, Clip, Rig, Side, solve};
-use aviato_view::{Framing, Renderer};
 use glam::DVec3;
 use image::RgbaImage;
 

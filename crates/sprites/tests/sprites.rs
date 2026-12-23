@@ -1,8 +1,8 @@
 use std::path::{Path, PathBuf};
 
-use aviato_core::{Character, Clip, solve};
-use aviato_sprites::parts::is_puppet;
-use aviato_sprites::{Direction, Job, Puppet, Settings, align, bake, cut};
+use animwright_core::{Character, Clip, solve};
+use animwright_sprites::parts::is_puppet;
+use animwright_sprites::{Direction, Job, Puppet, Settings, align, bake, cut};
 use image::{Rgba, RgbaImage};
 
 fn example(path: &str) -> PathBuf {

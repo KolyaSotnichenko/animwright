@@ -3,9 +3,9 @@
 use std::fmt::Write;
 use std::path::Path;
 
+use animwright_autorig::{AutoRig, Kind, describe};
+use animwright_core::Character;
 use anyhow::{Result, bail};
-use aviato_autorig::{AutoRig, Kind, describe};
-use aviato_core::Character;
 use image::RgbImage;
 
 pub struct Picture {
@@ -81,7 +81,7 @@ pub fn bind(path: &Path) -> Result<Picture> {
     } else {
         let _ = match Character::load(&saved.character) {
             Ok(_) => write!(text, "{} can be animated now", saved.character.display()),
-            Err(error) => write!(text, "the skeleton is done, but Aviato cannot animate it yet: {error}"),
+            Err(error) => write!(text, "the skeleton is done, but Animwright cannot animate it yet: {error}"),
         };
     }
     Ok(Picture { image: rig.test_picture(&bound)?, text })

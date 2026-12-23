@@ -1,23 +1,24 @@
 [package]
-name = "aviato-cli"
+name = "animwright-cli"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [[bin]]
-name = "aviato"
+name = "animwright"
 path = "src/main.rs"
 
 [dependencies]
 anyhow.workspace = true
-aviato-agents = { path = "../agents" }
-aviato-autorig = { path = "../autorig" }
-aviato-core = { path = "../core" }
+animwright-agents = { path = "../agents" }
+animwright-autorig = { path = "../autorig" }
+animwright-core = { path = "../core" }
 glam.workspace = true
-aviato-project = { path = "../project" }
-aviato-unreal = { path = "../unreal" }
-aviato-sprites = { path = "../sprites" }
-aviato-view = { path = "../view" }
+animwright-engines = { path = "../engines" }
+animwright-project = { path = "../project" }
+animwright-unreal = { path = "../unreal" }
+animwright-sprites = { path = "../sprites" }
+animwright-view = { path = "../view" }
 base64 = "0.22"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 rmcp = { version = "3", default-features = false, features = ["base64", "macros", "schemars", "server", "transport-io"] }

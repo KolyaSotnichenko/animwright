@@ -1,8 +1,8 @@
 //! Pictures of a model without a skeleton: straight from the front and the side,
 //! with rulers in the same percent that the rig file uses.
 
+use animwright_view::{Color, LETTER, fill, line, text};
 use anyhow::{Context, Result};
-use aviato_view::{Color, LETTER, fill, line, text};
 use glam::Vec3;
 use image::{GenericImage, Rgb, RgbImage};
 use rayon::prelude::*;

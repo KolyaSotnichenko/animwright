@@ -1,8 +1,8 @@
 use std::path::Path;
 
-use aviato_core::rig::Side;
-use aviato_core::{Character, Clip, check, solve};
-use aviato_view::{Renderer, View, Zoom, closeup, overview};
+use animwright_core::rig::Side;
+use animwright_core::{Character, Clip, check, solve};
+use animwright_view::{Renderer, View, Zoom, closeup, overview};
 
 #[test]
 fn the_knight_is_visible_and_moves() {

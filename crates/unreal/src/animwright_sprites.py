@@ -110,7 +110,7 @@ def make_flipbook(animation, cells, sprites, to, material):
         # An update must also clear what an earlier import wrote.
         tags["Step_" + foot.split("_", 1)[-1].upper()] = ",".join(start(f) for f in frames)
     for key, value in tags.items():
-        assets.set_metadata_tag(book, "Aviato." + key, value)
+        assets.set_metadata_tag(book, "Animwright." + key, value)
     return book
 
 
@@ -138,7 +138,7 @@ def check(animation, cells, book, sprite, scale):
 def import_sheet(name, to):
     with open(os.path.join(FOLDER, name + ".json"), encoding="utf-8") as file:
         sheet = json.load(file)
-    about, cells = sheet["meta"]["aviato"], sheet["frames"]
+    about, cells = sheet["meta"]["animwright"], sheet["frames"]
     texture = import_texture(os.path.join(FOLDER, sheet["meta"]["image"]), "T_" + name, to, about["pixel"])
     # A model unit is a metre. A character without a 3D size gets a pixel for each centimetre.
     scale = (about.get("pixels_per_unit") or 100.0) / 100.0
@@ -154,7 +154,7 @@ def import_sheet(name, to):
 
 
 def main():
-    with open(os.path.join(FOLDER, "aviato_sprites.json"), encoding="utf-8") as file:
+    with open(os.path.join(FOLDER, "animwright_sprites.json"), encoding="utf-8") as file:
         settings = json.load(file)
     to = settings["to"]
     # Without the editor window nothing has looked for assets yet.
@@ -172,9 +172,9 @@ def main():
 
     failed = ["%s: %s" % (s["name"], p) for s in result["sheets"] for p in s["problems"]]
     for problem in failed:
-        unreal.log_error("Aviato: " + problem)
+        unreal.log_error("Animwright: " + problem)
     if not failed:
-        unreal.log("Aviato: imported %d sprite sheets into %s" % (len(result["sheets"]), to))
+        unreal.log("Animwright: imported %d sprite sheets into %s" % (len(result["sheets"]), to))
 
 
 main()

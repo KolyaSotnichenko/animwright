@@ -1,7 +1,7 @@
+use animwright_core::solve::Frame;
+use animwright_core::{Clip, Motion, Rig, check};
+use animwright_view::{Framing, Renderer};
 use anyhow::Result;
-use aviato_core::solve::Frame;
-use aviato_core::{Clip, Motion, Rig, check};
-use aviato_view::{Framing, Renderer};
 use rayon::prelude::*;
 
 use crate::atlas::{Atlas, Strip};

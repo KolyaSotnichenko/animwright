@@ -1,6 +1,6 @@
 use std::fs;
 
-use aviato_project::{Author, Mark, Project};
+use animwright_project::{Author, Mark, Project};
 
 fn project() -> (tempfile::TempDir, Project) {
     let folder = tempfile::tempdir().unwrap();
@@ -56,4 +56,17 @@ fn names_cannot_leave_the_folder() {
     for bad in ["../attack.toml", "/etc/passwd.toml", "attack.txt"] {
         assert!(project.clip_path(bad).is_err(), "{bad}");
     }
+}
+
+#[test]
+fn work_from_before_the_new_name_is_kept() {
+    let (folder, project) = project();
+    project.record("attack.toml", Author::Agent, "first try").unwrap();
+    fs::rename(folder.path().join(".animwright"), folder.path().join(".aviato")).unwrap();
+    // The list of recent characters only looks at the clips.
+    assert_eq!(Project::glance(folder.path()).unwrap().clips().unwrap(), ["attack.toml"]);
+    assert!(folder.path().join(".aviato").exists());
+    let project = Project::open(folder.path()).unwrap();
+    assert_eq!(project.history("attack.toml").unwrap().versions[0].note, "first try");
+    assert!(!folder.path().join(".aviato").exists());
 }

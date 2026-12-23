@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>%VITE_NAME%: AI game animation with your coding agent</title>
+<meta name="description" content="A free, open source desktop app and MCP server. Your coding agent writes game animations as text, sees the result and corrects it. For Mac, Windows and Linux.">
+<link rel="canonical" href="%VITE_URL%/">
+<meta name="theme-color" content="#0b0b0c">
+<meta name="color-scheme" content="dark">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="%VITE_NAME%">
+<meta property="og:url" content="%VITE_URL%/">
+<meta property="og:title" content="%VITE_NAME%: AI game animation with your coding agent">
+<meta property="og:description" content="Game animations your coding agent can write, see and fix.">
+<meta property="og:image" content="%VITE_URL%/social.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="preload" href="/models/knight.glb" as="fetch" crossorigin>
+<link rel="stylesheet" href="/src/style.css">
+<!-- data -->
+<script type="module" src="/src/main.js"></script>
+</head>
+<body>
+<a class="skip" href="#download">Skip to download</a>
+
+<svg hidden>
+  <symbol id="mark" viewBox="70 70 372 338"><path d="M256 84L428 256L352 332L256 236L160 332L84 256Z" fill="currentColor" stroke="currentColor" stroke-width="14" stroke-linejoin="round"/><path d="M256 298L304 346L256 394L208 346Z" fill="var(--hot)" stroke="var(--hot)" stroke-width="6" stroke-linejoin="round"/></symbol>
+</svg>
+
+<header>
+  <a class="brand" href="#top"><svg aria-hidden="true"><use href="#mark"/></svg>%VITE_NAME%</a>
+  <nav aria-label="Page">
+    <a href="#write">How it works</a>
+    <a href="#cast">Examples</a>
+    <a href="#engines">Engines</a>
+    <a href="#guides">Guides</a>
+    <a href="https://github.com/%VITE_REPO%">GitHub</a>
+  </nav>
+  <a class="button small" data-download href="#download">Download</a>
+</header>
+
+<main id="top">
+  <div class="film">
+    <div class="stage" id="stage">
+      <canvas aria-hidden="true"></canvas>
+      <img class="still" src="/knight.webp" alt="" hidden>
+      <div class="frames" aria-hidden="true"></div>
+      <p class="note" aria-hidden="true">Bigger wind-up</p>
+      <div class="timeline">
+        <svg class="speed" aria-hidden="true" preserveAspectRatio="none" viewBox="0 0 260 100"><path vector-effect="non-scaling-stroke"/></svg>
+        <span class="speed-label" aria-hidden="true">Blade speed</span>
+        <div class="rail" aria-hidden="true"></div>
+        <i class="goal" aria-hidden="true"><b>must hit here</b></i>
+        <div class="keys" aria-hidden="true"></div>
+        <i class="head" aria-hidden="true"><b>0</b></i>
+        <input id="scrub" type="range" min="0" max="26" step="0.05" value="0" aria-label="Move through the sword attack, frame by frame">
+      </div>
+    </div>
+
+    <section class="hero" data-part="hero">
+      <h1>Game animations your coding agent can write, see and fix</h1>
+      <p>%VITE_NAME% is a desktop app and an MCP server. Your agent writes a move as a text file of poses, looks at the result and corrects it.</p>
+      <div class="actions">
+        <a class="button" data-download href="#download">Download</a>
+        <a class="quiet" href="#download" data-others>All systems</a>
+      </div>
+      <p class="fine">Free and open source. <span data-version>Early version.</span></p>
+    </section>
+
+    <section class="part write" id="write" data-part="write">
+      <div class="pin">
+        <h2>A move is a text file</h2>
+        <p>The agent puts named poses on frames: where the hips go, how the chest turns, where the blade points. The engine solves every joint in between.</p>
+        <div class="code" aria-hidden="true"><pre></pre></div>
+      </div>
+    </section>
+
+    <section class="part see" data-part="see">
+      <div class="pin">
+        <h2>It looks at its own work</h2>
+        <p>After every edit the agent gets pictures of the key frames, the path of the blade and its speed. Each rule in the file is checked again.</p>
+        <pre class="verdict"><b>FAIL</b> attack
+the strike is at frame 16, not 12</pre>
+      </div>
+    </section>
+
+    <section class="part fix" data-part="fix">
+      <div class="pin">
+        <h2>Then it fixes the frame that's wrong</h2>
+        <p>You can point, too. Click a body part in the app and leave a note, and the agent reads it before the next version. The old version stays behind the new one in blue.</p>
+        <pre class="diff"><del>frame = 15</del><ins>frame = 12</ins><del>chest = [-5.7, -10.44, -4.0]</del><ins>chest = [-5.7, -23.2, -4.0]</ins><del>weapon = [-0.1, 0.0, 1.0]</del><ins>weapon = [-0.25, -0.75, 0.75]</ins></pre>
+        <pre class="verdict"><b>ok</b> attack
+weapon is fastest at frame 11</pre>
+      </div>
+    </section>
+  </div>
+
+  <section class="cast" id="cast">
+    <canvas aria-hidden="true"></canvas>
+    <div class="lead">
+      <h2>If it has joints, it can move</h2>
+      <p>People with fingers and faces, animals, machines. Each one here is a text file in the repository.</p>
+    </div>
+    <div class="names" role="group" aria-label="Choose an example"></div>
+    <a class="file" href="https://github.com/%VITE_REPO%/tree/main/examples"></a>
+  </section>
+
+  <section class="sprites">
+    <div class="wrap two">
+      <h2>The same strike, as sprites</h2>
+      <p>Draw any 3D clip from up to eight directions and get a sheet with a JSON in TexturePacker's format. Characters made of flat parts can be animated in the same way.</p>
+    </div>
+    <div class="row" role="img" aria-label="The knight's attack as pixel sprites, playing from eight directions"></div>
+  </section>
+
+  <section class="engines wrap" id="engines">
+    <h2>Into your engine</h2>
+    <dl>
+      <div><dt>Unreal Engine 5.8</dt><dd>An import script makes the skeletal mesh, the sequences and montages, and notifies for hits and steps.</dd><dd class="state">Tested</dd></div>
+      <div><dt>Sprite sheets</dt><dd>PNG and JSON for any engine that reads TexturePacker sheets.</dd><dd class="state">Works now</dd></div>
+      <div class="later"><dt>Godot</dt><dd>Export is being built.</dd><dd class="state">In progress</dd></div>
+      <div class="later"><dt>Unity</dt><dd>Export is being built.</dd><dd class="state">In progress</dd></div>
+    </dl>
+  </section>
+
+  <section class="agents">
+    <div class="wrap">
+      <h2>Bring your own agent</h2>
+      <ul><li>Claude Code</li><li>Codex</li><li>Cursor</li><li>Gemini CLI</li><li>VS Code</li></ul>
+      <div class="two">
+        <p>The app finds the agents on your computer and connects each with one button. Any other agent that speaks MCP can start <code>%VITE_COMMAND% mcp</code>. There is no motion model inside, so you don't need a graphics card, and the moves are as good as the poses your agent writes.</p>
+        <div class="ask">
+          <p id="prompt">Use %VITE_NAME% to make a heavy overhead strike for this character. The hit should land on frame 18.</p>
+          <button type="button" id="copy">Copy this prompt</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="guides wrap" id="guides">
+    <h2>Guides</h2>
+    <ul>
+    <!-- guides -->
+    </ul>
+  </section>
+
+  <section class="faq wrap" id="questions">
+    <h2>Questions</h2>
+    <div>
+      <details><summary>Can Claude Code make game animations?</summary><p>Yes, if it has a tool that shows it the result. %VITE_NAME% gives Claude Code a text format for poses, pictures of the motion and measurements such as sliding feet or a late hit. The agent writes a clip, looks at it and corrects it. Codex, Cursor, Gemini CLI and VS Code can do the same.</p></details>
+      <details><summary>Does it work with Unreal Engine, Unity and Godot?</summary><p>Export to Unreal Engine 5.8 works and has been tested. Exports for Unity and Godot are being built. Sprite sheets with a JSON in TexturePacker's format work in any engine that reads them.</p></details>
+      <details><summary>How is this different from text-to-motion AI?</summary><p>A text-to-motion model gives you a finished recording. Here the agent writes a short file of named poses on frames, so you can read it, compare two versions and change one pose without touching the rest. The hit lands on the frame you asked for, because the file says so and the tool checks it.</p></details>
+      <details><summary>Do I need a graphics card?</summary><p>No. There is no motion model inside, and the engine solves the joints on the processor. Your agent does the thinking, so you need access to one.</p></details>
+      <details><summary>Which models can I use?</summary><p>GLB, VRM and FBX files with a skeleton. A GLB without a skeleton can be given one. People, animals and other creatures, vehicles, weapons and other objects with moving parts all work.</p></details>
+      <details><summary>Can I use the animations in a commercial game?</summary><p>Yes. The GPL-3.0 license covers the program, not the animations you make with it. The rights to your character model stay as they were.</p></details>
+      <details><summary>How finished is it?</summary><p>It's an early version. The knight, the creatures and the machines on this page were all made with it, but expect rough edges, and keep your project in version control.</p></details>
+    </div>
+  </section>
+
+  <section class="download" id="download">
+    <div class="wrap">
+      <h2>Download %VITE_NAME%</h2>
+      <p class="fine" data-release>For Mac, Windows and Linux. Free, GPL-3.0.</p>
+      <p class="fine" data-old-name>The app was called Aviato until now, and version 0.1.0 still has that name.</p>
+      <ul class="systems">
+        <li data-system="mac">
+          <h3>Mac</h3>
+          <p>Apple silicon and Intel</p>
+          <a class="button" href="https://github.com/%VITE_REPO%/releases/latest/download/%VITE_FILES%-Mac.dmg">Download for Mac</a>
+          <details><summary>The first start</summary><p>The app isn't notarized by Apple yet, so macOS stops it once. Try to open it, then go to System Settings, Privacy &amp; Security, and press Open Anyway.</p></details>
+        </li>
+        <li data-system="windows">
+          <h3>Windows</h3>
+          <p>64-bit installer</p>
+          <a class="button" href="https://github.com/%VITE_REPO%/releases/latest/download/%VITE_FILES%-Windows.exe">Download for Windows</a>
+          <details><summary>The first start</summary><p>The installer isn't signed yet. If Windows shows a blue SmartScreen window, press More info, then Run anyway.</p></details>
+        </li>
+        <li data-system="linux">
+          <h3>Linux</h3>
+          <p>Debian and Ubuntu, 64-bit</p>
+          <a class="button" href="https://github.com/%VITE_REPO%/releases/latest/download/%VITE_FILES%-Linux.deb">Download for Linux</a>
+          <details><summary>Install it</summary><p>In the folder with the file, run <code>sudo apt install ./%VITE_FILES%-Linux.deb</code></p></details>
+        </li>
+      </ul>
+      <p class="phone" hidden>%VITE_NAME% runs on a computer. <button type="button" id="share">Send this page to yourself</button></p>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <a class="brand" href="#top"><svg aria-hidden="true"><use href="#mark"/></svg>%VITE_NAME%</a>
+    <nav aria-label="Project">
+      <a href="https://github.com/%VITE_REPO%">Source code</a>
+      <a href="https://github.com/%VITE_REPO%/releases">All versions</a>
+      <a href="https://github.com/%VITE_REPO%/issues">Report a problem</a>
+      <a href="https://github.com/%VITE_REPO%/blob/main/LICENSE">License</a>
+    </nav>
+    <p>Models are CC0: the knight by <a href="https://github.com/KayKit-Game-Assets/KayKit-Character-Pack-Adventures-1.0">KayKit</a>, creatures by <a href="https://quaternius.com">Quaternius</a> and br-n518, the turret and the fridge by <a href="https://kenney.nl">Kenney</a>. The first draft of the attack was made for this page; what the checks say about it is the program's own output.</p>
+  </div>
+</footer>
+</body>
+</html>

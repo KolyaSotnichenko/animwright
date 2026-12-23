@@ -1,5 +1,5 @@
 name: A model does not work
-description: Aviato finds the wrong bones or parts, or cannot open the model
+description: Animwright finds the wrong bones or parts, or cannot open the model
 labels: [model]
 body:
   - type: textarea
@@ -12,4 +12,4 @@ body:
     validations: { required: true }
   - type: textarea
     id: rig
-    attributes: { label: Output of `aviato rig character.toml`, render: text }
+    attributes: { label: Output of `animwright rig character.toml`, render: text }

@@ -22,7 +22,7 @@ pub fn write(path: &Path, bytes: &[u8]) -> Result<(), Problem> {
             std::fs::create_dir_all(folder)?;
         }
         let mut name = path.file_name().unwrap_or_default().to_owned();
-        name.push(".aviato-new");
+        name.push(".animwright-new");
         let new = path.with_file_name(name);
         std::fs::write(&new, bytes)?;
         if let Ok(data) = std::fs::metadata(&path) {

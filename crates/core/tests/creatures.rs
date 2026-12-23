@@ -2,9 +2,9 @@
 
 use std::path::{Path, PathBuf};
 
-use aviato_core::adopt::inspect;
-use aviato_core::rig::Kind;
-use aviato_core::{Character, Clip, Motion, Rig, check, solve};
+use animwright_core::adopt::inspect;
+use animwright_core::rig::Kind;
+use animwright_core::{Character, Clip, Motion, Rig, check, solve};
 use glam::DVec3;
 
 const ALL: [&str; 6] = ["wolf", "eagle", "spider", "piranha", "dragon", "snake"];
@@ -33,7 +33,7 @@ fn at(rig: &Rig, motion: &Motion, frame: usize, bone: &str) -> DVec3 {
     motion.frames[frame].bones[&rig.find(bone).unwrap()].position
 }
 
-/// The parts of a model, as `aviato rig` lists them, without the numbers of the bones.
+/// The parts of a model, as `animwright rig` lists them, without the numbers of the bones.
 fn parts(name: &str) -> Vec<String> {
     let model = std::fs::read(Character::load(&folder(name).join("character.toml")).unwrap().0.model).unwrap();
     let found = inspect(&model, &Character { kind: Kind::Creature, ..Character::default() }).unwrap();
@@ -141,7 +141,7 @@ fn limbs_keep_their_lengths() {
             let rest = &Motion::at_rest(&rig).frames[0];
             for bone in &rig.bones {
                 let Some(parent) = bone.parent else { continue };
-                let length = |f: &aviato_core::solve::Frame| {
+                let length = |f: &animwright_core::solve::Frame| {
                     let (a, b) = (&f.bones[&parent], &f.bones[&bone.bone]);
                     a.turn.transpose() * (b.position - a.position)
                 };
@@ -173,7 +173,7 @@ fn wings_mirror_and_a_wave_runs_along_a_tail() {
 #[test]
 fn a_build_can_be_given_and_mistakes_are_explained() {
     let model = std::fs::read(folder("snake").join("Snake.glb")).unwrap();
-    let given = |text: &str| -> aviato_core::Result<Rig> {
+    let given = |text: &str| -> animwright_core::Result<Rig> {
         let character: Character = toml::from_str(&format!("kind = \"creature\"\nmodel = \"x\"\n{text}")).unwrap();
         Rig::from_glb(&model, &character)
     };
@@ -199,7 +199,7 @@ fn a_walk_goes_along_to_a_smaller_animal() {
     character.scale = character.scale.map(|s| s * 0.25);
     let cub = Rig::from_glb(&std::fs::read(&character.model).unwrap(), &character).unwrap();
     let text = std::fs::read_to_string(folder("wolf").join("walk.toml")).unwrap();
-    let clip = Clip::parse(&aviato_core::carry::carry(&text, &wolf, &cub).unwrap()).unwrap();
+    let clip = Clip::parse(&animwright_core::carry::carry(&text, &wolf, &cub).unwrap()).unwrap();
     let small = solve(&clip, &cub);
     let large = solve(&Clip::parse(&text).unwrap(), &wolf);
     assert!(check(&clip, &cub, &small).passed());

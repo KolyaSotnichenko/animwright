@@ -1,21 +1,22 @@
 // The panel that connects coding agents.
 
 import { fill, h, sign, tool } from './dom.js';
+import { t } from './language.js';
 
 const { invoke } = window.__TAURI__.core;
 
 const PROBLEMS = {
-  temporary: () => 'Спершу перетягни Aviato в папку «Програми» й відкрий звідти.',
-  unreadable: (path) => `Не вдалося прочитати ${path}. Файл лишився без змін. Додай Aviato вручну, налаштування нижче.`,
-  foreign: (path) => `У ${path} вже лежить щось інше з назвою aviato. Перенеси це й спробуй ще раз.`,
-  file: (path) => `Немає доступу до ${path}.`,
-  terminal: () => 'Не вдалося відкрити термінал. Запусти агента сам у папці персонажа.',
-  missing: () => 'Цього агента не знайдено на комп’ютері.',
+  temporary: () => t('First move Animwright to the Applications folder, and open it from there.'),
+  unreadable: (path) => t('{path} could not be read, and was left as it is. Add Animwright by hand with the settings below.', { path }),
+  foreign: (path) => t('{path} already has something else named animwright. Move it and try again.', { path }),
+  file: (path) => t('No access to {path}.', { path }),
+  terminal: () => t('The terminal did not open. Start the agent yourself in the folder of the character.'),
+  missing: () => t('This agent was not found on the computer.'),
 };
 
 const on = (agent) => agent.state === 'on';
 
-/** Names of the agents that know Aviato. */
+/** Names of the agents that know Animwright. */
 export const connected = async () => (await invoke('agents')).filter(on).map((a) => a.name);
 
 /**
@@ -45,20 +46,20 @@ export async function panel(place, { open, copy, changed }) {
       const ready = on(agent);
       const connect = act(async () => { await invoke('connect_agent', { id: agent.id }); await again(); });
       return h('div', { cls: 'r' },
-        ready ? sign('ok', 'Підключено', 'good', 'Якщо агент уже був відкритий, запусти його ще раз') : sign(agent.state === 'broken' ? 'bad' : 'agent', agent.state === 'broken' ? 'Треба підключити ще раз' : 'Не підключено', agent.state === 'broken' ? 'warn' : 'm', agent.state === 'broken' ? 'Aviato переїхав у іншу папку' : ''),
+        ready ? sign('ok', t('Connected'), 'good', t('If the agent was open already, start it again')) : sign(agent.state === 'broken' ? 'bad' : 'agent', agent.state === 'broken' ? t('Has to be connected again') : t('Not connected'), agent.state === 'broken' ? 'warn' : 'm', agent.state === 'broken' ? t('Animwright has moved to another folder') : ''),
         h('span', { cls: 'grow' }, agent.name),
-        ready && tool('close', 'Відключити', `Прибрати Aviato з ${agent.name}`, act(async () => { await invoke('disconnect_agent', { id: agent.id }); await again(); })),
-        ready && open && agent.launches && h('button', { type: 'button', cls: 'b p', 'data-tip': 'Відкриє термінал у папці цього персонажа. Якщо агент спитає, чи довіряти папці, погодься.', onclick: act(() => invoke('launch_agent', { id: agent.id })) }, 'Запустити'),
-        !ready && h('button', { type: 'button', cls: 'b p', onclick: connect }, 'Підключити'));
+        ready && tool('close', t('Disconnect'), t('Remove Animwright from {agent}', { agent: agent.name }), act(async () => { await invoke('disconnect_agent', { id: agent.id }); await again(); })),
+        ready && open && agent.launches && h('button', { type: 'button', cls: 'b p', 'data-tip': t('Opens a terminal in the folder of this character. If the agent asks whether to trust the folder, agree.'), onclick: act(() => invoke('launch_agent', { id: agent.id })) }, t('Start')),
+        !ready && h('button', { type: 'button', cls: 'b p', onclick: connect }, t('Connect')));
     };
     const found = all.filter((a) => a.found || a.state !== 'off');
-    fill(place, found.length ? found.map(row) : h('p', {}, 'На цьому комп’ютері не знайдено Claude Code, Codex, Cursor, Gemini CLI чи VS Code. Встанови будь-який із них і відкрий це вікно знову.'), problem, manual);
+    fill(place, found.length ? found.map(row) : h('p', {}, t('Claude Code, Codex, Cursor, Gemini CLI and VS Code were not found on this computer. Install any of them and open this window again.')), problem, manual);
   };
-  const manual = h('details', {}, h('summary', {}, 'Інший агент'));
+  const manual = h('details', {}, h('summary', {}, t('Another agent')));
   manual.addEventListener('toggle', async () => {
     if (!manual.open || manual.children.length > 1) return;
-    const code = JSON.stringify({ mcpServers: { aviato: { command: await invoke('program'), args: ['mcp'] } } }, null, 2);
-    manual.append(h('p', {}, 'Додай це в налаштування MCP свого агента:'), h('pre', {}, code), h('div', { cls: 'buttons' }, h('button', { type: 'button', cls: 'b', onclick: () => copy(code) }, 'Скопіювати')));
+    const code = JSON.stringify({ mcpServers: { animwright: { command: await invoke('program'), args: ['mcp'] } } }, null, 2);
+    manual.append(h('p', {}, t('Add this to the MCP settings of your agent:')), h('pre', {}, code), h('div', { cls: 'buttons' }, h('button', { type: 'button', cls: 'b', onclick: () => copy(code) }, t('Copy'))));
   });
   await again();
 }

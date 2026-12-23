@@ -1,4 +1,4 @@
-//! The work behind the `aviato` command and its MCP server, which the window serves too.
+//! The work behind the `animwright` command and its MCP server, which the window serves too.
 
 pub mod body;
 pub mod carry;

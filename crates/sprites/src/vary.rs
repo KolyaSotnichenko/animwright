@@ -1,8 +1,8 @@
 //! Variants of a clip of a character made of parts. The search is the one that 3D clips have.
 
+use animwright_core::clip::Change;
+use animwright_core::vary::{distinct, samples, tally};
 use anyhow::{Context, Result, bail};
-use aviato_core::clip::Change;
-use aviato_core::vary::{distinct, samples, tally};
 use rayon::prelude::*;
 
 use crate::parts::{Full, Puppet, PuppetClip, PuppetFrame, PuppetReport, Value, numbers};

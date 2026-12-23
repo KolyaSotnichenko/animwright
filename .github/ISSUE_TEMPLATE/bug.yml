@@ -8,7 +8,7 @@ body:
     validations: { required: true }
   - type: input
     id: version
-    attributes: { label: Version of Aviato, placeholder: "0.1.0, or the commit" }
+    attributes: { label: Version of Animwright, placeholder: "0.1.0, or the commit" }
     validations: { required: true }
   - type: dropdown
     id: system
@@ -19,4 +19,4 @@ body:
     attributes: { label: Agent, description: "If an agent was involved.", placeholder: "Claude Code, Codex, Cursor…" }
   - type: textarea
     id: files
-    attributes: { label: Clip and picture, description: "The clip's TOML and the picture from `aviato look`, if it is about a motion." }
+    attributes: { label: Clip and picture, description: "The clip's TOML and the picture from `animwright look`, if it is about a motion." }

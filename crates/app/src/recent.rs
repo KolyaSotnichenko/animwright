@@ -2,8 +2,8 @@
 
 use std::path::{Path, PathBuf};
 
+use animwright_project::{CHARACTER, Project};
 use anyhow::Result;
-use aviato_project::{CHARACTER, Project};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -38,7 +38,7 @@ pub fn show(list: &Path) -> Vec<Value> {
             json!({
                 "root": seen.root,
                 "name": seen.root.file_name().map(|n| n.to_string_lossy()),
-                "clips": Project::open(&seen.root).and_then(|p| p.clips()).map_or(0, |c| c.len()),
+                "clips": Project::glance(&seen.root).and_then(|p| p.clips()).map_or(0, |c| c.len()),
                 "picture": seen.picture,
             })
         })
