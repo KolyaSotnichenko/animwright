@@ -50,6 +50,10 @@ struct Manifest {
     to: String,
     character: String,
     model: String,
+    /// Every joint of the model.
+    bones: Vec<String>,
+    /// Two opposite corners of the box around the model at rest, in centimetres.
+    corners: [[f64; 3]; 2],
     skeleton: Option<String>,
     clips: Vec<Item>,
 }
@@ -138,7 +142,7 @@ pub fn export(character_file: &Path, clips: &[PathBuf], out: &Path, options: &Op
             bail!("two clips would be called \"{name}\" in Unreal, rename one of them");
         }
         let motion = solve(&clip, &rig);
-        let item = describe(name, version, &clip, &rig, &motion, options.root_motion && exporter.has_root());
+        let item = describe(name, version, &clip, &rig, &motion, &exporter, options.root_motion);
         files.push((item.file.clone(), exporter.clip(&item.name, &motion, clip.fps, item.root_motion)));
         items.push(item);
     }
@@ -157,11 +161,20 @@ pub fn export(character_file: &Path, clips: &[PathBuf], out: &Path, options: &Op
     }
     let model = format!("SK_{name}.glb");
     write(&model, &exporter.character())?;
-    let manifest =
-        Manifest { id: aviato_project::now(), to: to.clone(), character: name, model, skeleton, clips: items.clone() };
+    let manifest = Manifest {
+        id: aviato_project::now(),
+        to: to.clone(),
+        character: name,
+        model,
+        bones: exporter.joints().map(|(name, _)| name.to_owned()).collect(),
+        corners: exporter.bounds().map(unreal_place),
+        skeleton,
+        clips: items.clone(),
+    };
     write(MANIFEST, &serde_json::to_vec_pretty(&manifest)?)?;
     write(SCRIPT_NAME, SCRIPT.as_bytes())?;
-    Ok(Exported { folder: out.canonicalize()?, to, clips: items, skipped })
+    // Not `canonicalize`: on Windows it gives a path that file dialogs do not take.
+    Ok(Exported { folder: std::path::absolute(out)?, to, clips: items, skipped })
 }
 
 fn accepted(project: Option<&Project>, path: &Path) -> Result<Option<(u32, PathBuf)>> {
@@ -171,7 +184,16 @@ fn accepted(project: Option<&Project>, path: &Path) -> Result<Option<(u32, PathB
     Ok(Some((number, project.version_path(&clip, number)?)))
 }
 
-fn describe(name: String, version: Option<u32>, clip: &Clip, rig: &Rig, motion: &Motion, can_travel: bool) -> Item {
+fn describe(
+    name: String,
+    version: Option<u32>,
+    clip: &Clip,
+    rig: &Rig,
+    motion: &Motion,
+    exporter: &Exporter,
+    root_motion: bool,
+) -> Item {
+    let can_travel = root_motion && exporter.has_root();
     let report = check(clip, rig, motion);
     let last = motion.frames.len() - 1;
     let farthest = rig
@@ -189,7 +211,7 @@ fn describe(name: String, version: Option<u32>, clip: &Clip, rig: &Rig, motion: 
         looped: clip.looped,
         root_motion: can_travel && !clip.looped && !clip.in_place && travel(motion) > 0.1 * rig.height,
         hold_end: !clip.looped && farthest > 0.3 * rig.height,
-        joints: samples(rig, motion, &events),
+        joints: samples(rig, motion, exporter, &events),
         events,
         problems: report.issues().map(|i| i.what.clone()).collect(),
     }
@@ -219,12 +241,11 @@ fn events(clip: &Clip, rig: &Rig, report: &Report) -> Vec<Event> {
     events
 }
 
-fn samples(rig: &Rig, motion: &Motion, events: &[Event]) -> Vec<Sample> {
+fn samples(rig: &Rig, motion: &Motion, exporter: &Exporter, events: &[Event]) -> Vec<Sample> {
     let last = motion.frames.len() - 1;
     let mut frames: Vec<usize> = (0..=4).map(|i| i * last / 4).chain(events.iter().map(|e| e.frame)).collect();
     frames.sort_unstable();
     frames.dedup();
-    let place = |v: DVec3| [v.x, -v.y, v.z].map(|n| (n * 1e4).round() / 100.0);
     frames
         .into_iter()
         .map(|frame| Sample {
@@ -232,10 +253,20 @@ fn samples(rig: &Rig, motion: &Motion, events: &[Event]) -> Vec<Sample> {
             at: rig
                 .bones
                 .iter()
-                .filter_map(|b| Some((b.node.clone()?, place(motion.frames[frame].bones[&b.bone].position))))
+                .filter_map(|b| {
+                    Some((
+                        exporter.joint_name(b.bone)?.to_owned(),
+                        unreal_place(motion.frames[frame].bones[&b.bone].position),
+                    ))
+                })
                 .collect(),
         })
         .collect()
+}
+
+/// Centimetres, with Unreal's axes.
+fn unreal_place(v: DVec3) -> [f64; 3] {
+    [v.x, -v.y, v.z].map(|n| (n * 1e4).round() / 100.0)
 }
 
 fn stem(path: &Path) -> String {
