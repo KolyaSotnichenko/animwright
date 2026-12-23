@@ -1,0 +1,29 @@
+<!--
+order: 3
+title: Turn a 3D model into an animated sprite sheet
+description: Render any 3D animation as pixel sprites from up to 8 directions, with a PNG atlas and a JSON in TexturePacker's format that game engines can read.
+short: Pixel sprites from up to eight directions, with a PNG atlas and TexturePacker's JSON.
+date: 2026-12-23
+image: /guides/sprite-sheet.webp
+-->
+<p class="intro">Drawing one attack from eight directions by hand means about a hundred frames, and a changed pose means drawing them again. With %VITE_NAME% you animate the model once and draw the sprites from the clip. When the clip changes, you make the sheet again.</p>
+
+<figure class="light"><img src="/guides/sprite-sheet.webp" width="1152" height="768" alt="Sprite sheet with a knight's sword attack: eight rows for eight directions, twelve frames in each" loading="lazy"><figcaption>One clip, eight directions, twelve frames each. This is the sheet as the tool wrote it.</figcaption></figure>
+
+<h2>1. Make or open a clip</h2>
+<p>Any clip works: a person, an animal, a turret. If you don't have one yet, <a href="/guides/claude-code-game-animation">ask your coding agent for it</a>.</p>
+
+<h2>2. Draw the sprites</h2>
+<p>In the app, switch the clip to sprites, choose the directions and save the atlas. Or ask the agent. From the command line:</p>
+<pre>%VITE_COMMAND% sprites character.toml attack.toml sprites</pre>
+<p>You get <code>attack.png</code> and <code>attack.json</code>. The size of a frame, the number of directions and the look are set in <code>sprites.toml</code> beside the character.</p>
+
+<h2>3. Load it in your engine</h2>
+<p>The JSON is in TexturePacker's format, so engines and libraries that read those sheets can load it. It has the place, the duration and the pivot of every frame. The pivot stays on the ground point, so the character doesn't jump between frames. The frames of the hit and the steps are listed beside them.</p>
+<p>For Unreal's Paper2D there is a script that makes the texture, the sprites and a flipbook for each direction.</p>
+
+<h2>Sprites that tremble</h2>
+<p>Sprites that were drawn or generated one at a time rarely stand on the same spot, so the character shakes when they play. The <code>align</code> command puts such a sheet in line. It works on ready-made images and doesn't need a 3D model.</p>
+
+<h2>2D characters made of parts</h2>
+<p>You can also animate a flat character cut into a head, arms and legs, in the same way as a 3D one. The <code>cut</code> command makes such a character from a 3D model.</p>

@@ -1,0 +1,42 @@
+<!--
+order: 4
+title: Rig a 3D model that has no skeleton
+description: Give a static GLB character a skeleton and skin weights with a free tool. It guesses the joints, your coding agent corrects them, and test poses show the result.
+short: The tool guesses the joints, the agent corrects them, and test poses show where the skin tears.
+date: 2026-12-23
+image: /guides/joints.webp
+-->
+<p class="intro">Models from scanners, generators and sculpting tools often come as one still mesh. %VITE_NAME% can give such a model a skeleton and bind the skin to it. It runs on the processor, needs no neural network and keeps every step in a text file that you or your agent can correct.</p>
+
+<h2>1. Guess the joints</h2>
+<p>Ask your agent to give the model a skeleton, or run:</p>
+<pre>%VITE_COMMAND% joints hero.glb joints.png</pre>
+<p>For a two-legged model the tool guesses 17 joints, writes them to <code>hero.rig.toml</code> and draws them over the model with rulers.</p>
+<figure><img src="/guides/joints.webp" width="1548" height="951" alt="A person from the front and the side with the guessed joints drawn over the body and rulers along the edges" loading="lazy"><figcaption>The first guess for the example person. The long tunic has misled it: the hips and the shoulders are too low and have to be moved up.</figcaption></figure>
+
+<h2>2. Check the picture</h2>
+<ul>
+  <li>In the side view the model must look to the right. If it doesn't, set <code>facing</code> in the file and guess again.</li>
+  <li>A joint belongs where the limb bends, in the middle of its thickness.</li>
+  <li>Armour, hair and wide clothes mislead the guess. Check the shoulders and the hips first.</li>
+</ul>
+<p>The numbers are percent of the model's height, so moving a joint is a small edit:</p>
+<pre>[joints.lower_arm_l]
+left = 26.0
+up = 78.5
+forward = -1.0</pre>
+
+<h2>3. Bind the skin and look at test poses</h2>
+<pre>%VITE_COMMAND% bind hero.rig.toml poses.png</pre>
+<p>This writes <code>hero-rigged.glb</code> and puts the model through a few poses. Above each row it says whether the skin tears or stretches, and near which joint. Move that joint and bind again.</p>
+<figure><img src="/guides/test-poses.webp" width="1560" height="1202" alt="The same person in test poses from several sides, with a line above each row that says whether the skin is stretched" loading="lazy"><figcaption>Test poses for that uncorrected guess. The red lines say where the skin stretches, so you know what to fix.</figcaption></figure>
+
+<h2>What it can't do for you</h2>
+<ul>
+  <li>Animals and other bodies work too, but the agent has to mark their joints itself.</li>
+  <li>Face shapes of the old model are left out of the result.</li>
+  <li>If clothes, hair and body are one solid mesh, they bend together.</li>
+</ul>
+
+<h2>Use the result</h2>
+<p>The bones have the names of Unreal's mannequin. The rigged file is an ordinary GLB, and you can <a href="/guides/claude-code-game-animation">animate it with your agent</a> straight away.</p>
