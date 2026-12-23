@@ -81,7 +81,7 @@ export function drawLines({ clip, time, marks }) {
       g.fillRect(x(0), middle - 1, x(last) - x(0), 2);
     }
     for (const frame of row.keys) {
-      const hot = Math.abs(clip.fastest - frame) <= 1 && row.name === (LIMB[clip.striker] ?? clip.striker);
+      const hot = Math.abs(clip.fastest - frame) <= 1 && row.name === (LIMB[clip.striker] ?? clip.striker.replace(/_\d+$/, ''));
       g.save();
       g.translate(x(frame), middle);
       g.rotate(Math.PI / 4);

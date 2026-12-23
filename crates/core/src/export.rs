@@ -440,6 +440,26 @@ mod tests {
     }
 
     #[test]
+    fn a_creature_is_written_as_the_engine_moves_it() {
+        for name in ["wolf/gallop", "eagle/fly", "spider/walk", "piranha/swim", "dragon/roar", "snake/strike"] {
+            let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples").join(format!("{name}.toml"));
+            let (character, rig) = Character::load(&path.with_file_name("character.toml")).unwrap();
+            let clip = Clip::load(&path, &rig).unwrap();
+            let motion = solve(&clip, &rig);
+            let exporter = Exporter::new(&std::fs::read(&character.model).unwrap(), &character).unwrap();
+            let file = exporter.clip(&clip.name, &motion, clip.fps, false);
+            for i in [0, clip.frames / 3, clip.frames] {
+                let written = joints(&file, i);
+                for bone in &rig.bones {
+                    let node = bone.node.as_ref().unwrap();
+                    let off = written[node].distance(motion.frames[i].bones[&bone.bone].position);
+                    assert!(off < 1e-3, "{name}, frame {i}: {} is off by {off}", bone.name);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn root_motion_moves_the_root_and_not_the_pose() {
         let (character, rig, bytes) = knight();
         let exporter = Exporter::new(&bytes, &character).unwrap();

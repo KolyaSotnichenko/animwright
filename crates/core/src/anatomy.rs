@@ -113,6 +113,7 @@ pub(crate) fn find(
         size: (high - low).max_element(),
         height: high.y - low.y,
     };
+    body.complete_pairs();
     let near = |j: &usize| body.at[j].x.abs() < body.size * 0.015;
     // A joint in the middle whose offspring is all on one side is the start of a limb.
     let one_sided = |j: &usize| {
@@ -276,6 +277,22 @@ struct Branch {
 }
 
 impl Body<'_> {
+    /// Adds joints that move no skin when their mirror image on the other side does, so that both
+    /// limbs of a pair have the same joints.
+    fn complete_pairs(&mut self) {
+        let mut idle: Vec<usize> = self.joints.all.iter().copied().filter(|j| !self.alive.contains(j)).collect();
+        idle.sort_by_key(|j| self.joints.line(*j).count());
+        for joint in idle {
+            let Some(place) = self.at.get(&joint).copied() else { continue };
+            let image = place * DVec3::new(-1.0, 1.0, 1.0);
+            let aside = place.x.abs() > self.size * 0.015;
+            let hangs = self.joints.line(joint).nth(1).is_some_and(|p| self.alive.contains(&p));
+            if aside && hangs && self.alive.iter().any(|j| self.at[j].distance(image) < self.size * 0.01) {
+                self.alive.insert(joint);
+            }
+        }
+    }
+
     fn name(&self, joint: usize) -> &str {
         self.joints.names[joint]
     }
