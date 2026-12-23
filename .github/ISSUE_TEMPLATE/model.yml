@@ -1,0 +1,15 @@
+name: A model does not work
+description: Aviato finds the wrong bones or parts, or cannot open the model
+labels: [model]
+body:
+  - type: textarea
+    id: what
+    attributes: { label: What goes wrong, description: "Which bones or parts are wrong, or the message you got." }
+    validations: { required: true }
+  - type: input
+    id: source
+    attributes: { label: Where the model is from, description: "A link, if it is public. Attach a model only if you may share it." }
+    validations: { required: true }
+  - type: textarea
+    id: rig
+    attributes: { label: Output of `aviato rig character.toml`, render: text }
