@@ -2,7 +2,7 @@ use std::fs;
 use std::path::Path;
 
 use aviato_project::{Author, Project};
-use aviato_unreal::{Exported, Options, SCRIPT_NAME, export, imported};
+use aviato_unreal::{Exported, Options, SCRIPT_NAME, SPRITE_SCRIPT_NAME, add_sprite_import, export, imported, result};
 use serde_json::{Value, json};
 
 const EXAMPLE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/knight");
@@ -104,4 +104,19 @@ fn a_wrong_place_is_explained() {
         let options = Options { to: Some(bad.into()), ..drafts() };
         assert!(export(&character, &[], out.path(), &options).is_err(), "{bad}");
     }
+}
+
+#[test]
+fn sprite_sheets_get_their_own_script() {
+    let folder = tempfile::tempdir().unwrap();
+    fs::write(folder.path().join("other.json"), "{}").unwrap();
+    assert!(add_sprite_import(folder.path(), None).is_err());
+    let sheet = json!({"meta": {"image": "attack.png", "aviato": {"clip": "attack"}}, "animations": [], "frames": {}});
+    fs::write(folder.path().join("attack.json"), sheet.to_string()).unwrap();
+    let (script, sheets) = add_sprite_import(folder.path(), Some("/Game/Sprites")).unwrap();
+    assert!(script.ends_with(SPRITE_SCRIPT_NAME) && script.exists());
+    assert_eq!(sheets, ["attack"]);
+    assert!(result(folder.path()).unwrap().is_none());
+    // Its own files are not taken for sheets the next time.
+    assert_eq!(add_sprite_import(folder.path(), None).unwrap().1, ["attack"]);
 }

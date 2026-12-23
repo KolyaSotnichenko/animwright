@@ -66,8 +66,16 @@ struct UnrealInput {
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
+struct UnrealSpritesInput {
+    /// Folder with the sprite sheets, each a .png with its .json.
+    folder: PathBuf,
+    /// Unreal folder for the assets, such as "/Game/Sprites/Knight".
+    to: Option<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
 struct ImportedInput {
-    /// The folder that `unreal` wrote.
+    /// The folder that `unreal` or `unreal_sprites` prepared.
     out: PathBuf,
 }
 
@@ -252,13 +260,21 @@ impl Server {
     }
 
     #[tool(
+        description = "Add a script to a folder of sprite sheets that imports them into Unreal Engine 5.8 as sprites and flipbooks for Paper2D.",
+        annotations(read_only_hint = false, destructive_hint = false)
+    )]
+    async fn unreal_sprites(&self, Parameters(input): Parameters<UnrealSpritesInput>) -> CallToolResult {
+        run(move || Ok(vec![ContentBlock::text(work::unreal_sprites(&input.folder, input.to.as_deref())?)])).await
+    }
+
+    #[tool(
         description = "Read what Unreal made of an export, after its script has run: assets, notifies, and how far each joint is from where it should be.",
         annotations(read_only_hint = true)
     )]
     async fn imported(&self, Parameters(input): Parameters<ImportedInput>) -> CallToolResult {
         run(move || {
-            let found = aviato_unreal::imported(&input.out)?;
-            Ok(vec![ContentBlock::text(found.map_or(work::NOT_IMPORTED.to_owned(), |f| f.summary()))])
+            let found = aviato_unreal::result(&input.out)?;
+            Ok(vec![ContentBlock::text(found.map_or(work::NOT_IMPORTED.to_owned(), |(_, text)| text))])
         })
         .await
     }

@@ -20,6 +20,8 @@ aviato: check game animations written as text
                                                    try variants of the [[vary]] section
   aviato unreal <character.toml> <out-folder> [<clip.toml>...] [--to /Game/Folder] [--skeleton /Game/Path]
                                                    write accepted clips for Unreal Engine, with an import script
+  aviato unreal-sprites <folder> [--to /Game/Folder]
+                                                   add an Unreal import script to a folder of sprite sheets
   aviato imported <out-folder>                     what Unreal made of them, after the script has run
   aviato guide                                     how to write a clip, for agents
   aviato mcp                                       serve the same to an agent over MCP
@@ -91,10 +93,13 @@ fn run() -> Result<bool> {
         (Some("unreal"), [character, out, clips @ ..]) => {
             println!("{}", aviato_unreal::export(character, clips, out, &for_unreal)?.summary());
         }
+        (Some("unreal-sprites"), [folder]) => {
+            println!("{}", work::unreal_sprites(folder, for_unreal.to.as_deref())?);
+        }
         (Some("imported"), [out]) => {
-            let Some(found) = aviato_unreal::imported(out)? else { bail!("{}", work::NOT_IMPORTED) };
-            println!("{}", found.summary());
-            return Ok(found.passed());
+            let Some((passed, found)) = aviato_unreal::result(out)? else { bail!("{}", work::NOT_IMPORTED) };
+            println!("{found}");
+            return Ok(passed);
         }
         (Some("solve"), [character, clip]) => print_motion(&load_rig(character)?, clip)?,
         _ => bail!("cannot understand the command\n\n{HELP}"),

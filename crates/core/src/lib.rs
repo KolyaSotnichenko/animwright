@@ -4,6 +4,7 @@
 //! forward. Clip files use the friendlier `[left, forward, up]` order.
 
 pub mod adopt;
+mod attach;
 pub mod biped;
 pub mod check;
 pub mod clip;

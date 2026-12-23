@@ -16,6 +16,10 @@ use aviato_project::Project;
 use glam::DVec3;
 use serde::{Deserialize, Serialize};
 
+mod sprites;
+
+pub use sprites::{SPRITE_SCRIPT_NAME, add_sprite_import, imported_sprites};
+
 const SCRIPT: &str = include_str!("aviato_import.py");
 pub const SCRIPT_NAME: &str = "aviato_import.py";
 const MANIFEST: &str = "aviato.json";
@@ -311,6 +315,20 @@ pub struct ImportedClip {
     pub off_where: Option<String>,
     pub events: Vec<String>,
     pub problems: Vec<String>,
+}
+
+/// Everything that Unreal has imported from this folder, clips or sprites: whether all is well, and
+/// what was found. Missing until a script has run on what the folder holds now.
+pub fn result(folder: &Path) -> Result<Option<(bool, String)>> {
+    let clips = if folder.join(MANIFEST).exists() { imported(folder)? } else { None };
+    let sprites = imported_sprites(folder)?;
+    let all: Vec<_> = clips
+        .map(|c| (c.passed(), c.summary()))
+        .into_iter()
+        .chain(sprites.map(|s| (s.passed(), s.summary())))
+        .collect();
+    let text: Vec<_> = all.iter().map(|(_, text)| text.as_str()).collect();
+    Ok((!all.is_empty()).then(|| (all.iter().all(|(ok, _)| *ok), text.join("\n"))))
 }
 
 /// Missing until the script has run on this very export.

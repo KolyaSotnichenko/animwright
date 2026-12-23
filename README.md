@@ -31,7 +31,7 @@ codex mcp add aviato -- "$HOME/.cargo/bin/aviato" mcp
 
 On Windows the program is `%USERPROFILE%\.cargo\bin\aviato.exe`. The full path matters: some installations of Rust, such as Homebrew's, do not add that folder to `PATH`, and then the agent cannot start `aviato` by name.
 
-The agent gets nine tools: `guide`, `rig`, `look`, `check`, `vary`, `feedback`, `close_mark`, `unreal` and `imported`. `look` and `vary` return pictures in the answer. `skills/aviato` holds the same guide as a skill, for agents that work through the command line; `aviato guide` prints it.
+The agent gets ten tools: `guide`, `rig`, `look`, `check`, `vary`, `feedback`, `close_mark`, `unreal`, `unreal_sprites` and `imported`. `look` and `vary` return pictures in the answer. `skills/aviato` holds the same guide as a skill, for agents that work through the command line; `aviato guide` prints it.
 
 ## The window
 
@@ -54,10 +54,12 @@ aviato unreal character.toml for-unreal --to /Game/Characters/Knight
 It takes the accepted version of every clip and writes a folder with the character, the clips and `aviato_import.py`. In the editor, run that script with Tools > Execute Python Script (the Python Editor Script Plugin must be on). It makes:
 
 - the skeletal mesh, or only animations if `--skeleton` names a skeleton that this script made before;
-- a sequence for each clip, with the notifies `Hit`, `Step_L` and `Step_R`, and sync markers for the steps of a loop;
+- a sequence for each clip, with the notifies `Hit`, `Step_L` and `Step_R`, and sync markers for the steps of a loop. Each notify is a small Blueprint, `AnimNotify_Hit` and so on: put what must happen, such as a sound, in its `Received Notify`;
 - a montage for each clip that does not loop. `Play Montage` hears its `Hit`. After a clip that ends in another pose, such as a death, the montage stays in that pose.
 
 One model unit is one metre, so a model that is 1.8 units tall is 180 cm in Unreal. `scale` in `character.toml` changes the size. Running the script again updates the same assets and leaves your own notify tracks alone. The script also compares the joints in Unreal with Aviato's; `aviato imported for-unreal` shows the result.
+
+For Paper2D, `aviato unreal-sprites folder` adds a similar script to a folder of sprite sheets. It makes the texture, the sprites and a flipbook for each direction. Flipbooks have no notifies, so the frames of the strike and the steps are in the flipbook's metadata, as `Aviato.Hit` and `Aviato.Step_L`.
 
 ## Layout
 

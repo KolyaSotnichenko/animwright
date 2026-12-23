@@ -1,7 +1,7 @@
 """Imports the clips beside this file into Unreal Engine 5.8.
 
 Run it in the editor with Tools > Execute Python Script. Running it again updates the same
-assets. It only touches its own notify track, so notifies on other tracks are kept.
+assets. It only touches its own notify tracks, so notifies on other tracks are kept.
 """
 
 import json
@@ -11,9 +11,12 @@ import traceback
 import unreal
 
 FOLDER = os.path.dirname(os.path.abspath(__file__))
-TRACK = "Aviato"
+# Each event name has its own track, "Aviato_Hit": Unreal loses one of two notifies that share a
+# track and a time.
+TRACK = "Aviato_"
 SYNC_TRACK = "AviatoSync"
-GLTF_PIPELINE = "/Interchange/Pipelines/DefaultGLTFAssetsPipeline"
+# Runs after our own pipeline, as in the engine's glTF import, for the materials.
+GLTF_MATERIALS = "/Interchange/Pipelines/DefaultGLTFPipeline"
 # Centimetres. Interpolation and rounding stay far below this.
 TOLERANCE = 0.5
 
@@ -32,28 +35,37 @@ def load(path, kind):
     return found if isinstance(found, kind) else None
 
 
-def import_file(name, to, asset_name, skeleton=None, fps=None):
-    """Imports one GLB. With a skeleton it takes only the animation."""
-    pipeline = unreal.EditorAssetLibrary.load_asset(GLTF_PIPELINE)
-    if pipeline is None:
-        raise RuntimeError("this engine has no %s, turn on the Interchange plugin" % GLTF_PIPELINE)
-    pipeline = unreal.duplicate_object(pipeline, unreal.get_transient_package())
+def import_file(name, to, asset_name, skeleton=None, physics=None, fps=None):
+    """Imports one GLB: only the animation if `fps` is given, the character if not."""
+    if not assets.does_asset_exist(GLTF_MATERIALS):
+        raise RuntimeError("this engine has no %s, turn on the Interchange plugin" % GLTF_MATERIALS)
+    # A new pipeline puts everything straight into the folder. These are the settings of the
+    # engine's DefaultGLTFAssetsPipeline that differ from it and matter for a character.
+    pipeline = unreal.new_object(unreal.InterchangeGenericAssetsPipeline)
+    pipeline.common_meshes_properties.set_editor_property("recompute_normals", False)
+    pipeline.material_pipeline.set_editor_property(
+        "material_import", unreal.InterchangeMaterialImportOption.IMPORT_AS_MATERIAL_INSTANCES
+    )
+    pipeline.material_pipeline.texture_pipeline.set_editor_property("allow_non_power_of_two", True)
     pipeline.set_editor_property("asset_name", asset_name)
     pipeline.mesh_pipeline.set_editor_property(
         "combine_skeletal_meshes_behavior", unreal.InterchangeCombineSkeletalMeshesBehavior.BY_SKELETON
     )
     shared = pipeline.common_skeletal_meshes_and_animations_properties
-    if skeleton is None:
-        pipeline.animation_pipeline.set_editor_property("import_animations", False)
-    else:
+    if skeleton is not None:
         shared.set_editor_property("skeleton", skeleton)
+    if fps is None:
+        pipeline.animation_pipeline.set_editor_property("import_animations", False)
+        if physics is not None:
+            pipeline.mesh_pipeline.set_editor_property("physics_asset", physics)
+    else:
         shared.set_editor_property("import_only_animations", True)
         pipeline.animation_pipeline.set_editor_property("custom_bone_animation_sample_rate", int(round(fps)))
 
     parameters = unreal.ImportAssetParameters()
     parameters.is_automated = True
     parameters.replace_existing = True
-    parameters.override_pipelines = [unreal.SoftObjectPath(pipeline.get_path_name())]
+    parameters.override_pipelines = [unreal.SoftObjectPath(p) for p in (pipeline.get_path_name(), GLTF_MATERIALS)]
     source = unreal.InterchangeManager.create_source_data(os.path.join(FOLDER, name))
     manager = unreal.InterchangeManager.get_interchange_manager_scripted()
     made = manager.import_asset(to, source, parameters)
@@ -62,34 +74,78 @@ def import_file(name, to, asset_name, skeleton=None, fps=None):
     return list(made)
 
 
+def name_asset(asset, path):
+    now = asset.get_path_name().split(".")[0]
+    if now != path and (assets.does_asset_exist(path) or not assets.rename_asset(now, path)):
+        raise RuntimeError("cannot name %s %s" % (now, path))
+
+
 def one(made, kind, path):
     """The imported asset of this kind, under the name we want."""
     found = [a for a in made if isinstance(a, kind)]
     if len(found) != 1:
         raise RuntimeError("expected one %s, Unreal made %d" % (kind.__name__, len(found)))
-    now = found[0].get_path_name().split(".")[0]
-    if now != path:
-        if assets.does_asset_exist(path) or not assets.rename_asset(now, path):
-            raise RuntimeError("cannot name %s %s" % (now, path))
+    name_asset(found[0], path)
     return found[0]
 
 
+def import_character(manifest, to):
+    """Makes or updates the character, and returns its skeleton."""
+    path = to + "/SK_" + manifest["character"]
+    before = load(path, unreal.SkeletalMesh)
+    skeleton = before.get_editor_property("skeleton") if before else None
+    physics = before.get_editor_property("physics_asset") if before else None
+    made = import_file(manifest["model"], to, "SK_" + manifest["character"], skeleton, physics)
+    mesh = one(made, unreal.SkeletalMesh, path)
+    skeleton = mesh.get_editor_property("skeleton")
+    if before is None:
+        # Unreal names these after the first part of the model.
+        name_asset(skeleton, path + "_Skeleton")
+        if mesh.get_editor_property("physics_asset"):
+            name_asset(mesh.get_editor_property("physics_asset"), path + "_PhysicsAsset")
+    assets.save_directory(to)
+    return skeleton
+
+
+def own_tracks(sequence):
+    return [t for t in map(str, anim.get_animation_notify_track_names(sequence)) if t.startswith(TRACK)]
+
+
+def add_track(sequence, track):
+    if not anim.is_valid_anim_notify_track_name(sequence, track):
+        anim.add_animation_notify_track(sequence, track)
+    return track
+
+
 def clear(sequence):
-    for track in (TRACK, SYNC_TRACK):
-        if anim.is_valid_anim_notify_track_name(sequence, track):
-            anim.remove_animation_notify_track(sequence, track)
+    for track in own_tracks(sequence):
+        anim.remove_animation_notify_track(sequence, track)
+    if anim.is_valid_anim_notify_track_name(sequence, SYNC_TRACK):
+        anim.remove_animation_sync_markers_by_track(sequence, SYNC_TRACK)
+        anim.remove_animation_notify_track(sequence, SYNC_TRACK)
 
 
-def add_events(sequence, clip):
+def notify_class(name, to):
+    """A Blueprint notify for this event. Python cannot write a notify that is only a name, and
+    the one that montages use is not allowed in a sequence. Unreal shows it without the prefix."""
+    name = "AnimNotify_" + name
+    found = load(to + "/" + name, unreal.Blueprint)
+    if found is None:
+        factory = unreal.BlueprintFactory()
+        factory.set_editor_property("parent_class", unreal.AnimNotify)
+        found = unreal.AssetToolsHelpers.get_asset_tools().create_asset(name, to, unreal.Blueprint, factory)
+        if found is None:
+            raise RuntimeError("Unreal could not make the notify " + name)
+        unreal.BlueprintEditorLibrary.compile_blueprint(found)
+        assets.save_loaded_asset(found)
+    return found.generated_class()
+
+
+def add_events(sequence, clip, to):
     clear(sequence)
-    if not clip["events"]:
-        return
-    anim.add_animation_notify_track(sequence, TRACK)
     for event in clip["events"]:
-        notify = unreal.AnimNotifyEvent()
-        notify.set_editor_property("notify_name", event["name"])
-        notify.set_editor_property("notify_trigger_chance", 1.0)
-        anim.add_animation_notify_event_from_source(sequence, event["frame"] / clip["fps"], notify, TRACK)
+        track = add_track(sequence, TRACK + event["name"])
+        anim.add_animation_notify_event(sequence, track, event["frame"] / clip["fps"], notify_class(event["name"], to))
     if clip["loop"] and any(e["step"] for e in clip["events"]):
         anim.add_animation_notify_track(sequence, SYNC_TRACK)
         for event in clip["events"]:
@@ -111,12 +167,10 @@ def add_montage(sequence, clip, to):
         montage.set_editor_property("enable_auto_blend_out", not clip["hold_end"])
     # "Play Montage" in a Blueprint hears only this kind of notify, and only from the montage.
     clear(montage)
-    hits = [e for e in clip["events"] if not e["step"]]
-    if hits:
-        anim.add_animation_notify_track(montage, TRACK)
-    for event in hits:
+    for event in [e for e in clip["events"] if not e["step"]]:
+        track = add_track(montage, TRACK + event["name"])
         notify = anim.add_animation_notify_event(
-            montage, TRACK, event["frame"] / clip["fps"], unreal.AnimNotify_PlayMontageNotify
+            montage, track, event["frame"] / clip["fps"], unreal.AnimNotify_PlayMontageNotify
         )
         notify.set_editor_property("notify_name", event["name"])
     return montage
@@ -154,7 +208,7 @@ def measure(sequence, clip, report):
 def check_events(sequence, clip, report):
     """Reads the notifies back from the asset."""
     found = []
-    for event in anim.get_animation_notify_events_for_track(sequence, TRACK) if clip["events"] else []:
+    for event in [e for t in own_tracks(sequence) for e in anim.get_animation_notify_events_for_track(sequence, t)]:
         frame = anim.get_anim_notify_event_trigger_time(event) * clip["fps"]
         found.append((str(event.get_editor_property("notify_name")), int(round(frame))))
     report["events"] = ["%s at frame %d" % e for e in sorted(found, key=lambda e: e[1])]
@@ -164,11 +218,11 @@ def check_events(sequence, clip, report):
 
 def import_clip(clip, to, skeleton, report):
     path = to + "/A_" + clip["name"]
-    made = import_file(clip["file"], to, "A_" + clip["name"], skeleton, clip["fps"])
+    made = import_file(clip["file"], to, "A_" + clip["name"], skeleton, fps=clip["fps"])
     sequence = one(made, unreal.AnimSequence, path)
     report["asset"] = path
     anim.set_root_motion_enabled(sequence, clip["root_motion"])
-    add_events(sequence, clip)
+    add_events(sequence, clip, to)
     if not clip["loop"]:
         montage = add_montage(sequence, clip, to)
         report["montage"] = to + "/AM_" + clip["name"]
@@ -191,15 +245,14 @@ def main():
     }
     to = manifest["to"]
     try:
+        # Without the editor window nothing has looked for assets yet.
+        unreal.AssetRegistryHelpers.get_asset_registry().scan_paths_synchronous(["/Interchange", "/Game"])
         if manifest["skeleton"]:
             skeleton = load(manifest["skeleton"], unreal.Skeleton)
             if skeleton is None:
                 raise RuntimeError("there is no skeleton " + manifest["skeleton"])
         else:
-            name = "SK_" + manifest["character"]
-            mesh = one(import_file(manifest["model"], to, name), unreal.SkeletalMesh, to + "/" + name)
-            skeleton = mesh.get_editor_property("skeleton")
-            assets.save_directory(to)
+            skeleton = import_character(manifest, to)
         for clip in manifest["clips"]:
             report = {"name": clip["name"], "asset": None, "montage": None, "off_by": None, "off_where": None}
             report.update(events=[], problems=[])
