@@ -87,7 +87,7 @@ async function refresh() {
     await loadModel();
     if (turn !== latest) return;
   }
-  if (other || !item()) {
+  if ((other && before) || !item()) {
     Object.assign(S, { id: (data.clips[0] ?? data.own[0])?.id ?? null, version: null, clip: null, before: null, grid: false, time: 0, made: null });
   }
   const news = data.activity;
@@ -477,7 +477,10 @@ function poses() {
 function side() {
   const c = item();
   if (!c) {
-    const phrase = t('Work with the character {file}. Make its first animation: a calm idle.', { file: `${S.data.root}/character.toml` });
+    const file = `${S.data.root}/character.toml`;
+    const phrase = S.data.kind === 'object'
+      ? t('Work with the object {file}. Make its first animation: every moving part shows what it can do.', { file })
+      : t('Work with the character {file}. Make its first animation: a calm idle.', { file });
     return fill($('side'), h('h2', {}, t('The first clip')), h('p', {}, t('Tell your agent: “{phrase}”', { phrase })), h('button', { type: 'button', cls: 'b', onclick: () => copy(phrase) }, t('Copy')));
   }
   if (S.mode === 'sprites') {
@@ -642,7 +645,7 @@ function first() {
         h('button', { type: 'button', 'data-tip': t('A ready example with six clips'), onclick: () => openWith('take_knight') }, t('Take the knight')),
         h('button', { type: 'button', 'aria-label': t('Open a folder'), 'data-tip': t('A character you have worked with before'), onclick: () => openWith('choose_folder') }, icon('folder'))),
       h('h2', {}, t('Your agent')), place)),
-    h('button', { type: 'button', cls: 'i language', 'aria-label': other, onclick: () => change(false) }, other));
+    h('button', { type: 'button', cls: 'i language', 'aria-label': other, onclick: () => change(null) }, other));
 }
 
 /** A model or a folder of a character, dropped anywhere on the window. */
@@ -752,7 +755,10 @@ async function begin() {
   page();
   $('language').textContent = lang === 'uk' ? 'EN' : 'UA';
   $('language').dataset.tip = other;
-  $('language').addEventListener('click', () => change(!!S.data && !S.home));
+  $('language').addEventListener('click', () => {
+    const { id, version, side } = S;
+    change(S.data && !S.home && { id, version, side, tab: S.tab === 'model' ? 'clip' : S.tab });
+  });
   agents.connected().then((names) => { S.agents = names; header(); }).catch(console.error);
   watch($('update'), (text) => toast(text, true));
   document.addEventListener('keydown', keys);
@@ -765,9 +771,11 @@ async function begin() {
   await listen('tauri://drag-drop', ({ payload }) => { over(false)(); if (payload.paths[0]) dropped(payload.paths[0]); });
   await listen('changed', () => refresh().catch(() => {}));
   requestAnimationFrame(tick);
-  // After a change of language the same character stays open.
-  const again = sessionStorage.getItem('again') && await invoke('overview').then(() => true, () => false);
+  // After a change of language the same character stays open, on the same clip.
+  const place = JSON.parse(sessionStorage.getItem('again'));
   sessionStorage.removeItem('again');
+  const again = place && await invoke('overview').then(() => true, () => false);
+  if (again) Object.assign(S, place);
   if (again || await ask('start').catch(() => false)) {
     S.playing = !calm.matches;
     await refresh();

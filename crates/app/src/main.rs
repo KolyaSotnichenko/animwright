@@ -181,8 +181,8 @@ async fn new_place(app: AppHandle, name: String, inside: Option<PathBuf>) -> Ans
 }
 
 #[tauri::command]
-async fn examine(model: PathBuf, character: Character) -> Answer<Value> {
-    answer(adopt::examine(&model, &character))
+async fn examine(model: PathBuf, character: Character, part: Option<String>) -> Answer<Value> {
+    answer(adopt::examine(&model, &character, part.as_deref()))
 }
 
 /// Makes a folder with the model in it, and opens it. With `carry` the clips of the open character
