@@ -134,7 +134,17 @@ pub fn zoomed(
     frames: &[usize],
 ) -> Result<RgbImage, String> {
     const LARGE: usize = COLUMNS / 2;
-    if zoom != Zoom::Cloth && renderer.close(zoom, &motion.frames[0], false).is_none() {
+    // The view of a row and the picture that moves with the part, if it does.
+    let views = |second: bool| match (zoom, second) {
+        (Zoom::Cloth, false) => View::Back,
+        (_, false) => View::Front,
+        (_, true) => side,
+    };
+    let close = |frame: usize, second: bool| match zoom {
+        Zoom::Around(bone) => renderer.around(bone, views(second), &motion.frames[frame]),
+        _ => renderer.close(zoom, &motion.frames[frame], second),
+    };
+    if zoom != Zoom::Cloth && close(0, false).is_none() {
         return Err(format!("this character has no {} that can be shown", zoom.row()));
     }
     let count = if zoom == Zoom::Face { COLUMNS } else { LARGE };
@@ -156,10 +166,10 @@ pub fn zoomed(
     motions.extend(before);
     for (row, (second, frames)) in rows.iter().enumerate() {
         let y = row as u32 * (ROW_LABEL + size + GAP);
-        let view = if *second { side } else { View::Back };
+        let view = views(*second);
         let whole = renderer.framing(view, &motions);
         let name = match (zoom, second) {
-            (Zoom::Cloth, _) => view.name(),
+            (Zoom::Cloth | Zoom::Around(_), _) => view.name(),
             (Zoom::Face, false) => "face",
             (Zoom::Face, true) => "face from its right",
             (Zoom::Hand(_), false) => "palm",
@@ -167,7 +177,7 @@ pub fn zoomed(
         };
         let cells: Vec<RgbImage> = frames
             .par_iter()
-            .map(|f| match renderer.close(zoom, &motion.frames[*f], *second) {
+            .map(|f| match close(*f, *second) {
                 Some(framing) => {
                     let ghost = before.and_then(|m| m.frames.get(*f));
                     renderer.draw(&framing, &motion.frames[*f], ghost, size as usize)

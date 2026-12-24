@@ -284,17 +284,23 @@ fn welds(regions: &Regions, model: &Model, points: &[Vec3], weights: &[Weights])
 }
 
 fn strongest(all: impl Iterator<Item = (u16, f32)>) -> Weights {
-    let mut best: Weights = [(0, 0.0); 4];
+    // One more than there is room for.
+    let mut best = [(0, 0.0); 5];
     for (bone, weight) in all {
-        if weight > best[3].1 {
-            best[3] = (bone, weight);
+        if weight > best[4].1 {
+            best[4] = (bone, weight);
             best.sort_by(|a, b| b.1.total_cmp(&a.1));
         }
     }
-    // What is too weak to matter fades out, because a sudden end would be a step in the skin.
-    let floor = best[0].1 * 0.03;
-    let kept = |w: f32| w * ((w - floor) / floor.max(1e-9)).clamp(0.0, 1.0);
-    best.iter_mut().for_each(|w| *w = if w.1 > floor { (w.0, kept(w.1)) } else { (0, 0.0) });
+    let [a, b, c, d, fifth] = best;
+    let mut best: Weights = [a, b, c, d];
+    // What is too weak to matter, or has no room, fades out before it goes. A sudden end would be a
+    // step in the skin, and where a fifth bone takes the place of the fourth, a tear.
+    let floor = (best[0].1 * 0.03).max(fifth.1);
+    if floor < best[0].1 {
+        let kept = |w: f32| w * ((w - floor) / floor.max(1e-9)).clamp(0.0, 1.0);
+        best.iter_mut().for_each(|w| *w = if w.1 > floor { (w.0, kept(w.1)) } else { (0, 0.0) });
+    }
     let sum: f32 = best.iter().map(|w| w.1).sum();
     best.iter_mut().for_each(|w| w.1 /= sum.max(1e-9));
     if sum <= 0.0 {
@@ -510,6 +516,17 @@ pub fn bone_of(file: &RigFile, bones: &[Bone], joint: &str) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_fifth_bone_does_not_tear_the_skin() {
+        // Two bones of nearly the same weight exchange their places.
+        let at = |t: f32| strongest([(0, 0.45), (1, 0.2), (2, 0.15), (3, 0.1 + t), (4, 0.1 - t)].into_iter());
+        let of = |w: &Weights, bone: u16| w.iter().filter(|w| w.0 == bone).map(|w| w.1).sum::<f32>();
+        let (before, after) = (at(-0.001), at(0.001));
+        for bone in 0..5 {
+            assert!((of(&before, bone) - of(&after, bone)).abs() < 0.02, "{before:?} {after:?}");
+        }
+    }
 
     #[test]
     fn a_weak_bone_fades_out() {

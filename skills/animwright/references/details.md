@@ -55,7 +55,7 @@ stiffness = 0.35               # 0 is silk, 1 is a board; 0.3 without this line
 # rows = 5
 ```
 
-A sculpted model is often one piece: hair, sleeves and soft parts of the body have grown together with it. Give such a part bones, as regions and soft places in the topic autorig do, and say `grown = true`. It then does not look for the body under it, keeps the shape that it was made in, and only swings with the motion, more towards its end. It can pass through a leg, so look at that yourself. Hair and sleeves move a little at a stiffness of 0.4 to 0.5 and clearly at 0.3, and the soft parts of a body, which should barely move in a calm walk, at 0.75 with `air = 0`.
+A sculpted model is often one piece: hair, sleeves and soft parts of the body have grown together with it. Give such a part bones, as regions and soft places in the topic autorig do, and say `grown = true`. It then does not look for the body under it, keeps the shape that it was made in, and only swings with the motion, more towards its end. It can pass through a leg, so look at that yourself. `check` tells how far each tip swings, which still pictures do not show: in a calm walk about a tenth of the length is natural for long hair, and under a twentieth looks frozen. Then lower `stiffness` by 0.1, or let the hips and the head sway more, because hair moves only when what holds it does. Hair and sleeves move well at a stiffness of 0.4 to 0.5, and the soft parts of a body, which should barely move in a calm walk, at 0.75 with `air = 0`.
 
 ```toml
 [[cloth]]

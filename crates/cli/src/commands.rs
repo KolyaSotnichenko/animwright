@@ -22,8 +22,8 @@ animwright: check game animations written as text
 
   animwright rig <character.toml>                      show the bones found in a model
   animwright check <character.toml> <clip.toml>...     solve the clips and check them
-  animwright look <character.toml> <clip.toml> <out.png> [--before <old-clip.toml>] [--side left|top] [--frames 7,12]
-                                                   [--zoom face|hand_r|hand_l|cloth]
+  animwright look <character.toml> <clip.toml> <out.png> [--before <old-clip.toml>] [--side left|back|top] [--frames 7,12]
+                                                   [--zoom face|hand_r|hand_l|cloth|chest|hips|...]
                                                    draw what the motion looks like
   animwright show <character.toml> [<clip.toml>]       open it in the Animwright window, for the person to see
   animwright vary <character.toml> <clip.toml> <out-folder> [--count 300] [--keep 6] [--seed 1]

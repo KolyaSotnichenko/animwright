@@ -239,7 +239,8 @@ impl AutoRig {
             about.extend(regions.notes.iter().map(|n| format!("? {n}")));
             let count = cut.iter().flatten().filter(|c| **c).count();
             if count > 0 {
-                about.push(format!("{count} triangles left out that only stuck parts together"));
+                let pairs = regions.parted(&self.file, &self.model, &cut);
+                about.push(format!("{count} triangles left out that only stuck parts together: {}", pairs.join(", ")));
             }
         }
         Ok(Bound { bones, weights, poses, cut, regions: about })

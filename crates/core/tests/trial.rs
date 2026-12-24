@@ -183,7 +183,9 @@ fn the_pose_of_the_model_can_be_written_as_channels() {
     let shoulder = rig.joints[&Bone::UpperArm(Side::Left)];
     rig.joints.insert(Bone::LowerArm(Side::Left), shoulder + DVec3::new(0.1, 0.03, -0.12));
     rig.joints.insert(Bone::Hand(Side::Left), shoulder + DVec3::new(0.2, -0.12, 0.02));
-    let (feet, highest) = upright(&rig);
+    let straight = upright(&rig);
+    let highest = straight.highest;
+    assert_eq!(straight.roll, 0.0, "the knight stands straight");
     let line = |(name, v): (String, Vec<f64>)| format!("{name} = {v:?}\n");
     let arms: String = own_pose(&rig).into_iter().map(line).collect();
     let still = Clip::parse(&format!("name = \"still\"\nframes = 2\n[[key]]\nframe = 0\n[key.set]\n{arms}")).unwrap();
@@ -193,10 +195,29 @@ fn the_pose_of_the_model_can_be_written_as_channels() {
         assert!(off < 0.02 * rig.height, "{} is {off} away", bone.name());
     }
 
-    let feet: String = feet.into_iter().map(line).collect();
+    let feet: String = straight.feet.into_iter().map(line).collect();
     let text = format!("name = \"up\"\nframes = 2\n[[key]]\nframe = 0\n[key.set]\nhips = [0, 0, {highest}]\n{feet}");
     let up = Clip::parse(&text).unwrap();
     let report = check(&up, &rig, &solve(&up, &rig));
     let least = report.knees.iter().flatten().map(|k| k.0).fold(f64::INFINITY, f64::min);
     assert!(least < 15.0, "a leg should be nearly straight, not bent by {least}");
+}
+
+#[test]
+fn hips_that_lean_in_the_model_are_found() {
+    let mut rig = knight();
+    // The weight is on the left leg. The right one is bent out to the side.
+    let knee = rig.joints[&Bone::LowerLeg(Side::Right)];
+    let hips = rig.joints[&Bone::Hips];
+    rig.joints.insert(Bone::LowerLeg(Side::Right), knee - DVec3::X * 0.1 * hips.z);
+    let straight = upright(&rig);
+    assert!(straight.roll > 1.0, "{}", straight.roll);
+    let text: String = straight.feet.iter().map(|(name, v)| format!("{name} = {v:?}\n")).collect();
+    let text = format!(
+        "name = \"up\"\nframes = 2\n[[key]]\nframe = 0\n[key.set]\nhips = [0, 0, {}]\nhips_turn = [0, 0, {}]\n{text}",
+        straight.highest, straight.roll
+    );
+    let up = Clip::parse(&text).unwrap();
+    let report = check(&up, &rig, &solve(&up, &rig));
+    assert!(report.knees.iter().flatten().all(|k| k.1 < 15.0), "{:?}", report.knees);
 }

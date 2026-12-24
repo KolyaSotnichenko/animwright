@@ -111,6 +111,8 @@ const RUB: f64 = 0.15;
 
 /// Steps in one frame of the clip: more when the body moves fast, so that it never jumps through.
 const STEPS: Range<usize> = 8..32;
+/// Chains longer than this swing slower, in parts of the height.
+const LONG: f64 = 0.25;
 const ROUNDS: usize = 6;
 
 pub(crate) fn find(
@@ -642,6 +644,13 @@ impl Cloth {
         let mut now: Vec<DVec3> =
             flat.iter().map(|(c, _, p)| self.pinned(rig, &frames[order[0]].bones, *c, *p)).collect();
         let mut speed = vec![DVec3::ZERO; now.len()];
+        // Like a pendulum, a long lock of hair swings slower and wider than a short one.
+        let slower: Vec<f64> = self
+            .points
+            .iter()
+            .map(|line| line.windows(2).map(|w| w[0].distance(w[1])).sum::<f64>())
+            .map(|long| if self.grown { (LONG * rig.height / long.max(1e-9)).min(1.0) } else { 1.0 })
+            .collect();
         let mut kept: Vec<Vec<DVec3>> = Vec::with_capacity(count);
         for (step, &index) in order.iter().enumerate() {
             let from = &frames[if step == 0 { index } else { order[step - 1] }].bones;
@@ -651,14 +660,16 @@ impl Cloth {
             let drag = 1.0 - (-dt * (0.6 + 9.0 * self.air * self.air)).exp();
             // Stiff cloth springs back to its shape, whatever the length of a step.
             let spring = 3000.0 * self.stiffness.powi(3);
+            // Loose hair goes on swinging, while flesh comes to rest at once.
+            let rest = if self.grown { (self.stiffness - 0.05).clamp(0.2, 0.7) } else { 0.7 };
             let mut earlier = between(from, to, &needed, 0.0);
             for part in 1..=parts {
                 let bones = between(from, to, &needed, part as f64 / parts as f64);
                 let size = self.size(&bones);
                 let moving = wind[index] + air;
                 let before = now.clone();
-                for (i, (c, r, rest)) in flat.iter().enumerate() {
-                    let target = self.pinned(rig, &bones, *c, *rest);
+                for (i, (c, r, at)) in flat.iter().enumerate() {
+                    let target = self.pinned(rig, &bones, *c, *at);
                     if *r == 0 {
                         now[i] = target;
                         continue;
@@ -672,10 +683,10 @@ impl Cloth {
                     let blows = moving * if clip.looped { 1.0 } else { gust } - speed[i];
                     speed[i] += blows * drag;
                     // A lock of hair or a sleeve gives way more the further it is from where it grows.
-                    let spring = if self.grown { spring / *r as f64 } else { spring };
-                    let calm = 1.0 - (-dt * spring.sqrt() * 0.7).exp();
+                    let spring = if self.grown { spring * slower[*c] / *r as f64 } else { spring };
+                    let calm = 1.0 - (-dt * spring.sqrt() * rest).exp();
                     speed[i] += (target - now[i]) * spring * dt;
-                    let carried = (target - self.pinned(rig, &earlier, *c, *rest)) / dt;
+                    let carried = (target - self.pinned(rig, &earlier, *c, *at)) / dt;
                     let off = carried - speed[i];
                     speed[i] += off * calm;
                     now[i] += speed[i] * dt;
@@ -969,6 +980,22 @@ impl Cloth {
                 frame.bones.insert(*bone, Placed { position: points[here], turn, size });
             }
         }
+    }
+
+    /// How far the tip of the liveliest chain swings against what holds it, and how long that chain is.
+    /// None for cloth that hangs over the body, whose folds say more than its tip.
+    pub(crate) fn swing(&self, rig: &Rig, frames: &[Frame]) -> Option<(f64, f64)> {
+        let of_chain = |(c, chain): (usize, &Vec<Bone>)| {
+            let (last, holder) = (*chain.last()?, self.held[c].first()?.0);
+            let tip = *self.points[c].last()? - rig.joints[&last];
+            let seen =
+                |f: &Frame| f.bones[&holder].turn.transpose() * (f.bones[&last].carry(tip) - f.bones[&holder].position);
+            let seen: Vec<DVec3> = frames.iter().map(seen).collect();
+            let far = seen.iter().flat_map(|a| seen.iter().map(|b| a.distance(*b))).fold(0.0, f64::max);
+            Some((far, self.points[c].windows(2).map(|w| w[0].distance(w[1])).sum()))
+        };
+        let all = self.chains.iter().enumerate().filter(|_| self.grown).filter_map(of_chain);
+        all.max_by(|a, b| a.0.total_cmp(&b.0))
     }
 
     pub(crate) fn check(&self, clip: &Clip, rig: &Rig, frames: &[Frame], checks: &mut Vec<Check>) {
