@@ -185,6 +185,49 @@ fn bones_that_a_model_has_can_be_cloth() {
     assert!((1..16).any(|f| moved(f).distance(moved(0)) > 0.02));
 }
 
+/// The person with the bones of the tunic in the model, and those split into two cloths.
+fn split_tunic(grown: bool) -> Rig {
+    let (character, rig) = human();
+    let exporter = Exporter::new(&std::fs::read(&character.model).unwrap(), character).unwrap();
+    let chains = rig.bones.iter().filter(|b| b.name.starts_with("tunic_") && b.name.ends_with("_1"));
+    let chains: Vec<String> = chains.map(|b| b.name.clone()).collect();
+    let (one, other) = chains.split_at(chains.len() / 2);
+    let mut again = character.clone();
+    again.cloth[0].mesh = None;
+    again.cloth[0].grown = grown;
+    again.cloth.push(again.cloth[0].clone());
+    again.cloth[0].bones = one.to_vec();
+    again.cloth[1].bones = other.to_vec();
+    again.cloth[1].name = "back".into();
+    Rig::from_glb(&exporter.character(), &again).unwrap()
+}
+
+#[test]
+fn one_cloth_can_grow_out_of_another() {
+    // At the seam the skin of the first hangs on bones of the second, which is solved later.
+    let rig = split_tunic(false);
+    let clip = Clip::load(&example("human/run.toml"), &rig).unwrap();
+    let motion = solve(&clip, &rig);
+    check(&clip, &rig, &motion);
+    assert!(motion.frames.iter().flat_map(|f| f.bones.values()).all(|b| b.position.is_finite()));
+}
+
+#[test]
+fn what_has_grown_keeps_its_shape_until_the_body_moves() {
+    let rig = split_tunic(true);
+    let hem = named(&rig, "tunic_1_4").bone;
+    let off = |motion: &Motion, f: usize| {
+        let bones = &motion.frames[f].bones;
+        let hips = &bones[&Bone::Hips];
+        bones[&hem].position.distance(hips.position + hips.turn * (rig.joints[&hem] - rig.joints[&Bone::Hips]))
+    };
+    let still = held(&rig, "").1;
+    assert!(off(&still, 4) < 1e-6, "{}", off(&still, 4));
+    let run = solve(&Clip::load(&example("human/run.toml"), &rig).unwrap(), &rig);
+    let most = (0..run.frames.len()).map(|f| off(&run, f)).fold(0.0, f64::max);
+    assert!(most > 0.01, "{most}");
+}
+
 /// The knight with its cape, read as another kind of body.
 fn knight_as(kind: animwright_core::rig::Kind) -> Rig {
     let character = Character::read(&example("knight/character.toml")).unwrap();
