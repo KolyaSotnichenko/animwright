@@ -37,6 +37,25 @@ pub struct Surface {
     pub was_skinned: bool,
 }
 
+impl Surface {
+    /// Some of the triangles, with no more points than they need and without their looks.
+    pub fn piece<'a>(&self, triangles: impl Iterator<Item = &'a [u32; 3]>) -> Self {
+        let mut known = std::collections::HashMap::new();
+        let mut points = Vec::new();
+        let triangles = triangles
+            .map(|t| {
+                t.map(|i| {
+                    *known.entry(i).or_insert_with(|| {
+                        points.push(self.points[i as usize]);
+                        points.len() as u32 - 1
+                    })
+                })
+            })
+            .collect();
+        Self { name: self.name.clone(), points, triangles, uv: Vec::new(), texture: None, ..self.clone() }
+    }
+}
+
 impl Model {
     pub fn read(bytes: Vec<u8>, file: &RigFile) -> Result<Self> {
         let bytes = animwright_core::material::readable(&bytes)?.unwrap_or(bytes);

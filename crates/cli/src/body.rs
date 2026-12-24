@@ -55,6 +55,14 @@ pub fn joints(path: &Path, kind: Option<Kind>, guess: bool, sight: &Sight) -> Re
     for line in &picture.regions {
         let _ = writeln!(text, "{line}");
     }
+    // Their numbers matter only to someone who looks at a hand.
+    let count =
+        |side: &str| picture.fingers.iter().filter(|f| f.split(' ').next().unwrap_or("").ends_with(side)).count();
+    if sight.near.as_deref().is_some_and(|n| n.starts_with("hand_")) {
+        let _ = writeln!(text, "[fingers]\n{}", picture.fingers.join("\n"));
+    } else if rig.file.kind == Kind::Biped && !sight.plain {
+        let _ = writeln!(text, "fingers found: {} left, {} right", count("_l"), count("_r"));
+    }
     let missing = rig.missing();
     let _ = if rig.file.kind == Kind::Creature && marks.is_empty() {
         write!(

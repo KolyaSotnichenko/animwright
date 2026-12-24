@@ -8,6 +8,7 @@ mod bind;
 mod draft;
 mod draw;
 mod file;
+mod fingers;
 mod joints;
 mod legs;
 mod limbs;
@@ -29,6 +30,7 @@ use image::RgbImage;
 pub use bind::{Cut, Weights};
 pub use draw::{Painter, Plain, Shown, describe};
 pub use file::{Facing, Joint, Kind, Part, Region, RigFile, Side, Soft, Stroke, Up};
+pub use fingers::Finger;
 pub use joints::{BIPED, Bone, Mark};
 pub use limbs::Limb;
 pub use model::Model;
@@ -73,6 +75,8 @@ pub struct Picture {
     pub image: RgbImage,
     /// About the regions: how large they are, their colour in the picture, and what is odd.
     pub regions: Vec<String>,
+    /// The fingers in the words of the rig file, so that a wrong one can be copied and corrected.
+    pub fingers: Vec<String>,
 }
 
 impl AutoRig {
@@ -137,6 +141,11 @@ impl AutoRig {
         Ok(notes)
     }
 
+    /// The fingers of the left and the right hand, as the file marks them or as they are found.
+    pub fn fingers(&self) -> Result<[Vec<Finger>; 2]> {
+        fingers::all(&self.file, &self.model, &self.marks()?)
+    }
+
     pub fn missing(&self) -> Vec<&'static str> {
         joints::missing(&self.file)
     }
@@ -165,6 +174,7 @@ impl AutoRig {
         let marks = self.marks()?;
         let painter = Painter::new(&self.model)?;
         let mut chains = Vec::new();
+        let mut fingers = Vec::new();
         let (mut legend, mut lines) = (Vec::new(), Vec::new());
         // A stroke in the wrong place is easiest to correct on a picture that shows it.
         let regions = if sight.plain { Ok(None) } else { self.regions(&painter, &marks) };
@@ -190,6 +200,10 @@ impl AutoRig {
                 soft.extend(bones[own..].as_chunks::<2>().0.iter().map(|b| (b[0].at, b[1].at)));
             }
             chains.extend(soft);
+            for (side, all) in ["l", "r"].iter().zip(fingers::all(&self.file, &self.model, &marks)?) {
+                fingers.extend(all.iter().map(|f| f.describe(side, &self.model)));
+                chains.extend(all.iter().flat_map(|f| f.at.windows(2)).map(|w| (w[0], w[1])));
+            }
         }
         let near = sight.near.as_deref().map(|name| self.find(name, &marks)).transpose()?;
         let strokes: Vec<(Side, Vec<Vec3>)> = match sight.plain {
@@ -206,7 +220,7 @@ impl AutoRig {
             legend: &legend,
         };
         let marks = if sight.plain { &[][..] } else { &marks };
-        Ok(Picture { image: painter.marks(marks, &shown), regions: lines })
+        Ok(Picture { image: painter.marks(marks, &shown), regions: lines, fingers })
     }
 
     /// A stroke in space. Its depth means nothing.
@@ -256,8 +270,10 @@ impl AutoRig {
             regions.bones(&self.file, &mut bones);
         }
         region::soft_bones(&self.file, &self.model, &mut bones)?;
+        let fingers = fingers::all(&self.file, &self.model, &marks)?;
+        fingers::bones(&fingers, &mut bones);
         let bind::Binding { weights, cut } =
-            bind::bind(&self.file, &self.model, &self.volume, &bones, regions.as_ref(), progress)?;
+            bind::bind(&self.file, &self.model, &self.volume, &bones, regions.as_ref(), (&marks, &fingers), progress)?;
         let mut about = Vec::new();
         let mut patch = None;
         if let Some(regions) = &regions {

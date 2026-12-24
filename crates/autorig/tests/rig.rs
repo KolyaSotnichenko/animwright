@@ -3,11 +3,12 @@
 use std::path::{Path, PathBuf};
 
 use animwright_autorig::{AutoRig, Facing, Joint, Kind, Region, RigFile, Side, Sight, Soft, Stroke, Weights};
-use animwright_core::{Bone, Character, Clip, check, solve};
+use animwright_core::{self as core, Bone, Character, Clip, check, solve};
 use glam::DVec3;
 use serde_json::json;
 
 const KNIGHT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/knight");
+const HUMAN: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/human");
 const SPARE: [&str; 6] =
     ["1H_Sword_Offhand", "2H_Sword", "Badge_Shield", "Rectangle_Shield", "Round_Shield", "Spike_Shield"];
 
@@ -82,6 +83,71 @@ fn a_two_legged_model_can_be_animated_after_binding() {
     let report = check(&clip, &new, &solve(&clip, &new));
     assert!(report.fastest.is_some());
     assert!(folder.path().join("Knight-rigged.glb").exists());
+}
+
+/// The example with hands, as if it had no skeleton.
+fn human(change: impl Fn(&mut RigFile)) -> (tempfile::TempDir, AutoRig) {
+    let folder = tempfile::tempdir().unwrap();
+    let model = folder.path().join("human.glb");
+    std::fs::copy(Path::new(HUMAN).join("human.glb"), &model).unwrap();
+    let mut file = RigFile::new(&model).unwrap();
+    file.replace_skeleton = true;
+    file.hide = vec!["Sword".into()];
+    let path = RigFile::beside(&model);
+    file.save(&path).unwrap();
+    let mut rig = AutoRig::open(&path, Kind::Biped).unwrap();
+    rig.guess().unwrap();
+    change(&mut rig.file);
+    (folder, rig)
+}
+
+#[test]
+fn fingers_are_found_and_close_without_tearing() {
+    let (_folder, rig) = human(|_| ());
+    let bound = rig.bind(&|_| ()).unwrap();
+    let fists = bound.poses.iter().find(|p| p.name == "fists").unwrap();
+    assert_eq!(fists.torn, []);
+    let saved = rig.save(&bound).unwrap();
+    let (_, new) = Character::load(&saved.character).unwrap();
+    let (_, old) = Character::load(&Path::new(HUMAN).join("character.toml")).unwrap();
+    let height = |rig: &animwright_core::Rig| rig.mesh.vertices.iter().map(|v| v.position.z).fold(0.0, f64::max);
+    let (new_height, old_height) = (height(&new), height(&old));
+    let mut count = 0;
+    for bone in &old.bones {
+        if !["thumb", "index", "middle", "ring", "pinky"].iter().any(|d| bone.name.starts_with(d)) {
+            continue;
+        }
+        let own = new.bones.iter().find(|b| b.name == bone.name).unwrap_or_else(|| panic!("no {}", bone.name));
+        // Each file has its own middle, so the wrist is what both are measured from.
+        let hand = Bone::Hand(if bone.name.ends_with("_l") { core::Side::Left } else { core::Side::Right });
+        let new_at = (new.joints[&own.bone] - new.joints[&hand]) / new_height;
+        let off = new_at.distance((old.joints[&bone.bone] - old.joints[&hand]) / old_height);
+        assert!(off < 0.025, "{} is off by {:.1}% of the height", bone.name, off * 100.0);
+        count += 1;
+    }
+    assert_eq!(count, 30);
+}
+
+#[test]
+fn a_finger_in_the_file_replaces_the_one_that_was_found() {
+    let names = |rig: &AutoRig| {
+        let shown = rig.picture(&Sight { near: Some("hand_l".into()), ..Sight::default() }).unwrap();
+        shown.fingers.iter().map(|f| f.split(" = ").next().unwrap().to_owned()).collect::<Vec<_>>()
+    };
+    let own = vec![[30.0, 9.0, 58.0], [30.5, 11.0, 57.0], [31.0, 12.5, 56.0], [31.0, 13.5, 55.0]];
+    let (_folder, mut rig) = human(|file| {
+        file.fingers.insert("index_l".into(), own.clone());
+        file.fingers.insert("ring_l".into(), Vec::new());
+        file.fingers.insert("hand_r".into(), Vec::new());
+    });
+    assert_eq!(names(&rig), ["thumb_l", "index_l", "middle_l", "pinky_l"]);
+    let index = &rig.fingers().unwrap()[0][1];
+    assert!((rig.model.percent(index.at[3])[2] - 55.0).abs() < 1e-3);
+
+    rig.file.fingers = [("index_l".to_owned(), vec![[1.0; 3]])].into();
+    assert!(rig.fingers().unwrap_err().to_string().contains("four places"));
+    rig.file.fingers = [("toe_l".to_owned(), Vec::new())].into();
+    assert!(rig.fingers().unwrap_err().to_string().contains("\"toe_l\" is not one of"));
 }
 
 #[test]

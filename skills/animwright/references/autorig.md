@@ -3,7 +3,7 @@
 1. Call `joints` with the GLB. It writes `<model>.rig.toml` with guessed joints and shows the model from the front and the side with rulers in percent of its height. A body that does not stand on two legs like a person needs `kind = "creature"` in this first call: any number of legs, arms, wings, tails or heads.
 2. **Check the direction first.** In the side view the model must look to the right. If it does not, set `facing` to the axis along which it looks (`"+z"`, `"-z"`, `"+x"`, `"-x"`), or `up = "z"` if it lies down, and call `joints` with `guess`.
 3. Compare every joint with the picture, first those with a `?`, which says why it is in doubt. A joint sits where the limb bends, in the middle of its thickness. Most guesses are within 2 percent of the height, but the worst are at shoulders, hips and neck, under hair, armour and wide clothes, and on arms that touch the body. Look at those with `near`, and with `cut` where something hides them. If only the left side is right, delete the `_r` joint: it then mirrors the `_l` one.
-   - A two-legged model has `hips`, `chest`, `head` and, with `_l` and `_r`, `upper_arm` (the shoulder), `lower_arm` (the elbow), `hand` (the wrist), `upper_leg` (the hip socket), `lower_leg` (the knee), `foot` (the ankle) and `toes` (the ball of the foot). `head` is where the skull meets the neck. `bind` adds a spine between hips and chest by itself, and fingers stay as they are.
+   - A two-legged model has `hips`, `chest`, `head` and, with `_l` and `_r`, `upper_arm` (the shoulder), `lower_arm` (the elbow), `hand` (the wrist), `upper_leg` (the hip socket), `lower_leg` (the knee), `foot` (the ankle) and `toes` (the ball of the foot). `head` is where the skull meets the neck. `bind` adds a spine between hips and chest by itself, and finds the fingers, see below.
    - A creature gets a draft, see below.
 4. Edit the file and call `joints` again until nothing is off. Leave out `forward` to put a joint in the middle of the body.
 5. Is it one piece with its hair, sleeves or skirt, or do limbs touch the body? Then mark regions before binding, see below. Models made from a picture or for printing usually need this.
@@ -23,6 +23,19 @@ left = 26.0
 up = 78.5
 forward = -1.0
 ```
+
+**Fingers** are found in the model from the wrist on, so put `hand` right first. `joints` says how many it found, and with `near = "hand_l"` shows them as white lines and prints their places. `bind` shows both hands closed in the row `fists`. Correct only what is wrong there, the rest is still found:
+
+```toml
+[fingers]                         # knuckle, two bends, tip, each left, forward, up
+index_l = [[44.0, 1.2, 78.9], [45.6, 1.3, 78.8], [46.8, 1.3, 78.6], [47.9, 1.3, 78.4]]
+pinky_r = []                      # leave this one out
+# hand_l = []                     # leave out all that were found on this hand
+```
+
+- The names are `thumb`, `index`, `middle`, `ring` and `pinky`, and `fingers` for a mitten. Both sides need their own line.
+- Fingers that touch are sometimes found as one. In the pictures from `top` and `front` read off where the missing one is and write all of them down.
+- A closed fist, a stump or a hand of one block has no fingers to find. That is no mistake: it moves as a whole.
 
 **A creature** starts with a draft: `pelvis`, `spine_1` and on, `leg_1_l_1` and on for what stands on the ground, the foremost pair first, `neck`, `tail`, and `limb` for everything else, such as arms, wings, fins and jaws. It knows where limbs are, not what they are, so go through it:
 

@@ -11,7 +11,8 @@ use glam::Vec3;
 use rayon::prelude::*;
 
 use crate::file::{Kind, RigFile};
-use crate::joints::Bone;
+use crate::fingers::{self, Finger};
+use crate::joints::{Bone, Mark};
 use crate::model::Model;
 use crate::region::{Regions, soften};
 use crate::volume::Volume;
@@ -42,8 +43,72 @@ pub fn bind(
     volume: &Volume,
     bones: &[Bone],
     regions: Option<&Regions>,
+    (marks, fingers): (&[Mark], &[Vec<Finger>; 2]),
     progress: &(dyn Fn(f32) + Sync),
 ) -> Result<Binding> {
+    let points: Vec<Vec3> = model.parts.iter().flat_map(|p| p.points.iter().copied()).collect();
+    let gate = Gate {
+        passes: &|a, b| regions.is_none_or(|r| r.passes(volume, model.height, a, b)),
+        feels: &|point, cube| regions.is_none_or(|r| r.feels(point, cube.0, cube.1)),
+    };
+    let done = AtomicUsize::new(0);
+    let count = bones.iter().filter(|b| !b.lines.is_empty()).count().max(1);
+    let one_more = || progress((done.fetch_add(1, Ordering::Relaxed) + 1) as f32 / (count + 1) as f32);
+    let (names, mut heat) = warm(volume, bones, model.height * BLUR, &points, &gate, &one_more);
+    if file.kind == Kind::Biped {
+        free_the_belt(model.height, bones, &points, &names, &mut heat);
+    }
+    let skin = Skin::new(model);
+    if let Some(regions) = regions {
+        stay_inside(regions, bones, &points, &names, &mut heat);
+    }
+    // From here on every bone has its list, in the order of the skeleton.
+    let mut by_bone = vec![Vec::new(); bones.len()];
+    names.iter().zip(heat).for_each(|(b, h)| by_bone[*b as usize] = h);
+    by_bone.iter_mut().filter(|h| h.is_empty()).for_each(|h| *h = vec![0.0; points.len()]);
+    if let Some(regions) = regions {
+        regions.hang(file, bones, &points, &mut by_bone);
+        knit(regions, model.height, &skin, &points, &mut by_bone);
+    }
+    fingers::share(file, model, marks, fingers, bones, &points, &mut by_bone);
+    soften(file, model, regions, bones, &points, &mut by_bone)?;
+    let mut weights: Vec<Weights> = (0..points.len())
+        .into_par_iter()
+        .map(|i| strongest(by_bone.iter().enumerate().map(|(b, at)| (b as u16, at[skin.first[i]]))))
+        .collect();
+    stiffen(file, model, bones, &skin, regions, &mut weights);
+    let cut = regions.map(|r| welds(r, model, &points, &weights)).unwrap_or_default();
+    let mut rest = weights.as_slice();
+    let split = |p: &crate::model::Surface| {
+        let (own, after) = rest.split_at(p.points.len());
+        rest = after;
+        own.to_vec()
+    };
+    let weights = model.parts.iter().map(split).collect();
+    progress(1.0);
+    Ok(Binding { weights, cut })
+}
+
+/// A cube and the bone that runs through it.
+pub type Held = (usize, Option<u16>);
+
+/// What keeps the heat of one part away from another.
+pub struct Gate<'a> {
+    /// Whether heat goes from one cube to the next.
+    pub passes: &'a (dyn Fn(Held, Held) -> bool + Sync),
+    /// Whether a point takes the heat of a cube beside it.
+    pub feels: &'a (dyn Fn(usize, Held) -> bool + Sync),
+}
+
+/// How warm each bone that has lines makes every point, with the borders between them evened out over `blur`.
+pub fn warm(
+    volume: &Volume,
+    bones: &[Bone],
+    blur: f32,
+    points: &[Vec3],
+    gate: &Gate,
+    one_more: &(dyn Fn() + Sync),
+) -> (Vec<u16>, Vec<Vec<f32>>) {
     let mut volume_solid = volume.solid.clone();
     let mut owner = vec![NOBODY; volume_solid.len()];
     let step = volume.cell * 0.4;
@@ -64,7 +129,7 @@ pub fn bind(
         }
     }
     let holder = |i: usize| (i, Some(owner[i]).filter(|o| *o != NOBODY));
-    let passes = |a: usize, b: usize| regions.is_none_or(|r| r.passes(volume, model.height, holder(a), holder(b)));
+    let passes = |a: usize, b: usize| (gate.passes)(holder(a), holder(b));
     let reached = reached(volume, &volume_solid, &owner, &passes);
 
     let strides = volume.strides();
@@ -84,17 +149,15 @@ pub fn bind(
     let all: Vec<usize> = (0..volume_solid.len()).filter(|i| reached[*i]).collect();
     let all_beside: Vec<[u32; 6]> = all.par_iter().map(neighbours).collect();
     // One step moves heat by a cube along a random side six times out of seven.
-    let blurs = ((model.height * BLUR / volume.cell).powi(2) * 3.5).ceil() as usize;
+    let blurs = ((blur / volume.cell).powi(2) * 3.5).ceil() as usize;
     let start: Vec<u16> = free.par_iter().map(|i| nearest(bones, volume.center(volume.at(*i)))).collect();
 
     // Corners of the cubes around each point, shared by all bones.
-    let points: Vec<Vec3> = model.parts.iter().flat_map(|p| p.points.iter().copied()).collect();
     let samples: Vec<Vec<(usize, f32)>> = points
         .par_iter()
         .enumerate()
-        .map(|(i, p)| around(volume, |c| reached[c] && regions.is_none_or(|r| r.feels(i, c, holder(c).1)), *p))
+        .map(|(i, p)| around(volume, |c| reached[c] && (gate.feels)(i, holder(c)), *p))
         .collect();
-    let done = AtomicUsize::new(0);
     let heat: Vec<(u16, Vec<f32>)> = (0..bones.len() as u16)
         .into_par_iter()
         .filter(|b| !bones[*b as usize].lines.is_empty())
@@ -130,7 +193,7 @@ pub fn bind(
                 all.iter().zip(next).for_each(|(i, v)| heat[*i] = v);
             }
             let at = samples.iter().map(|s| s.iter().map(|(i, w)| heat[*i] * w).sum::<f32>().clamp(0.0, 1.0)).collect();
-            progress((done.fetch_add(1, Ordering::Relaxed) + 1) as f32 / bones.len() as f32);
+            one_more();
             (b, at)
         })
         .collect();
@@ -142,37 +205,7 @@ pub fn bind(
         let bone = nearest(bones, points[i]);
         names.iter().zip(&mut heat).filter(|(b, _)| **b == bone).for_each(|(_, h)| h[i] = 1.0);
     }
-    if file.kind == Kind::Biped {
-        free_the_belt(model.height, bones, &points, &names, &mut heat);
-    }
-    let skin = Skin::new(model);
-    if let Some(regions) = regions {
-        stay_inside(regions, bones, &points, &names, &mut heat);
-    }
-    // From here on every bone has its list, in the order of the skeleton.
-    let mut by_bone = vec![Vec::new(); bones.len()];
-    names.iter().zip(heat).for_each(|(b, h)| by_bone[*b as usize] = h);
-    by_bone.iter_mut().filter(|h| h.is_empty()).for_each(|h| *h = vec![0.0; points.len()]);
-    if let Some(regions) = regions {
-        regions.hang(file, bones, &points, &mut by_bone);
-        knit(regions, model.height, &skin, &points, &mut by_bone);
-    }
-    soften(file, model, regions, bones, &points, &mut by_bone)?;
-    let mut weights: Vec<Weights> = (0..points.len())
-        .into_par_iter()
-        .map(|i| strongest(by_bone.iter().enumerate().map(|(b, at)| (b as u16, at[skin.first[i]]))))
-        .collect();
-    stiffen(file, model, bones, &skin, regions, &mut weights);
-    let cut = regions.map(|r| welds(r, model, &points, &weights)).unwrap_or_default();
-    let mut rest = weights.as_slice();
-    let split = |p: &crate::model::Surface| {
-        let (own, after) = rest.split_at(p.points.len());
-        rest = after;
-        own.to_vec()
-    };
-    let weights = model.parts.iter().map(split).collect();
-    progress(1.0);
-    Ok(Binding { weights, cut })
+    (names, heat)
 }
 
 /// Skin of a region without chains follows only the joints that hold the region.
