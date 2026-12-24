@@ -352,7 +352,7 @@ pub(crate) fn solve_frame(pose: &dyn Fn(&str) -> Vec<f64>, rig: &Rig) -> Frame {
         let target = root + chest.turn * direction * pose(&format!("reach_{s}"))[0] * (a + b);
         // The elbow hint is given for a hanging arm and travels with the arm, so
         // the elbow never flips when the arm passes through the hint.
-        let hanging = DVec3::new(side.sign() * 0.5, -0.1, -1.0).normalize();
+        let hanging = hanging(side);
         let hint = authored(&pose(&format!("elbow_{s}")));
         let pole = chest.turn * (swing(hanging, direction) * (hint - hanging * hint.dot(hanging)));
         let limb = two_bone(root, target, a, b, pole);
@@ -404,7 +404,46 @@ pub(crate) fn solve_frame(pose: &dyn Fn(&str) -> Vec<f64>, rig: &Rig) -> Frame {
     Frame { bones, weapon_tip, foot_missed_by, shapes: Vec::new() }
 }
 
-/// Turns of both limb bones, sharing one hinge so neither twists on its own.
+/// The channels that keep the model as it was made. A character in the usual rest pose does not need
+/// them, but one that was sculpted with an arm held up does.
+pub fn own_pose(rig: &Rig) -> Vec<(String, Vec<f64>)> {
+    let rest = |bone: Bone| rig.joints[&bone];
+    let show = |v: DVec3| vec![v.x, -v.y, v.z];
+    let mut out = Vec::new();
+    for side in Side::BOTH {
+        let s = side.suffix();
+        let (upper, lower, hand) = (Bone::UpperArm(side), Bone::LowerArm(side), Bone::Hand(side));
+        let along = rest(hand) - rest(upper);
+        let direction = along.normalize_or(DVec3::NEG_Z);
+        let pole = elbow_at_rest([rest(upper), rest(lower), rest(hand)]);
+        let pole = pole.reject_from_normalized(direction).normalize_or_zero();
+        let elbow = swing(hanging(side), direction).transpose() * pole;
+        out.push((format!("arm_{s}"), show(direction)));
+        out.push((format!("reach_{s}"), vec![along.length() / (rig.length(upper, lower) + rig.length(lower, hand))]));
+        out.push((format!("elbow_{s}"), show(elbow)));
+    }
+    out
+}
+
+/// The channels with which the feet stand straight under the hip sockets, and how far the hips
+/// can then go up from their rest place before a leg is straight.
+pub fn upright(rig: &Rig) -> (Vec<(String, Vec<f64>)>, f64) {
+    let mut feet = Vec::new();
+    let mut highest = f64::INFINITY;
+    for side in Side::BOTH {
+        let (upper, lower, foot) = (Bone::UpperLeg(side), Bone::LowerLeg(side), Bone::Foot(side));
+        let off = rig.joints[&upper] - rig.joints[&foot];
+        feet.push((format!("foot_{}", side.suffix()), vec![off.x, -off.y, 0.0]));
+        highest = highest.min(rig.length(upper, lower) + rig.length(lower, foot) - off.z);
+    }
+    (feet, highest)
+}
+
+/// Where an arm that hangs points, for which the elbow channels are written.
+fn hanging(side: Side) -> DVec3 {
+    DVec3::new(side.sign() * 0.5, -0.1, -1.0).normalize()
+}
+
 /// Where the elbow points in the model itself: straight back, as in the usual rest poses, unless the
 /// model was made with an arm that is clearly bent another way, such as a hand held up.
 fn elbow_at_rest([shoulder, elbow, hand]: [DVec3; 3]) -> DVec3 {
@@ -413,6 +452,7 @@ fn elbow_at_rest([shoulder, elbow, hand]: [DVec3; 3]) -> DVec3 {
     if aside.length() > 0.2 * shoulder.distance(hand) { aside.normalize() } else { DVec3::Y }
 }
 
+/// Turns of both limb bones, sharing one hinge so neither twists on its own.
 fn bend_turns(root: DVec3, middle: &DVec3, end: &DVec3, pole: DVec3, rest: [DVec3; 3], rest_pole: DVec3) -> [DMat3; 2] {
     let hinge = (*end - root).normalize_or(DVec3::NEG_Z).cross(pole);
     let bone = |from: DVec3, to: DVec3, rest_from: DVec3, rest_to: DVec3| {

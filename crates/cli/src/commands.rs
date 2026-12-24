@@ -100,6 +100,7 @@ pub fn is_command(args: &[String]) -> bool {
 
 /// Runs what comes after the program's name.
 pub fn main(args: Vec<String>) -> ExitCode {
+    quiet_when_cut_off();
     match run(args) {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::from(1),
@@ -108,6 +109,18 @@ pub fn main(args: Vec<String>) -> ExitCode {
             ExitCode::from(2)
         }
     }
+}
+
+/// `animwright solve ... | head` closes the output early, which is no reason to report a crash.
+fn quiet_when_cut_off() {
+    let usual = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let text = info.payload().downcast_ref::<String>().map_or("", String::as_str);
+        if text.starts_with("failed printing to stdout") {
+            std::process::exit(0);
+        }
+        usual(info);
+    }));
 }
 
 fn run(mut args: Vec<String>) -> Result<bool> {
@@ -148,7 +161,7 @@ fn run(mut args: Vec<String>) -> Result<bool> {
     let keep = number(&mut args, "--keep", 6)?;
     let seed = number(&mut args, "--seed", 1)?;
     if let Some(flag) = args.iter().find(|a| a.starts_with("--") && *a != "--help") {
-        bail!("unknown option {flag}\n\n{HELP}");
+        bail!("unknown option {flag}. `animwright help` lists them");
     }
     let paths: Vec<PathBuf> = args.iter().skip(1).map(PathBuf::from).collect();
     match (args.first().map(String::as_str), paths.as_slice()) {
@@ -229,6 +242,11 @@ fn connect(only: Option<&str>) -> Result<()> {
 }
 
 fn option(args: &mut Vec<String>, name: &str) -> Result<Option<String>> {
+    let joined = |a: &String| a.strip_prefix(name).and_then(|a| a.strip_prefix('=')).map(str::to_owned);
+    if let Some((at, value)) = args.iter().enumerate().find_map(|(i, a)| Some((i, joined(a)?))) {
+        args.remove(at);
+        return Ok(Some(value));
+    }
     let Some(at) = args.iter().position(|a| a == name) else { return Ok(None) };
     if at + 1 >= args.len() {
         bail!("{name} needs a value");
@@ -347,4 +365,18 @@ fn print_motion(rig: &Rig, path: &Path) -> Result<()> {
         .collect();
     println!("{}", json!({"clip": clip.name, "fps": clip.fps, "frames": frames}));
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn values_that_begin_with_a_minus_are_read() {
+        for text in ["--near -12,-8,85", "--near=-12,-8,85"] {
+            let mut args: Vec<String> = text.split(' ').map(str::to_owned).collect();
+            assert_eq!(option(&mut args, "--near").unwrap().as_deref(), Some("-12,-8,85"));
+            assert!(args.is_empty());
+        }
+    }
 }

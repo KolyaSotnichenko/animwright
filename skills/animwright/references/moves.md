@@ -42,6 +42,8 @@ The foot that stands must move back by the same distance in every frame. The cur
 
 Speed in the game = distance per frame × fps. Tell the person that number, or the feet will slide in the engine.
 
+In a calm walk the standing knee bends about 5 to 30 degrees. `check` prints it but does not judge it: twice that is a crouch. Raise the hips then, above 0 if the model was made with its legs apart (see `upright` in `rig`).
+
 A walk that passes the checks, for L = 0.52, at 0.32 units per second:
 
 ```toml

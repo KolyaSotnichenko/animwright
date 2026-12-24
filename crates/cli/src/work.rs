@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use animwright_core::object::Plan;
 use animwright_core::own::Player;
-use animwright_core::{Character, Clip, Motion, Report, Rig, check, search, solve};
+use animwright_core::{Character, Clip, Motion, Report, Rig, check, own_pose, search, solve, upright};
 use animwright_project::VariantFile;
 use animwright_sprites::parts::is_puppet;
 use animwright_sprites::{Atlas, Job, Puppet, PuppetClip, PuppetReport, Settings, align, bake, cut};
@@ -234,6 +234,17 @@ pub fn describe_rig(rig: &Rig) -> String {
         Some(w) => write!(out, "weapon       length {:.3}", w.tip.distance(w.grip)),
         None => write!(out, "weapon       none"),
     };
+    let line = |channels: Vec<(String, Vec<f64>)>| {
+        let numbers = |v: &[f64]| v.iter().map(|v| format!("{v:.2}").replace("-0.00", "0.00")).collect::<Vec<_>>();
+        let one = |(name, v): (String, Vec<f64>)| match v.as_slice() {
+            [v] => format!("{name} = {v:.2}"),
+            v => format!("{name} = [{}]", numbers(v).join(", ")),
+        };
+        channels.into_iter().map(one).collect::<Vec<_>>().join("  ")
+    };
+    let (feet, highest) = upright(rig);
+    let _ = write!(out, "\narms as made {}", line(own_pose(rig)));
+    let _ = write!(out, "\nupright      {}  and then the legs are straight at hips = [0, 0, {highest:.3}]", line(feet));
     for (row, title) in [("hand_r", "right hand"), ("hand_l", "left hand"), ("face", "face"), ("cloth", "cloth")] {
         let of_row = || rig.channels.iter().filter(|c| c.row.as_deref() == Some(row));
         let known: Vec<String> = of_row()
@@ -306,6 +317,11 @@ pub fn describe_report(clip: &Clip, rig: &Rig, report: &Report) -> String {
     for (foot, on) in rig.feet.iter().zip(&report.contacts) {
         let line: String = on.iter().map(|c| if *c { '#' } else { '.' }).collect();
         let _ = write!(out, "\n     {} {line}", foot.name);
+    }
+    for (foot, knee) in rig.feet.iter().zip(&report.knees) {
+        if let Some((least, most)) = knee {
+            let _ = write!(out, "\n     {} stands with the knee bent {least:.0} to {most:.0} degrees", foot.name);
+        }
     }
     for i in report.issues() {
         let (from, to) = (i.frames.start(), i.frames.end());

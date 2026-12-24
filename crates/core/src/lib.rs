@@ -23,6 +23,7 @@ mod solid;
 pub mod solve;
 pub mod vary;
 
+pub use biped::{own_pose, upright};
 pub use check::{Check, Report, check};
 pub use clip::Clip;
 pub use rig::{Bone, Character, Rig, Side};

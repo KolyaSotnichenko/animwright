@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use animwright_core::vary::difference;
-use animwright_core::{Bone, Character, Clip, Rig, Search, check, search, solve};
+use animwright_core::{Bone, Character, Clip, Rig, Search, Side, check, own_pose, search, solve, upright};
 use glam::DVec3;
 
 fn example(file: &str) -> PathBuf {
@@ -174,4 +174,29 @@ fn a_foot_can_strike_and_a_weak_kick_is_found() {
     assert!(strong.passed(), "{:?}", strong.issues().collect::<Vec<_>>());
     assert!(!kick(0.12, "foot_r").unwrap().passed());
     assert!(kick(0.4, "tail").unwrap_err().to_string().contains("foot_r"));
+}
+
+#[test]
+fn the_pose_of_the_model_can_be_written_as_channels() {
+    let mut rig = knight();
+    // An arm sculpted with the hand held up.
+    let shoulder = rig.joints[&Bone::UpperArm(Side::Left)];
+    rig.joints.insert(Bone::LowerArm(Side::Left), shoulder + DVec3::new(0.1, 0.03, -0.12));
+    rig.joints.insert(Bone::Hand(Side::Left), shoulder + DVec3::new(0.2, -0.12, 0.02));
+    let (feet, highest) = upright(&rig);
+    let line = |(name, v): (String, Vec<f64>)| format!("{name} = {v:?}\n");
+    let arms: String = own_pose(&rig).into_iter().map(line).collect();
+    let still = Clip::parse(&format!("name = \"still\"\nframes = 2\n[[key]]\nframe = 0\n[key.set]\n{arms}")).unwrap();
+    let frame = &solve(&still, &rig).frames[0];
+    for bone in Side::BOTH.into_iter().flat_map(|s| [Bone::LowerArm(s), Bone::Hand(s)]) {
+        let off = frame.bones[&bone].position.distance(rig.joints[&bone]);
+        assert!(off < 0.02 * rig.height, "{} is {off} away", bone.name());
+    }
+
+    let feet: String = feet.into_iter().map(line).collect();
+    let text = format!("name = \"up\"\nframes = 2\n[[key]]\nframe = 0\n[key.set]\nhips = [0, 0, {highest}]\n{feet}");
+    let up = Clip::parse(&text).unwrap();
+    let report = check(&up, &rig, &solve(&up, &rig));
+    let least = report.knees.iter().flatten().map(|k| k.0).fold(f64::INFINITY, f64::min);
+    assert!(least < 15.0, "a leg should be nearly straight, not bent by {least}");
 }

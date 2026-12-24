@@ -74,6 +74,8 @@ pub struct Report {
     pub fastest: Option<(usize, f64)>,
     /// Frames in which each foot is on the ground, in the order of `Rig::feet`.
     pub contacts: Vec<Vec<bool>>,
+    /// Least and most degrees by which the knee of each foot is bent while it stands. Only for people.
+    pub knees: Vec<Option<(f64, f64)>>,
 }
 
 impl Check {
@@ -183,7 +185,22 @@ pub fn check(clip: &Clip, rig: &Rig, motion: &Motion) -> Report {
             });
         }
     }
-    Report { checks, fastest, contacts }
+    let knees = if rig.plan.is_none() && rig.object.is_none() { knees(frames, &contacts) } else { Vec::new() };
+    Report { checks, fastest, contacts, knees }
+}
+
+/// A stance with bent knees is no fault, but on the small pictures it is easily missed.
+fn knees(frames: &[Frame], contacts: &[Vec<bool>]) -> Vec<Option<(f64, f64)>> {
+    let bend = |frame: &Frame, side: Side| {
+        let at = |bone: Bone| frame.bones[&bone].position;
+        let knee = at(Bone::LowerLeg(side));
+        (knee - at(Bone::UpperLeg(side))).angle_between(at(Bone::Foot(side)) - knee).to_degrees()
+    };
+    let of_side = |(side, on): (Side, &Vec<bool>)| {
+        let bends = frames.iter().zip(on).filter(|(_, on)| **on).map(|(f, _)| bend(f, side));
+        bends.fold(None, |all: Option<(f64, f64)>, b| all.map_or(Some((b, b)), |(l, h)| Some((l.min(b), h.max(b)))))
+    };
+    Side::BOTH.into_iter().zip(contacts).map(of_side).collect()
 }
 
 /// Where the striking part is in every frame. Empty when the clip strikes with a weapon and there is none.
