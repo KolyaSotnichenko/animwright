@@ -91,10 +91,10 @@ pub(crate) fn attach(rig: &mut Rig, found: &Found, character: &Character) -> Res
     rig.bones.extend(found.bones.iter().map(|(b, _)| b.clone()));
     rig.details.hands = hands::build(rig, found);
     rig.details.face = face::build(rig, found, character)?;
-    let mut chains = found.cloth.iter();
-    for made in &character.cloth {
-        let chains = chains.next().filter(|c| !c.is_empty());
-        let cloth = cloth::build(rig, made, chains)?;
+    for (i, made) in character.cloth.iter().enumerate() {
+        let chains = found.cloth.get(i).filter(|c| !c.is_empty());
+        let later: Vec<Bone> = found.cloth.iter().skip(i + 1).flatten().flatten().copied().collect();
+        let cloth = cloth::build(rig, made, chains, &later)?;
         rig.details.cloth.push(cloth);
     }
     let mut channels = Vec::new();

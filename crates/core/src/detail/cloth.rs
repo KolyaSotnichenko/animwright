@@ -5,7 +5,7 @@
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
-use glam::{DMat3, DQuat, DVec3};
+use glam::{DMat3, DQuat, DVec3, IVec3};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
@@ -32,6 +32,10 @@ pub struct Made {
     pub stiffness: Option<f64>,
     /// How much the air slows it: 0 is chain mail, 1 is a feather.
     pub air: Option<f64>,
+    /// The part is one piece with the body, as hair and sleeves are in a sculpted model: it cannot
+    /// lie on what it grows out of, and its shape at rest already hangs under its own weight.
+    #[serde(default)]
+    pub grown: bool,
     /// How many chains and how many bones in each, for `mesh`.
     pub columns: Option<usize>,
     pub rows: Option<usize>,
@@ -50,6 +54,7 @@ pub struct Cloth {
     held: Vec<Vec<(Bone, f64)>>,
     stiffness: f64,
     air: f64,
+    grown: bool,
     links: Vec<Link>,
     /// Vertices of the cloth to measure, with what they were from the skin at rest.
     skin: Vec<(usize, f64)>,
@@ -136,7 +141,9 @@ pub(crate) fn find(
     Ok(chains)
 }
 
-pub(crate) fn build(rig: &mut Rig, made: &Made, chains: Option<&Vec<Vec<Bone>>>) -> Result<Cloth> {
+/// `later` are the bones of cloths that are solved after this one. Where they are is not known yet,
+/// so this cloth cannot lie on them.
+pub(crate) fn build(rig: &mut Rig, made: &Made, chains: Option<&Vec<Vec<Bone>>>, later: &[Bone]) -> Result<Cloth> {
     let (chains, points, closed, held, range) = match (chains, &made.mesh) {
         (Some(chains), _) => {
             let points: Vec<Vec<DVec3>> = chains.iter().map(|c| with_tip(rig, c)).collect();
@@ -150,9 +157,12 @@ pub(crate) fn build(rig: &mut Rig, made: &Made, chains: Option<&Vec<Vec<Bone>>>)
         }
         (None, None) => return Err(Error::Invalid(format!("cloth \"{}\" needs either mesh or bones", made.name))),
     };
+    if made.grown && made.mesh.is_some() {
+        return Err(Error::Invalid(format!("cloth \"{}\": grown is for a part that has bones", made.name)));
+    }
     let stiffness = made.stiffness.unwrap_or(0.3).clamp(0.0, 1.0);
     let own: Vec<Bone> = chains.iter().flatten().copied().collect();
-    let body = body(rig, &own, range.as_ref());
+    let body = if made.grown { Vec::new() } else { body(rig, &own, later, range.as_ref()) };
     let margin = 0.02 * rig.scale;
     let mut cloth = Cloth {
         name: made.name.clone(),
@@ -163,11 +173,15 @@ pub(crate) fn build(rig: &mut Rig, made: &Made, chains: Option<&Vec<Vec<Bone>>>)
         held,
         stiffness,
         air: made.air.unwrap_or(0.35).clamp(0.0, 1.0),
+        grown: made.grown,
         skin: Vec::new(),
         faces: Vec::new(),
         body,
         margin,
     };
+    if made.grown {
+        return Ok(cloth);
+    }
     let still: HashMap<Bone, Placed> =
         rig.joints.iter().map(|(b, p)| (*b, Placed { position: *p, turn: DMat3::IDENTITY, size: 1.0 })).collect();
     let belongs =
@@ -373,8 +387,10 @@ fn weave(rig: &mut Rig, made: &Made, mesh: &str) -> Result<Net> {
 }
 
 /// The skin that the cloth must stay outside of.
-fn body(rig: &Rig, own: &[Bone], range: Option<&Range<usize>>) -> Vec<Part> {
+fn body(rig: &Rig, own: &[Bone], later: &[Bone], range: Option<&Range<usize>>) -> Vec<Part> {
     const POINTS: usize = 220;
+    // Every point is compared with every other, which a sculpted model of a million triangles cannot afford.
+    const MANY: usize = 6000;
     let mesh = &rig.mesh;
     let covers = |i: usize| {
         range.is_some_and(|r| r.contains(&i))
@@ -393,7 +409,12 @@ fn body(rig: &Rig, own: &[Bone], range: Option<&Range<usize>>) -> Vec<Part> {
     for (i, vertex) in mesh.vertices.iter().enumerate() {
         let normal = normals[i].normalize_or_zero();
         let Some((bone, _)) = vertex.weights.iter().max_by(|a, b| a.1.total_cmp(&b.1)) else { continue };
-        if normal != DVec3::ZERO && !covers(i) && !details.contains(bone) {
+        if normal != DVec3::ZERO
+            && !covers(i)
+            && !details.contains(bone)
+            && !own.contains(bone)
+            && !later.contains(bone)
+        {
             skin.entry(*bone).or_default().push((vertex.position, normal));
         }
     }
@@ -401,6 +422,7 @@ fn body(rig: &Rig, own: &[Bone], range: Option<&Range<usize>>) -> Vec<Part> {
         .into_iter()
         .filter(|(_, all)| all.len() >= 8)
         .map(|(bone, all)| {
+            let all: Vec<_> = all.iter().step_by(all.len().div_ceil(MANY)).copied().collect();
             let center = all.iter().map(|(p, _)| *p).sum::<DVec3>() / all.len() as f64;
             // The outermost layer only: clothes lie over skin that nothing can touch.
             let outer: Vec<_> = all
@@ -629,7 +651,6 @@ impl Cloth {
             let drag = 1.0 - (-dt * (0.6 + 9.0 * self.air * self.air)).exp();
             // Stiff cloth springs back to its shape, whatever the length of a step.
             let spring = 3000.0 * self.stiffness.powi(3);
-            let calm = 1.0 - (-dt * spring.sqrt() * 0.7).exp();
             let mut earlier = between(from, to, &needed, 0.0);
             for part in 1..=parts {
                 let bones = between(from, to, &needed, part as f64 / parts as f64);
@@ -645,9 +666,14 @@ impl Cloth {
                     // Gusts keep the cloth from standing in the wind like a board.
                     let time = (step as f64 + part as f64 / parts as f64) / clip.fps;
                     let gust = 1.0 + 0.35 * (time * 7.0 + *c as f64 * 1.1).sin() * (time * 3.1 + *r as f64 * 0.7).cos();
-                    speed[i] += gravity * dt;
+                    // What has grown there is held in its shape against its weight, until it is tilted.
+                    let borne = if self.grown { bones[&self.held[*c][0].0].turn * gravity } else { DVec3::ZERO };
+                    speed[i] += (gravity - borne) * dt;
                     let blows = moving * if clip.looped { 1.0 } else { gust } - speed[i];
                     speed[i] += blows * drag;
+                    // A lock of hair or a sleeve gives way more the further it is from where it grows.
+                    let spring = if self.grown { spring / *r as f64 } else { spring };
+                    let calm = 1.0 - (-dt * spring.sqrt() * 0.7).exp();
                     speed[i] += (target - now[i]) * spring * dt;
                     let carried = (target - self.pinned(rig, &earlier, *c, *rest)) / dt;
                     let off = carried - speed[i];
@@ -739,16 +765,18 @@ impl Cloth {
                 (corners, center, corners.iter().map(|p| p.distance(center)).fold(0.0, f64::max) + reach)
             })
             .collect();
+        // Faces by the cube that their middle is in. A point looks at its own cube and those around it,
+        // and at the few faces that are too large for that.
+        let side = reach * 2.0;
+        let cube = |p: DVec3| (p / side).floor().as_ivec3();
+        let mut cubes: HashMap<IVec3, Vec<usize>> = HashMap::new();
+        let mut large = Vec::new();
+        for (f, (_, center, round)) in faces.iter().enumerate() {
+            if *round > side { large.push(f) } else { cubes.entry(cube(*center)).or_default().push(f) }
+        }
         let mut out = Vec::new();
         for (i, part) in self.body.iter().enumerate() {
             let placed = &bones[&part.bone];
-            let middle = placed.carry(part.center - part.joint);
-            let near: Vec<usize> = (0..faces.len())
-                .filter(|f| middle.distance_squared(faces[*f].1) < (part.radius + faces[*f].2).powi(2))
-                .collect();
-            if near.is_empty() {
-                continue;
-            }
             let along = (part.center - part.joint).normalize_or(DVec3::Z);
             for (k, (point, normal)) in part.skin.iter().enumerate() {
                 // The lining of a sleeve or a skirt of armour looks inwards, and cloth cannot be there.
@@ -757,7 +785,10 @@ impl Cloth {
                 }
                 let from = placed.carry(*point - part.joint);
                 let way = placed.turn * *normal;
-                for f in &near {
+                let home = cube(from);
+                let around =
+                    (0..27).filter_map(|k| cubes.get(&(home + IVec3::new(k % 3 - 1, k / 3 % 3 - 1, k / 9 - 1))));
+                for f in around.flatten().chain(&large) {
                     let (corners, center, round) = &faces[*f];
                     if from.distance_squared(*center) > round * round {
                         continue;
@@ -774,11 +805,12 @@ impl Cloth {
     /// Where a vertex of the model is in a frame.
     fn vertex(rig: &Rig, bones: &HashMap<Bone, Placed>, i: usize) -> DVec3 {
         let vertex = &rig.mesh.vertices[i];
-        let part = |(bone, weight): &(Bone, f64)| {
-            let placed = &bones[bone];
-            placed.carry(vertex.position - rig.joints[bone]) * *weight
-        };
-        vertex.weights.iter().map(part).sum()
+        // Where one cloth grows out of another, a vertex also hangs on bones that are not solved yet.
+        let known = vertex.weights.iter().filter_map(|(bone, weight)| Some((bone, bones.get(bone)?, *weight)));
+        let (at, sum) = known.fold((DVec3::ZERO, 0.0), |(at, sum), (bone, placed, weight)| {
+            (at + placed.carry(vertex.position - rig.joints[bone]) * weight, sum + weight)
+        });
+        if sum > 0.0 { at / sum } else { vertex.position }
     }
 
     /// The net keeps out of the body, but the mesh around it is wider. Moves the points where a

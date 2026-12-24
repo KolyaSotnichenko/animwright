@@ -356,7 +356,8 @@ pub(crate) fn solve_frame(pose: &dyn Fn(&str) -> Vec<f64>, rig: &Rig) -> Frame {
         let hint = authored(&pose(&format!("elbow_{s}")));
         let pole = chest.turn * (swing(hanging, direction) * (hint - hanging * hint.dot(hanging)));
         let limb = two_bone(root, target, a, b, pole);
-        let bent = bend_turns(root, &limb.middle, &limb.end, pole, [rest(upper), rest(lower), rest(hand)], DVec3::Y);
+        let still = [rest(upper), rest(lower), rest(hand)];
+        let bent = bend_turns(root, &limb.middle, &limb.end, pole, still, elbow_at_rest(still));
         bones.insert(upper, Placed { position: root, turn: bent[0], size: 1.0 });
         bones.insert(lower, Placed { position: limb.middle, turn: bent[1], size: 1.0 });
 
@@ -404,6 +405,14 @@ pub(crate) fn solve_frame(pose: &dyn Fn(&str) -> Vec<f64>, rig: &Rig) -> Frame {
 }
 
 /// Turns of both limb bones, sharing one hinge so neither twists on its own.
+/// Where the elbow points in the model itself: straight back, as in the usual rest poses, unless the
+/// model was made with an arm that is clearly bent another way, such as a hand held up.
+fn elbow_at_rest([shoulder, elbow, hand]: [DVec3; 3]) -> DVec3 {
+    let along = (hand - shoulder).normalize_or(DVec3::NEG_Z);
+    let aside = (elbow - shoulder).reject_from_normalized(along);
+    if aside.length() > 0.2 * shoulder.distance(hand) { aside.normalize() } else { DVec3::Y }
+}
+
 fn bend_turns(root: DVec3, middle: &DVec3, end: &DVec3, pole: DVec3, rest: [DVec3; 3], rest_pole: DVec3) -> [DMat3; 2] {
     let hinge = (*end - root).normalize_or(DVec3::NEG_Z).cross(pole);
     let bone = |from: DVec3, to: DVec3, rest_from: DVec3, rest_to: DVec3| {
@@ -416,6 +425,16 @@ fn bend_turns(root: DVec3, middle: &DVec3, end: &DVec3, pole: DVec3, rest: [DVec
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_arm_bent_in_the_model_is_not_twisted_there() {
+        let [shoulder, elbow, hand] =
+            [DVec3::new(0.1, 0.0, 1.35), DVec3::new(0.22, -0.02, 1.2), DVec3::new(0.35, -0.16, 1.35)];
+        let pole = elbow_at_rest([shoulder, elbow, hand]);
+        let turns = bend_turns(shoulder, &elbow, &hand, pole, [shoulder, elbow, hand], pole);
+        assert!(turns.iter().all(|t| (*t - DMat3::IDENTITY).to_cols_array().iter().all(|v| v.abs() < 1e-9)));
+        assert_eq!(elbow_at_rest([DVec3::ZERO, DVec3::new(0.0, 0.01, -0.3), DVec3::new(0.0, 0.0, -0.6)]), DVec3::Y);
+    }
 
     #[test]
     fn names_of_many_programs_are_read() {
