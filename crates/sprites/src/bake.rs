@@ -4,7 +4,7 @@ use animwright_view::{Framing, Renderer};
 use anyhow::Result;
 use rayon::prelude::*;
 
-use crate::atlas::{Atlas, Strip};
+use crate::atlas::{Atlas, Strip, fits};
 use crate::settings::{Settings, begins, thin};
 
 /// Draws a 3D clip as sprites.
@@ -23,6 +23,7 @@ pub fn bake(rig: &Rig, clip: &Clip, motion: &Motion, settings: &Settings) -> Res
         .map(|(direction, frame)| renderer.reach(direction.turn(), settings.tilt, frame))
         .reduce(|| [0.0; 4], |a, b| std::array::from_fn(|i| a[i].max(b[i])));
     let (cell, pivot) = settings.cell(reach.map(|r| r * scale))?;
+    fits(settings.directions.len(), frames.len(), cell)?;
     let mut drawn = jobs
         .par_iter()
         .map(|(direction, frame)| {

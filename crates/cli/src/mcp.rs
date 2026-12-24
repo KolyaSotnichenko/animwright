@@ -42,7 +42,7 @@ struct JointsInput {
     model: PathBuf,
     /// "biped", the default, or "creature" for any other body. Only for the first call on a model.
     kind: Option<String>,
-    /// Replace all joints of a two-legged body with a new guess, for example after changing `facing`.
+    /// Replace all joints with a new guess, for example after changing `facing`.
     guess: Option<bool>,
     /// What to look at closely: a joint, a soft place, or a place as "left,forward,up".
     near: Option<String>,
@@ -252,7 +252,7 @@ impl Server {
     }
 
     #[tool(
-        description = "See a model that has no skeleton, from any side, with rulers, its joints, and the regions of its skin that move by themselves, such as hair and sleeves. The first call writes a .rig.toml beside it, with guessed joints for a two-legged body. Correct that file and call it again. Read the guide's topic autorig first.",
+        description = "See a model that has no skeleton, from any side, with rulers, its joints, and the regions of its skin that move by themselves, such as hair and sleeves. The first call writes a .rig.toml beside it, with guessed joints: named ones for a two-legged body, and for a creature the middle of every limb, tail and wing, which you name and correct. Edit that file and call it again. Read the guide's topic autorig first.",
         annotations(read_only_hint = false, destructive_hint = false)
     )]
     async fn joints(&self, Parameters(input): Parameters<JointsInput>) -> CallToolResult {

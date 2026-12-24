@@ -5,15 +5,20 @@
 //! an ordinary skinned GLB, which the rest of Animwright reads like any other.
 
 mod bind;
+mod draft;
 mod draw;
 mod file;
 mod joints;
+mod limbs;
 mod model;
+mod patch;
 mod pose;
 mod region;
 mod volume;
 mod write;
 
+use std::borrow::Cow;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
@@ -24,6 +29,7 @@ pub use bind::{Cut, Weights};
 pub use draw::{Painter, Plain, Shown, describe};
 pub use file::{Facing, Joint, Kind, Part, Region, RigFile, Side, Soft, Stroke, Up};
 pub use joints::{BIPED, Bone, Mark};
+pub use limbs::Limb;
 pub use model::Model;
 pub use pose::{TestPose, Torn};
 
@@ -45,6 +51,8 @@ pub struct Bound {
     pub poses: Vec<TestPose>,
     /// Triangles that are left out, because they only stuck two parts together that now move apart.
     pub cut: Cut,
+    /// New skin where a part had grown onto the body and left a hole.
+    patch: Option<patch::Patch>,
     /// What the regions of the file became, and what is odd about them.
     pub regions: Vec<String>,
 }
@@ -68,7 +76,7 @@ pub struct Picture {
 
 impl AutoRig {
     /// Opens a rig file, or a model. A model without a rig file gets one, with
-    /// guessed joints when `kind` has two legs.
+    /// guessed joints.
     pub fn open(path: &Path, kind: Kind) -> Result<Self> {
         let is_model = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("glb"));
         let at = if is_model { RigFile::beside(path) } else { path.to_owned() };
@@ -79,25 +87,24 @@ impl AutoRig {
         }
         let mut file = RigFile { kind, ..RigFile::new(path)? };
         let (model, volume) = read(&at, &file)?;
-        if kind == Kind::Biped {
-            file.joints = joints::guess(&model, &volume);
-        }
+        file.joints = first(kind, &model, &volume);
         file.save(&at)?;
         Ok(Self { path: at, file, model, volume })
     }
 
-    /// Replaces all joints of a two-legged body with a new guess, for example
-    /// after `facing` was corrected.
+    /// Replaces all joints with a new guess, for example after `facing` was corrected.
     pub fn guess(&mut self) -> Result<()> {
-        if self.file.kind != Kind::Biped {
-            bail!("joints can be guessed only for a two-legged body");
-        }
-        self.file.joints = joints::guess(&self.model, &self.volume);
+        self.file.joints = first(self.file.kind, &self.model, &self.volume);
         self.file.save(&self.path)
     }
 
     pub fn marks(&self) -> Result<Vec<Mark>> {
         joints::marks(&self.file, &self.model, &self.volume)
+    }
+
+    /// The middle lines of everything that sticks out of the body, longest way first.
+    pub fn limbs(&self) -> Vec<Limb> {
+        limbs::limbs(&self.volume, &limbs::depth(&self.volume))
     }
 
     /// What the agent or the person should know besides the joints.
@@ -106,6 +113,13 @@ impl AutoRig {
         if self.file.kind == Kind::Biped && joints::looks_away(&self.marks()?, &self.volume) {
             notes.push(
                 "the feet point backwards: if the model looks away, change `facing` and guess the joints again".into(),
+            );
+        }
+        let (across, along) = (self.volume.mirrors(0), self.volume.mirrors(2));
+        if along > 0.85 && along > across + 0.15 {
+            notes.push(
+                "the front and the back of this body are alike and its sides are not, so it probably looks to one side: check the pictures, change `facing` and guess the joints again"
+                    .into(),
             );
         }
         Ok(notes)
@@ -232,9 +246,11 @@ impl AutoRig {
         region::soft_bones(&self.file, &self.model, &mut bones)?;
         let bind::Binding { weights, cut } =
             bind::bind(&self.file, &self.model, &self.volume, &bones, regions.as_ref(), progress)?;
-        let poses = pose::poses(&self.file, &self.model, &bones, &weights, &cut);
         let mut about = Vec::new();
+        let mut patch = None;
         if let Some(regions) = &regions {
+            let colors = Painter::new(&self.model)?.colors();
+            patch = patch::close(&self.model, regions, &weights, &cut, &colors)?;
             about = regions.describe(&self.file, self.model.height);
             about.extend(regions.notes.iter().map(|n| format!("? {n}")));
             let count = cut.iter().flatten().filter(|c| **c).count();
@@ -243,11 +259,29 @@ impl AutoRig {
                 about.push(format!("{count} triangles left out that only stuck parts together: {}", pairs.join(", ")));
             }
         }
-        Ok(Bound { bones, weights, poses, cut, regions: about })
+        if let Some(patch) = &patch {
+            about.push(format!("{} holes under such parts closed with new skin, \"{}\"", patch.holes, patch::NAME));
+        }
+        let mut bound = Bound { bones, weights, poses: Vec::new(), cut, regions: about, patch };
+        let (model, weights) = self.patched(&bound);
+        bound.poses = pose::poses(&self.file, &model, &bound.bones, &weights, &bound.cut);
+        Ok(bound)
+    }
+
+    /// The model and its weights together with the new skin.
+    fn patched<'a>(&'a self, bound: &'a Bound) -> (Cow<'a, Model>, Cow<'a, [Vec<Weights>]>) {
+        let Some(patch) = &bound.patch else {
+            return (Cow::Borrowed(&self.model), Cow::Borrowed(&bound.weights));
+        };
+        let mut model = self.model.clone();
+        model.parts.push(patch.surface.clone());
+        model.textures.push(patch.picture.clone());
+        let weights = bound.weights.iter().chain([&patch.weights]).cloned().collect();
+        (Cow::Owned(model), Cow::Owned(weights))
     }
 
     pub fn test_picture(&self, bound: &Bound) -> Result<RgbImage> {
-        Ok(Painter::new(&self.model)?.poses(&bound.poses, &bound.cut))
+        Ok(Painter::new(&self.patched(bound).0)?.poses(&bound.poses, &bound.cut))
     }
 
     /// Writes the model with its skeleton, and a character.toml when the folder has none.
@@ -257,7 +291,8 @@ impl AutoRig {
         if model == folder.join(&self.file.model) {
             bail!("output must not be the model itself, or the original would be lost");
         }
-        let bytes = write::glb(&self.file, &self.model, &bound.bones, &bound.weights, &bound.cut)?;
+        let bytes =
+            write::glb(&self.file, &self.model, &bound.bones, &bound.weights, &bound.cut, bound.patch.as_ref())?;
         std::fs::write(&model, bytes).with_context(|| format!("cannot write {}", model.display()))?;
         let character = folder.join("character.toml");
         let new_character = !character.exists();
@@ -326,6 +361,14 @@ pub struct Saved {
     pub character: PathBuf,
     /// False when the folder already had one, which is never overwritten.
     pub new_character: bool,
+}
+
+/// The joints that a new rig file starts with.
+fn first(kind: Kind, model: &Model, volume: &Volume) -> BTreeMap<String, Joint> {
+    match kind {
+        Kind::Biped => joints::guess(model, volume),
+        Kind::Creature => draft::draft(model, volume),
+    }
 }
 
 fn read(at: &Path, file: &RigFile) -> Result<(Model, Volume)> {

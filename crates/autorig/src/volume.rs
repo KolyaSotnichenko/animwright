@@ -75,6 +75,25 @@ impl Volume {
         self.cube(p).is_some_and(|c| self.solid[self.index(c)])
     }
 
+    /// How much of the body has its mirror image on the other side of its middle, from 0 to 1.
+    pub fn mirrors(&self, axis: usize) -> f32 {
+        let solid = || (0..self.solid.len()).filter(|i| self.solid[*i]).map(|i| self.at(i));
+        let sum: usize = solid().map(|c| c[axis]).sum();
+        let count = solid().count().max(1);
+        let twice = (2.0 * sum as f32 / count as f32).round() as usize;
+        let same = solid().filter(|c| {
+            let mut other = *c;
+            other[axis] = twice.wrapping_sub(c[axis]);
+            other[axis] < self.size[axis] && self.solid[self.index(other)]
+        });
+        same.count() as f32 / count as f32
+    }
+
+    /// From one corner of the space around the model to the opposite one.
+    pub fn diagonal(&self) -> f32 {
+        Vec3::from(self.size.map(|s| s as f32)).length() * self.cell
+    }
+
     /// Step in the flat array along each axis.
     pub fn strides(&self) -> [usize; 3] {
         [1, self.size[0], self.size[0] * self.size[1]]

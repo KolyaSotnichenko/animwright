@@ -2,7 +2,7 @@ use std::path::Path;
 
 use animwright_core::rig::Side;
 use animwright_core::{Bone, Character, Clip, check, solve};
-use animwright_view::{Renderer, View, Zoom, closeup, overview};
+use animwright_view::{Renderer, View, Zoom, closeup, overview, zoomed};
 
 #[test]
 fn the_knight_is_visible_and_moves() {
@@ -60,6 +60,19 @@ fn a_close_picture_shows_what_it_is_about() {
         let changed = draw(zoom, a).pixels().zip(draw(zoom, b).pixels()).filter(|(a, b)| a != b).count();
         assert!(changed > 400, "{zoom:?}: only {changed} pixels changed");
     }
+}
+
+#[test]
+fn a_hand_without_fingers_can_be_seen_too() {
+    let (_, rig) =
+        Character::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/knight/character.toml")).unwrap();
+    assert!(rig.details.hands.is_empty());
+    let clip = Clip::parse("name = \"still\"\nframes = 4\n[[key]]\nframe = 0\n[key.set]\nhips = [0, 0, 0]").unwrap();
+    let motion = solve(&clip, &rig);
+    let report = check(&clip, &rig, &motion);
+    let renderer = Renderer::new(&rig).unwrap();
+    let zoom = Zoom::named("hand_l").unwrap();
+    zoomed(&renderer, &clip, &motion, &report, None, View::Left, zoom, &[0]).unwrap();
 }
 
 #[test]

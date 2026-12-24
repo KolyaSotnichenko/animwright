@@ -57,7 +57,10 @@ pub fn joints(path: &Path, kind: Option<Kind>, guess: bool, sight: &Sight) -> Re
     }
     let missing = rig.missing();
     let _ = if rig.file.kind == Kind::Creature && marks.is_empty() {
-        write!(text, "no joints yet: read them off the rulers and write them in the rig file, then look again")
+        write!(
+            text,
+            "nothing sticks out of this body, so no joints were guessed: read them off the rulers and write them in the rig file, then look again"
+        )
     } else if !missing.is_empty() {
         write!(text, "not marked yet: {}", missing.join(", "))
     } else {
