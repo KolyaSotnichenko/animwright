@@ -101,6 +101,9 @@ foot_l_turn = [-14, 0]
 - **Run:** 14 to 18 frames, stride about 0.7 L to each side, whole body 15 to 30 degrees forward with the head turned back up, elbows bent (`reach` 0.7). Both feet are in the air for a moment before each contact, with the hips highest there; the heel of the leg behind comes up high (`foot_*_turn` pitch 70).
 - **Tired or wounded:** 32 to 44 frames, foot 0.2 to 0.25 L to each side, feet barely lifted, hips lower and 0.1 L or more to the standing side, spine bent and head hanging. The lean moves the arms and the weapon, so convert their directions.
 - **Sneaking:** hips 0.25 L lower, the toes touch first, no bounce.
+- **Which kind of loop:** a game usually wants the cycle on the spot, `in_place`, and moves and turns the character itself. That is also what "a walk in a loop" means. Make a real path only when the person asks for one.
+- **Along a path or a circle:** without `in_place`, `hips` and `foot_*` are places on the ground, so work them out with a short script, one step after another, and keep the script. A foot stands with one place and one yaw from contact to lift, also in a turn. The yaw of the hips, and of each foot when it lands, follows the path; it may grow past 360 degrees, and a loop closes when it ends a whole number of turns later. Lean 2 to 5 degrees into the curve. A key on every frame is fine when a script writes them.
+- **High heels:** a shoe with a heel stands on its ball and its heel as the model was made, and that is `foot_*_turn` pitch 0. Pitch the foot less at the contact than in a flat shoe, about -11, or the heel looks as if it stabbed the ground.
 
 ## Strike
 
@@ -125,7 +128,24 @@ foot_l_turn = [-14, 0]
 
 ## Jump
 
-Ready 0, crouch 6 (hips 0.3 L lower, arms back), takeoff 9 (legs straight, heels up, arms swinging up), top 13, contact 17 (legs nearly straight), landing 19 (deepest), ready 26. Raise `foot_*` with `hips`, and a little more, so that the knees bend at the top. The time in the air depends on the height: twice as high is 1.4 times as long.
+Ready 0, crouch 6 (hips 0.3 L lower, arms back), takeoff 9 (legs straight, heels up, arms swinging up), top 13, contact 17 (legs nearly straight), landing 19 (deepest), ready 26. Raise `foot_*` with `hips`, and a little more, so that the knees bend at the top.
+
+Arms make or break a jump: straight and level they look like a sleepwalker's. They pass the hips just before the takeoff with bent elbows (`reach` 0.75), the hands rise to the height of the shoulders or the face at the top, one higher than the other, then they open to the sides (`reach` 0.8) and come down with the landing, a little later than the body. Keep the elbows under the raised arms: `elbow_*` has to point away from where the arm goes. For a jump with the hands in front:
+
+```toml
+[[key]]
+frame = 13
+phase = "top"
+[key.set]
+arm_r = [-0.6, 0.65, 0.15]
+arm_l = [0.55, 0.6, 0.45]
+reach_r = 0.78
+reach_l = 0.84
+elbow_r = [0.5, -1, 0]         # the arm goes right and forward, so left and back
+elbow_l = [-0.5, -1, 0]
+```
+
+The time in the air depends on the height: twice as high is 1.4 times as long.
 
 ## Hit
 

@@ -283,7 +283,7 @@ fn welds(regions: &Regions, model: &Model, points: &[Vec3], weights: &[Weights])
     cut
 }
 
-fn strongest(all: impl Iterator<Item = (u16, f32)>) -> Weights {
+pub fn strongest(all: impl Iterator<Item = (u16, f32)>) -> Weights {
     // One more than there is room for.
     let mut best = [(0, 0.0); 5];
     for (bone, weight) in all {

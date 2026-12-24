@@ -7,6 +7,7 @@ use glam::{Mat3, Mat4, Vec3};
 
 use crate::file::{Facing, RigFile, Up};
 
+#[derive(Clone)]
 pub struct Model {
     pub parts: Vec<Surface>,
     /// Encoded PNG or JPEG files.
@@ -19,6 +20,7 @@ pub struct Model {
 }
 
 /// One primitive of one mesh node, placed in the world.
+#[derive(Clone)]
 pub struct Surface {
     pub node: usize,
     pub primitive: usize,

@@ -9,11 +9,13 @@ mod draw;
 mod file;
 mod joints;
 mod model;
+mod patch;
 mod pose;
 mod region;
 mod volume;
 mod write;
 
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
@@ -45,6 +47,8 @@ pub struct Bound {
     pub poses: Vec<TestPose>,
     /// Triangles that are left out, because they only stuck two parts together that now move apart.
     pub cut: Cut,
+    /// New skin where a part had grown onto the body and left a hole.
+    patch: Option<patch::Patch>,
     /// What the regions of the file became, and what is odd about them.
     pub regions: Vec<String>,
 }
@@ -232,9 +236,11 @@ impl AutoRig {
         region::soft_bones(&self.file, &self.model, &mut bones)?;
         let bind::Binding { weights, cut } =
             bind::bind(&self.file, &self.model, &self.volume, &bones, regions.as_ref(), progress)?;
-        let poses = pose::poses(&self.file, &self.model, &bones, &weights, &cut);
         let mut about = Vec::new();
+        let mut patch = None;
         if let Some(regions) = &regions {
+            let colors = Painter::new(&self.model)?.colors();
+            patch = patch::close(&self.model, regions, &weights, &cut, &colors)?;
             about = regions.describe(&self.file, self.model.height);
             about.extend(regions.notes.iter().map(|n| format!("? {n}")));
             let count = cut.iter().flatten().filter(|c| **c).count();
@@ -243,11 +249,29 @@ impl AutoRig {
                 about.push(format!("{count} triangles left out that only stuck parts together: {}", pairs.join(", ")));
             }
         }
-        Ok(Bound { bones, weights, poses, cut, regions: about })
+        if let Some(patch) = &patch {
+            about.push(format!("{} holes under such parts closed with new skin, \"{}\"", patch.holes, patch::NAME));
+        }
+        let mut bound = Bound { bones, weights, poses: Vec::new(), cut, regions: about, patch };
+        let (model, weights) = self.patched(&bound);
+        bound.poses = pose::poses(&self.file, &model, &bound.bones, &weights, &bound.cut);
+        Ok(bound)
+    }
+
+    /// The model and its weights together with the new skin.
+    fn patched<'a>(&'a self, bound: &'a Bound) -> (Cow<'a, Model>, Cow<'a, [Vec<Weights>]>) {
+        let Some(patch) = &bound.patch else {
+            return (Cow::Borrowed(&self.model), Cow::Borrowed(&bound.weights));
+        };
+        let mut model = self.model.clone();
+        model.parts.push(patch.surface.clone());
+        model.textures.push(patch.picture.clone());
+        let weights = bound.weights.iter().chain([&patch.weights]).cloned().collect();
+        (Cow::Owned(model), Cow::Owned(weights))
     }
 
     pub fn test_picture(&self, bound: &Bound) -> Result<RgbImage> {
-        Ok(Painter::new(&self.model)?.poses(&bound.poses, &bound.cut))
+        Ok(Painter::new(&self.patched(bound).0)?.poses(&bound.poses, &bound.cut))
     }
 
     /// Writes the model with its skeleton, and a character.toml when the folder has none.
@@ -257,7 +281,8 @@ impl AutoRig {
         if model == folder.join(&self.file.model) {
             bail!("output must not be the model itself, or the original would be lost");
         }
-        let bytes = write::glb(&self.file, &self.model, &bound.bones, &bound.weights, &bound.cut)?;
+        let bytes =
+            write::glb(&self.file, &self.model, &bound.bones, &bound.weights, &bound.cut, bound.patch.as_ref())?;
         std::fs::write(&model, bytes).with_context(|| format!("cannot write {}", model.display()))?;
         let character = folder.join("character.toml");
         let new_character = !character.exists();

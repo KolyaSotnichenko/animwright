@@ -51,6 +51,23 @@ pub struct Saved {
     pub data: PathBuf,
 }
 
+fn within(size: [u32; 2]) -> Result<()> {
+    if size.iter().any(|s| *s > LARGEST) {
+        bail!(
+            "the atlas would be {} by {} pixels, more than {LARGEST}: use smaller frames, fewer of them, or fewer directions",
+            size[0],
+            size[1]
+        );
+    }
+    Ok(())
+}
+
+/// Whether so many frames will fit, to know it before they are drawn, which takes long.
+pub(crate) fn fits(strips: usize, frames: usize, cell: u32) -> Result<()> {
+    let columns = (frames as u32).min(LARGEST / cell.max(1)).max(1);
+    within([columns * cell, strips as u32 * (frames as u32).div_ceil(columns) * cell])
+}
+
 impl Atlas {
     /// Last changes of all the frames together: the palette, and colour under the empty pixels.
     pub(crate) fn finish(mut self, colors: Option<usize>) -> Self {
@@ -79,13 +96,7 @@ impl Atlas {
             row += count.div_ceil(columns);
         }
         let size = [columns * self.cell[0], row * self.cell[1]];
-        if size.iter().any(|s| *s > LARGEST) {
-            bail!(
-                "the atlas would be {} by {} pixels, more than {LARGEST}: use smaller frames, fewer of them, or fewer directions",
-                size[0],
-                size[1]
-            );
-        }
+        within(size)?;
         Ok((places, size))
     }
 

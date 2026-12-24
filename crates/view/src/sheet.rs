@@ -1,6 +1,6 @@
 use animwright_core::check::{strike_path, strike_speeds};
 use animwright_core::vary::Variant;
-use animwright_core::{Clip, Motion, Report, Rig};
+use animwright_core::{Bone, Clip, Motion, Report, Rig};
 use image::{GenericImage, Rgb, RgbImage};
 use rayon::prelude::*;
 
@@ -134,6 +134,11 @@ pub fn zoomed(
     frames: &[usize],
 ) -> Result<RgbImage, String> {
     const LARGE: usize = COLUMNS / 2;
+    // A hand without fingers has no palm to look at, but it can still be in the wrong place.
+    let zoom = match zoom {
+        Zoom::Hand(s) if !renderer.rig.details.hands.iter().any(|h| h.side == s) => Zoom::Around(Bone::Hand(s)),
+        other => other,
+    };
     // The view of a row and the picture that moves with the part, if it does.
     let views = |second: bool| match (zoom, second) {
         (Zoom::Cloth, false) => View::Back,
@@ -300,7 +305,11 @@ fn key_moments(clip: &Clip, report: &Report) -> Vec<usize> {
     }
     let mut wanted: Vec<usize> =
         report.fastest.map(|f| f.0).filter(|_| clip.require.hit_frame.is_some()).into_iter().collect();
-    wanted.extend(clip.keys.iter().filter(|k| k.phase.is_some()).map(|k| k.frame.round() as usize));
+    let phases: Vec<usize> =
+        clip.keys.iter().filter(|k| k.phase.is_some()).map(|k| k.frame.round() as usize).filter(|f| *f > 0).collect();
+    // A long clip has more phases than there is room for, and its end matters as much as its beginning.
+    let room = (COLUMNS - chosen.len() - wanted.len()).min(phases.len());
+    wanted.extend((0..room).map(|i| phases[(2 * i + 1) * phases.len() / (2 * room)]));
     if !clip.looped {
         wanted.extend(clip.keys.iter().map(|k| k.frame.round() as usize));
     }
@@ -366,4 +375,22 @@ fn shorten(text: &str, letters: u32) -> String {
 
 fn place(sheet: &mut RgbImage, cell: &RgbImage, x: u32, y: u32) {
     sheet.copy_from(cell, x, y).expect("the sheet has room for every cell");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_long_walk_is_shown_to_its_end() {
+        let keys: String =
+            (0..16).map(|i| format!("[[key]]\nframe = {}\nphase = \"step\"\n[key.set]\n", i * 16)).collect();
+        let clip = Clip::parse(&format!("name = \"circle\"\nframes = 256\nloop = true\n{keys}")).unwrap();
+        let report =
+            Report { checks: vec![], fastest: None, contacts: vec![], knees: vec![], swings: vec![], sinks: vec![] };
+        let chosen = key_moments(&clip, &report);
+        assert_eq!(chosen.len(), COLUMNS);
+        assert!(chosen.windows(2).all(|w| w[1] - w[0] <= 48), "{chosen:?}");
+        assert!(256 - chosen[COLUMNS - 1] <= 48, "{chosen:?}");
+    }
 }
