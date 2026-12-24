@@ -1,4 +1,6 @@
-**New in 0.4.0:** your agent opens the app on the clip it has just made. The launch screen offers the character the agent worked on last, you can choose a whole project folder and the app finds the character in it, and a character in a temporary folder can be saved to Documents. The button for a new version now shows on the launch screen too.
+**New in 0.5.0:** your agent can rig a sculpted model that is one piece with its hair, sleeves and skirt. It marks the parts on pictures of the model, and Animwright gives them bones, shares out the skin and lets them swing with the motion. Raised arms no longer twist, two cloths that share skin no longer crash the app, and cloth on very large models loads much faster.
+
+Known limits: the skin of such models stretches in extreme poses (arms straight up, a deep squat), the marked parts cannot be edited in the window, and these models have not been tried in a game engine yet. Characters made with these new parts do not open in 0.4.0 or older.
 
 **Mac:** download `Animwright-Mac.dmg`, drag Animwright to Applications and open it. Apple has not checked this build, so macOS refuses the first time: open System Settings, Privacy & Security, and press "Open Anyway" at the bottom.
 
