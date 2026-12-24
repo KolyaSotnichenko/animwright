@@ -74,6 +74,20 @@ scenario('sprites are baked, do not overlap, and reads answer meanwhile', knight
   await window.until('the sprites', ready);
   assert.equal(await window.shown('#stage'), false);
 
+  // Notes which atlas could be saved under which choices, from here on.
+  await window.run(() => {
+    const side = document.querySelector('#side');
+    window.__offers = [];
+    const note = () => {
+      const save = [...side.querySelectorAll('button')].find((b) => b.innerText === 'Save PNG and JSON');
+      const atlas = side.querySelector('img.atlas')?.src;
+      if (!save || save.disabled || !atlas) return;
+      window.__offers.push([[...side.querySelectorAll('button[aria-pressed="true"]')].map((b) => b.innerText).join(', '), atlas]);
+    };
+    note();
+    new MutationObserver(note).observe(side, { childList: true });
+  });
+
   // The largest atlas that can be asked for takes the longest to bake.
   for (const [row, value] of [['Directions', '8'], ['Frame, pixels', '128'], ['Frames per clip', '12']]) {
     await window.until(`the choice ${value} of ${row}`, (label, text) => {
@@ -93,6 +107,8 @@ scenario('sprites are baked, do not overlap, and reads answer meanwhile', knight
   assert.ok(read.baking && read.still, `the read was answered while the sprites were baked (${JSON.stringify(read)})`);
   assert.ok(read.ms < 2000, `overview took ${Math.round(read.ms)} ms while sprites were baked`);
   await window.until('the large atlas', ready);
+  const stale = await window.run(() => window.__offers.filter(([choices, atlas]) => window.__offers.some((o) => o[1] === atlas && o[0] !== choices)).map(([choices]) => choices));
+  assert.deepEqual(stale, [], 'an atlas could be saved under choices that it was not made with');
   assert.match(readFileSync(join(folder, 'sprites.toml'), 'utf8'), /size = 128/);
 
   // Every direction has its own cell of three by three: nothing is painted on the lines between them.
