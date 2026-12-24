@@ -10,6 +10,7 @@ use crate::bind::{Cut, Weights, bone_of};
 use crate::file::RigFile;
 use crate::joints::Bone;
 use crate::model::Model;
+use crate::patch::{self, Patch};
 
 const FLOAT: u32 = 5126;
 const UNSIGNED_SHORT: u32 = 5123;
@@ -41,7 +42,14 @@ impl Output {
     }
 }
 
-pub fn glb(file: &RigFile, model: &Model, bones: &[Bone], weights: &[Vec<Weights>], cut: &Cut) -> Result<Vec<u8>> {
+pub fn glb(
+    file: &RigFile,
+    model: &Model,
+    bones: &[Bone],
+    weights: &[Vec<Weights>],
+    cut: &Cut,
+    patch: Option<&Patch>,
+) -> Result<Vec<u8>> {
     let (mut root, bin) = split(&model.bytes)?;
     let mut out = Output { bin: Vec::new(), views: Vec::new(), accessors: Vec::new() };
     let empty = Vec::new();
@@ -190,6 +198,13 @@ pub fn glb(file: &RigFile, model: &Model, bones: &[Bone], weights: &[Vec<Weights
             }
         }
     }
+    if let Some(patch) = patch {
+        let material = skin_material(&mut root, &mut out, &patch.picture);
+        let mesh = json!({"primitives": [primitive(&mut out, patch, material)]});
+        meshes.push(mesh);
+        top.push(nodes.len());
+        nodes.push(json!({"name": patch::NAME, "mesh": meshes.len() - 1, "skin": 0}));
+    }
     let inverse = out.floats(bones.iter().map(|b| Mat4::from_translation(-b.at).to_cols_array()), "MAT4");
     let joints: Vec<usize> = (0..bones.len()).collect();
     root["skins"] = json!([{"inverseBindMatrices": inverse, "joints": joints, "skeleton": 0}]);
@@ -206,6 +221,45 @@ pub fn glb(file: &RigFile, model: &Model, bones: &[Bone], weights: &[Vec<Weights
         root.remove("cameras");
     }
     join(&root, &out.bin)
+}
+
+/// Adds an entry to a list at the top of the file, and tells its place.
+fn add(root: &mut Value, list: &str, entry: Value) -> usize {
+    if !root[list].is_array() {
+        root[list] = json!([]);
+    }
+    let all = root[list].as_array_mut().expect("it was made just now");
+    all.push(entry);
+    all.len() - 1
+}
+
+fn skin_material(root: &mut Value, out: &mut Output, picture: &[u8]) -> usize {
+    let view = out.view(picture);
+    let image = add(root, "images", json!({"bufferView": view, "mimeType": "image/png"}));
+    let texture = add(root, "textures", json!({"source": image}));
+    let look = json!({"baseColorTexture": {"index": texture}, "metallicFactor": 0.0, "roughnessFactor": 0.7});
+    add(root, "materials", json!({"name": patch::NAME, "pbrMetallicRoughness": look}))
+}
+
+fn primitive(out: &mut Output, patch: &Patch, material: usize) -> Value {
+    let skin = &patch.surface;
+    let position = out.floats(skin.points.iter().map(|p| p.to_array()), "VEC3");
+    let (low, high) = crate::model::bounds(skin.points.iter());
+    out.accessors[position]["min"] = json!(low.to_array());
+    out.accessors[position]["max"] = json!(high.to_array());
+    let joints: Vec<u8> = patch.weights.iter().flatten().flat_map(|w| w.0.to_le_bytes()).collect();
+    let index: Vec<u8> = skin.triangles.iter().flatten().flat_map(|i| i.to_le_bytes()).collect();
+    json!({
+        "attributes": {
+            "POSITION": position,
+            "NORMAL": out.floats(skin.normals.iter().map(|n| n.to_array()), "VEC3"),
+            "TEXCOORD_0": out.floats(skin.uv.iter().copied(), "VEC2"),
+            "JOINTS_0": out.accessor(&joints, patch.weights.len(), UNSIGNED_SHORT, "VEC4"),
+            "WEIGHTS_0": out.floats(patch.weights.iter().map(|w| w.map(|w| w.1)), "VEC4"),
+        },
+        "indices": out.accessor(&index, index.len() / 4, UNSIGNED_INT, "SCALAR"),
+        "material": material,
+    })
 }
 
 fn split(bytes: &[u8]) -> Result<(Value, &[u8])> {

@@ -125,7 +125,24 @@ foot_l_turn = [-14, 0]
 
 ## Jump
 
-Ready 0, crouch 6 (hips 0.3 L lower, arms back), takeoff 9 (legs straight, heels up, arms swinging up), top 13, contact 17 (legs nearly straight), landing 19 (deepest), ready 26. Raise `foot_*` with `hips`, and a little more, so that the knees bend at the top. The time in the air depends on the height: twice as high is 1.4 times as long.
+Ready 0, crouch 6 (hips 0.3 L lower, arms back), takeoff 9 (legs straight, heels up, arms swinging up), top 13, contact 17 (legs nearly straight), landing 19 (deepest), ready 26. Raise `foot_*` with `hips`, and a little more, so that the knees bend at the top.
+
+Arms make or break a jump: straight and level they look like a sleepwalker's. They pass the hips just before the takeoff with bent elbows (`reach` 0.75), the hands rise to the height of the shoulders or the face at the top, one higher than the other, then they open to the sides (`reach` 0.8) and come down with the landing, a little later than the body. Keep the elbows under the raised arms: `elbow_*` has to point away from where the arm goes. For a jump with the hands in front:
+
+```toml
+[[key]]
+frame = 13
+phase = "top"
+[key.set]
+arm_r = [-0.6, 0.65, 0.15]
+arm_l = [0.55, 0.6, 0.45]
+reach_r = 0.78
+reach_l = 0.84
+elbow_r = [0.5, -1, 0]         # the arm goes right and forward, so left and back
+elbow_l = [-0.5, -1, 0]
+```
+
+The time in the air depends on the height: twice as high is 1.4 times as long.
 
 ## Hit
 

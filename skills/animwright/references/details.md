@@ -77,4 +77,17 @@ stiffness = 0.5
 air = 0.0
 ```
 
+**When the person wants it softer or firmer**, change `stiffness` of these parts in `character.toml`, nothing else. No new `bind` is needed, and every clip of the character changes with it, so check them all again.
+
+| They say | Flesh, from 0.5 | How far the tip swings |
+|---|---|---|
+| a little softer | 0.45 | a fifth more |
+| clearly softer, bouncier | 0.4 | half as much again |
+| a little firmer | 0.6 | a quarter less |
+| clearly firmer | 0.7 | two fifths less |
+
+- Start from the value that the file has now and go by the same steps. Change both sides alike, and only the part that they named: "the bust" is not the buttocks. Hair goes by steps of 0.1 as well.
+- Compare the swing that `check` prints before and after, and tell the person both. Below 0.35 flesh stops looking like a body; say so before you go there.
+- If only one clip should be softer, that is in the motion: let the hips drop faster or stop harder in it. The stiffness belongs to the character.
+
 The channel `wind` blows on it: `[left, forward, up]` in model units per second. With `in_place` the air of the walk is there already. Add wind only for weather, not to hold hair off the body.

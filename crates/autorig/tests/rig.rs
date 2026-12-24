@@ -385,6 +385,21 @@ fn a_part_that_has_grown_together_with_the_body_gets_its_own_bones() {
 
     let saved = rig.save(&bound).unwrap();
     let (_, new) = Character::load(&saved.character).unwrap();
+    // The statue has no hole, and both the back and the hair are closed again where they came apart. Only
+    // where the hair stays attached, at 90 percent, a slit is left between the two caps.
+    let place = |v: usize| (new.mesh.vertices[v].position / new.height * 1e4).round().as_i64vec3();
+    let mut sides = std::collections::HashMap::<_, i32>::new();
+    for t in &new.mesh.triangles {
+        let corners = t.vertices.map(place);
+        for (a, b) in [(0, 1), (1, 2), (2, 0)].map(|(a, b)| (corners[a], corners[b])) {
+            *sides.entry((a, b)).or_default() += 1;
+            *sides.entry((b, a)).or_default() -= 1;
+        }
+    }
+    let open: Vec<_> =
+        sides.iter().filter(|(at, count)| **count != 0 && at.0 != at.1 && at.0.z.min(at.1.z) < 8900).collect();
+    assert!(open.is_empty(), "{} sides of triangles are open, such as {:?}", open.len(), open[0]);
+    assert!(bound.regions.iter().any(|l| l.contains("closed with new skin")), "{:?}", bound.regions);
     assert!(new.bones.iter().any(|b| b.name == "hair_1_1") && new.bones.iter().any(|b| b.name == "belly_1_1"));
     assert_eq!(bound.bones.len(), 23 + 3 + 2);
     assert!(rig.picture(&Sight::default()).unwrap().regions.iter().any(|l| l.contains("hair") && l.contains("orange")));
