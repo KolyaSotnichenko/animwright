@@ -115,6 +115,7 @@ pub struct Shown<'a> {
     pub legend: &'a [String],
 }
 
+#[derive(Clone)]
 pub(crate) struct Frame {
     pub axes: [Vec3; 3],
     pub center: Vec3,
@@ -130,6 +131,28 @@ impl Frame {
             f64::from(self.axes[2].dot(p)),
         ]
     }
+}
+
+/// The whole body from some sides, or what the pose itself wants to show.
+fn frames(pose: &TestPose, sides: &[[Vec3; 3]]) -> Vec<Frame> {
+    if !pose.views.is_empty() {
+        return pose.views.iter().take(sides.len()).cloned().collect();
+    }
+    let (low, high) = bounds(pose.points.iter().flatten());
+    let size = (high - low).max_element() * 1.06;
+    sides.iter().map(|axes| Frame { axes: *axes, center: (low + high) / 2.0, size }).collect()
+}
+
+/// The triangles that a picture of a pose leaves out.
+fn left_out(pose: &TestPose, cut: &Cut) -> Cut {
+    if pose.hidden.is_empty() {
+        return cut.clone();
+    }
+    let both = |(p, hidden): (usize, &Vec<bool>)| {
+        let cut = |t: usize| cut.get(p).is_some_and(|c| c[t]);
+        hidden.iter().enumerate().map(|(t, hidden)| *hidden || cut(t)).collect()
+    };
+    pose.hidden.iter().enumerate().map(both).collect()
 }
 
 /// One picture among several: a square, of which only a band in the middle is kept.
@@ -383,40 +406,26 @@ impl<'a> Painter<'a> {
 
     /// One test pose from the front, from the side and from between them.
     pub fn pose(&self, pose: &TestPose, cut: &Cut, pixels: u32) -> Vec<RgbImage> {
+        let sides = [Side::Front.axes(), Side::Right.axes(), three_quarter()];
+        let cut = &left_out(pose, cut);
         let style = Style { cut, ..Style::default() };
-        let (low, high) = bounds(pose.points.iter().flatten());
-        let size = (high - low).max_element() * 1.06;
-        [Side::Front.axes(), Side::Right.axes(), three_quarter()]
-            .par_iter()
-            .map(|axes| {
-                self.solid(&pose.points, &Frame { axes: *axes, center: (low + high) / 2.0, size }, pixels, DARK, &style)
-            })
-            .collect()
+        let draw = |frame: &Frame| self.solid(&pose.points, frame, pixels, DARK, &style);
+        frames(pose, &sides).par_iter().map(draw).collect()
     }
 
-    /// Each test pose from the front, the side and the back.
+    /// Each test pose from the front, the side and the back, and hands from close by.
     pub fn poses(&self, poses: &[TestPose], cut: &Cut) -> RgbImage {
         const CELL: u32 = 380;
-        let style = Style { cut, ..Style::default() };
         let views = [Side::Front.axes(), Side::Right.axes(), Side::Back.axes(), three_quarter()];
         let label = 18;
         let width = GAP + views.len() as u32 * (CELL + GAP);
         let mut sheet = RgbImage::from_pixel(width, GAP + poses.len() as u32 * (CELL + label), Rgb(PAPER));
         for (row, pose) in poses.iter().enumerate() {
-            let (low, high) = bounds(pose.points.iter().flatten());
-            let size = (high - low).max_element() * 1.06;
-            let cells: Vec<RgbImage> = views
-                .par_iter()
-                .map(|axes| {
-                    self.solid(
-                        &pose.points,
-                        &Frame { axes: *axes, center: (low + high) / 2.0, size },
-                        CELL,
-                        LIGHT,
-                        &style,
-                    )
-                })
-                .collect();
+            let frames = frames(pose, &views);
+            let cut = &left_out(pose, cut);
+            let style = Style { cut, ..Style::default() };
+            let draw = |frame: &Frame| self.solid(&pose.points, frame, CELL, LIGHT, &style);
+            let cells: Vec<RgbImage> = frames.par_iter().map(draw).collect();
             let y = GAP + row as u32 * (CELL + label);
             let worst: Vec<String> = pose.torn.iter().take(4).map(|t| format!("{} x{:.1}", t.bone, t.worst)).collect();
             let state =

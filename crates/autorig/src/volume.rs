@@ -15,25 +15,31 @@ pub struct Volume {
     pub cell: f32,
     pub size: [usize; 3],
     pub solid: Vec<bool>,
+    /// The cubes whose middle is inside. Without the shell, close neighbours do not melt together,
+    /// but a thin or open part may be lost.
+    pub core: Vec<bool>,
 }
 
 impl Volume {
     pub fn new(model: &Model, skip: impl Fn(&str) -> bool) -> Self {
-        let parts: Vec<_> = model.parts.iter().filter(|p| !skip(&p.name)).collect();
+        Self::of(&model.parts.iter().filter(|p| !skip(&p.name)).collect::<Vec<_>>())
+    }
+
+    pub fn of(parts: &[&Surface]) -> Self {
         let (low, high) = bounds(parts.iter().flat_map(|p| &p.points));
         let cell = (high - low).max_element() / FINE;
-        let volume = Self::with(&parts, low, high, cell);
+        let volume = Self::with(parts, low, high, cell);
         let count = volume.solid.iter().filter(|s| **s).count();
         if count <= ENOUGH {
             return volume;
         }
-        Self::with(&parts, low, high, cell * (count as f32 / ENOUGH as f32).cbrt())
+        Self::with(parts, low, high, cell * (count as f32 / ENOUGH as f32).cbrt())
     }
 
     fn with(parts: &[&Surface], low: Vec3, high: Vec3, cell: f32) -> Self {
         let origin = low - Vec3::splat(cell * 2.0);
         let size = ((high - low) / cell).to_array().map(|v| v.ceil() as usize + 4);
-        let mut volume = Self { origin, cell, size, solid: Vec::new() };
+        let mut volume = Self { origin, cell, size, solid: Vec::new(), core: Vec::new() };
         let count = size[0] * size[1] * size[2];
         let mut shell = vec![false; count];
         let mut crossings = [vec![0i16; count], vec![0i16; count], vec![0i16; count]];
@@ -49,6 +55,7 @@ impl Volume {
         let outside = volume.outside(&shell);
         let votes = volume.votes(crossings);
         volume.solid = (0..count).map(|i| shell[i] || !outside[i] || votes[i] >= 2).collect();
+        volume.core = votes.iter().map(|v| *v >= 2).collect();
         volume
     }
 

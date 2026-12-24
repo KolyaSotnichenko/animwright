@@ -5,19 +5,39 @@ use std::collections::HashMap;
 use glam::{Quat, Vec3};
 
 use crate::bind::{Cut, Weights};
+use crate::draw::Frame;
 use crate::file::{Kind, RigFile};
+use crate::fingers::{self, DIGITS};
 use crate::joints::Bone;
 use crate::model::Model;
 
 /// An edge longer than this many times its length looks torn. Well bound people reach about 4 at the
 /// neck and in the armpits, where nobody sees it, and skin without soft borders between bones 5 to 18.
 const TORN: f32 = 5.0;
+/// Shorter edges than this stretch many times without anyone seeing it, in parts of the height.
+const GRAIN: f32 = 0.006;
+pub const FISTS: &str = "fists";
+/// Skin between two fingers may become as long as a finger. A hand that stretches more in a fist has
+/// something else taken for fingers.
+pub const RUINED: f32 = 13.0;
 
 pub struct TestPose {
     pub name: &'static str,
     /// Points of every surface in this pose, in the order of the model.
     pub points: Vec<Vec<Vec3>>,
     pub torn: Vec<Torn>,
+    /// Where to look at it from. Empty when the whole body matters.
+    pub(crate) views: Vec<Frame>,
+    /// Triangles that would stand in front of what the pose shows.
+    pub(crate) hidden: Cut,
+}
+
+impl TestPose {
+    /// How many times longer the worst edge of one hand became.
+    pub fn worst(&self, side: &str) -> f32 {
+        let of_hand = |t: &&Torn| fingers::is_finger(&t.bone, side) || t.bone == format!("hand_{side}");
+        self.torn.iter().filter(of_hand).map(|t| t.worst).fold(0.0, f32::max)
+    }
 }
 
 /// Stretched skin near one bone.
@@ -40,14 +60,92 @@ pub fn poses(file: &RigFile, model: &Model, bones: &[Bone], weights: &[Vec<Weigh
     if !swing.is_empty() {
         named.push(("swing", swing));
     }
-    named
+    let mut poses: Vec<TestPose> = named
         .into_iter()
         .map(|(name, turns)| {
-            let points = skin(model, bones, weights, &turns);
-            let torn = torn(model, bones, weights, &points, cut);
-            TestPose { name, points, torn }
+            let (points, _) = skin(model, bones, weights, &place(bones, &turns));
+            let torn = torn(model, bones, weights, &points, cut, GRAIN);
+            TestPose { name, points, torn, views: Vec::new(), hidden: Cut::new() }
         })
-        .collect()
+        .collect();
+    poses.extend(fists(model, bones, weights, cut));
+    poses
+}
+
+/// Both hands closed, seen from close by with the arms held out, away from the body.
+fn fists(model: &Model, bones: &[Bone], weights: &[Vec<Weights>], cut: &Cut) -> Option<TestPose> {
+    let index = |name: &str| bones.iter().position(|b| b.name == name);
+    let mut turns = Turns::new();
+    let mut hands = Vec::new();
+    for (side, sign) in [("l", 1.0f32), ("r", -1.0)] {
+        let of = |name: &str| index(&format!("{name}_{side}"));
+        let Some(((arm, elbow), hand)) = of("upperarm").zip(of("lowerarm")).zip(of("hand")) else { continue };
+        let fingers: Vec<[usize; 3]> = DIGITS
+            .iter()
+            .filter_map(|digit| {
+                let first = of(&format!("{digit}_01"))?;
+                Some([first, first + 1, first + 2])
+            })
+            .collect();
+        let long: Vec<&[usize; 3]> = fingers.iter().filter(|f| !bones[f[0]].name.starts_with("thumb")).collect();
+        let (Some(first), Some(last)) = (long.first(), long.last()) else { continue };
+        let thumb = fingers.iter().find(|f| bones[f[0]].name.starts_with("thumb"));
+        let at = |bone: usize| bones[bone].at;
+        let knuckles = long.iter().map(|f| at(f[0])).sum::<Vec3>() / long.len() as f32;
+        let ahead = (knuckles - at(hand)).normalize_or(Vec3::X * sign);
+        // From the index finger to the little one, or away from the thumb of a mitten.
+        let across = match thumb {
+            Some(thumb) if first[0] == last[0] => at(first[0]) - at(thumb[0]),
+            _ => at(last[0]) - at(first[0]),
+        };
+        let across = (across - ahead * across.dot(ahead)).normalize_or(Vec3::NEG_Z);
+        let palm = ahead.cross(across) * -sign;
+        for finger in &fingers {
+            let is_thumb = thumb == Some(finger);
+            let way = (at(finger[2]) - at(finger[0])).normalize_or(ahead);
+            let to = if is_thumb { palm + across } else { palm };
+            let hinge = way.cross(to).normalize_or(across);
+            let bend: [f32; 3] = if is_thumb { [15.0, 40.0, 50.0] } else { [75.0, 90.0, 55.0] };
+            for (bone, bend) in finger.iter().zip(bend) {
+                turns.insert(*bone, Quat::from_axis_angle(hinge, bend.to_radians()));
+            }
+        }
+        let out = (at(elbow) - at(arm)).normalize_or(Vec3::X * sign);
+        turns.insert(arm, Quat::from_rotation_arc(out, Vec3::X * sign));
+        hands.push((hand, knuckles - at(hand), ahead, across, palm));
+    }
+    if hands.is_empty() {
+        return None;
+    }
+    let placed = place(bones, &turns);
+    let (points, sunk) = skin(model, bones, weights, &placed);
+    let mut torn = torn(model, bones, weights, &points, cut, GRAIN / 4.0);
+    torn.retain(|t| DIGITS.iter().any(|d| t.bone.starts_with(&format!("{d}_0"))) || t.bone.starts_with("hand_"));
+    let views = hands.iter().flat_map(|(hand, middle, ahead, across, palm)| {
+        let (at, turn) = placed[*hand];
+        let center = at + turn * *middle - Vec3::Y * sunk;
+        let size = middle.length() * 3.6;
+        // Into the palm, and from the side of the thumb.
+        [[*across, *ahead, across.cross(*ahead)], [*palm, *ahead, palm.cross(*ahead)]].map(|axes| {
+            let axes = axes.map(|a| turn * a);
+            let toward = if axes[2].dot(turn * (*palm - *across)) < 0.0 { -1.0 } else { 1.0 };
+            Frame { axes: [axes[0] * toward, axes[1], axes[2] * toward], center, size }
+        })
+    });
+    let views = views.collect();
+    // Sleeves and everything else that is not the arm would hide the hand.
+    let arm = |w: &Weights| {
+        let name = &bones[w[0].0 as usize].name;
+        name.starts_with("hand_")
+            || name.starts_with("lowerarm_")
+            || ["l", "r"].iter().any(|side| fingers::is_finger(name, side))
+    };
+    let hidden =
+        model.parts.iter().zip(weights).map(|(part, weights)| {
+            part.triangles.iter().map(|t| !t.iter().all(|i| arm(&weights[*i as usize]))).collect()
+        });
+    let hidden = hidden.collect();
+    Some(TestPose { name: FISTS, points, torn, views, hidden })
 }
 
 fn pitch(degrees: f32) -> Quat {
@@ -126,7 +224,8 @@ fn swing(file: &RigFile, bones: &[Bone]) -> Turns {
     bones.iter().enumerate().filter_map(turns).collect()
 }
 
-fn skin(model: &Model, bones: &[Bone], weights: &[Vec<Weights>], turns: &Turns) -> Vec<Vec<Vec3>> {
+/// Where every bone is and how it is turned.
+fn place(bones: &[Bone], turns: &Turns) -> Vec<(Vec3, Quat)> {
     let mut placed: Vec<(Vec3, Quat)> = Vec::new();
     for (i, bone) in bones.iter().enumerate() {
         let own = turns.get(&i).copied().unwrap_or(Quat::IDENTITY);
@@ -136,6 +235,11 @@ fn skin(model: &Model, bones: &[Bone], weights: &[Vec<Weights>], turns: &Turns) 
             None => (bone.at, own),
         });
     }
+    placed
+}
+
+/// The skin in a pose, standing on the ground, and how far it was above it.
+fn skin(model: &Model, bones: &[Bone], weights: &[Vec<Weights>], placed: &[(Vec3, Quat)]) -> (Vec<Vec<Vec3>>, f32) {
     let mut points: Vec<Vec<Vec3>> = model
         .parts
         .iter()
@@ -151,18 +255,24 @@ fn skin(model: &Model, bones: &[Bone], weights: &[Vec<Weights>], turns: &Turns) 
         .collect();
     let low = points.iter().flatten().map(|p: &Vec3| p.y).fold(f32::INFINITY, f32::min);
     points.iter_mut().flatten().for_each(|p| p.y -= low);
-    points
+    (points, low)
 }
 
-fn torn(model: &Model, bones: &[Bone], weights: &[Vec<Weights>], points: &[Vec<Vec3>], cut: &Cut) -> Vec<Torn> {
+fn torn(
+    model: &Model,
+    bones: &[Bone],
+    weights: &[Vec<Weights>],
+    points: &[Vec<Vec3>],
+    cut: &Cut,
+    grain: f32,
+) -> Vec<Torn> {
     let mut found: HashMap<u16, (usize, f32)> = HashMap::new();
     for (p, ((part, weights), moved)) in model.parts.iter().zip(weights).zip(points).enumerate() {
         let left_out = |t: &usize| cut.get(p).is_some_and(|c| c[*t]);
         for (_, t) in part.triangles.iter().enumerate().filter(|(i, _)| !left_out(i)) {
             for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
                 let (a, b) = (a as usize, b as usize);
-                // Very short edges stretch many times without anyone seeing it.
-                let before = part.points[a].distance(part.points[b]).max(model.height * 0.006);
+                let before = part.points[a].distance(part.points[b]).max(model.height * grain);
                 let ratio = moved[a].distance(moved[b]) / before;
                 if ratio > TORN {
                     let entry = found.entry(weights[a][0].0).or_default();
@@ -209,5 +319,39 @@ mod tests {
             .collect();
         let hard = poses(&rig.file, &rig.model, &bound.bones, &hard, &Cut::new());
         assert_eq!((torn(&bound.poses), torn(&hard) > 5), (0, true));
+    }
+
+    #[test]
+    fn a_hand_whose_fingers_tear_moves_as_a_whole() {
+        let folder = tempfile::tempdir().unwrap();
+        let model = folder.path().join("human.glb");
+        std::fs::copy(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/human/human.glb"), &model).unwrap();
+        let mut file = RigFile::new(&model).unwrap();
+        file.replace_skeleton = true;
+        file.hide = vec!["Sword".into()];
+        let path = RigFile::beside(&model);
+        file.save(&path).unwrap();
+        let mut rig = AutoRig::open(&path, Kind::Biped).unwrap();
+        rig.guess().unwrap();
+        let mut bound = rig.bind(&|_| ()).unwrap();
+        let count = |bones: &[Bone], side: &str| bones.iter().filter(|b| fingers::is_finger(&b.name, side)).count();
+        assert_eq!((count(&bound.bones, "l"), count(&bound.bones, "r")), (15, 15));
+        // The tips of the left hand stay with the palm while the rest of the fingers closes.
+        let at = |name: &str| bound.bones.iter().position(|b| b.name == name).unwrap() as u16;
+        let (palm, tips) = (at("hand_l"), DIGITS[1..5].iter().map(|d| at(&format!("{d}_03_l"))).collect::<Vec<_>>());
+        for weights in bound.weights.iter_mut().flatten().filter(|w| tips.contains(&w[0].0)) {
+            *weights = [(palm, 1.0), (0, 0.0), (0, 0.0), (0, 0.0)];
+        }
+        let (model, weights) = rig.patched(&bound);
+        let poses = self::poses(&rig.file, &model, &bound.bones, &weights, &bound.cut);
+        bound.poses = poses;
+
+        // Whoever wrote the fingers has seen them.
+        rig.keep_whole(&mut bound, &[true, false]);
+        assert_eq!((count(&bound.bones, "l"), count(&bound.bones, "r")), (15, 15));
+        rig.keep_whole(&mut bound, &[false, false]);
+        assert_eq!((count(&bound.bones, "l"), count(&bound.bones, "r")), (0, 15));
+        assert!(bound.regions.iter().any(|r| r.contains("found on hand_l tore the skin")), "{:?}", bound.regions);
+        assert!(bound.poses.iter().all(|p| p.torn.is_empty()));
     }
 }

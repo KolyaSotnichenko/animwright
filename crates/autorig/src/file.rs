@@ -187,6 +187,10 @@ pub struct RigFile {
     pub rigid: BTreeMap<String, String>,
     #[serde(default)]
     pub joints: BTreeMap<String, Joint>,
+    /// Fingers that are not right as they were found: knuckle, two bends and tip, each `[left, forward, up]`.
+    /// An empty list leaves the finger out, and `hand_l = []` all that were found on that hand.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub fingers: BTreeMap<String, Vec<[f64; 3]>>,
     #[serde(default, rename = "part", skip_serializing_if = "Vec::is_empty")]
     pub parts: Vec<Part>,
     #[serde(default, rename = "region", skip_serializing_if = "Vec::is_empty")]
@@ -217,6 +221,12 @@ impl RigFile {
         for (name, value) in numbers {
             if !value.is_finite() || value.abs() > 1000.0 {
                 bail!("joint {name} is far outside the model: {value} percent of its height");
+            }
+        }
+        let places = file.fingers.iter().flat_map(|(n, at)| at.iter().flatten().map(move |v| (n, *v)));
+        for (name, value) in places {
+            if !value.is_finite() || value.abs() > 1000.0 {
+                bail!("finger {name} is far outside the model: {value} percent of its height");
             }
         }
         if file.height.is_some_and(|h| !h.is_finite() || h <= 0.0) {

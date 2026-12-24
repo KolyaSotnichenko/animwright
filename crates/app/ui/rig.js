@@ -7,8 +7,8 @@ import { t } from './language.js';
 const { invoke } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
 
-const POSES = { squat: t('Squat'), 'arms up': t('Arms up'), turn: t('Turn') };
-const BONES = { pelvis: t('pelvis'), spine: t('spine'), neck: t('neck'), head: t('head'), clavicle: t('collarbone'), upperarm: t('shoulder'), lowerarm: t('elbow'), hand: t('hand'), thigh: t('thigh'), calf: t('knee'), foot: t('foot'), ball: t('toes') };
+const POSES = { squat: t('Squat'), 'arms up': t('Arms up'), turn: t('Turn'), fists: t('Fists') };
+const BONES = { pelvis: t('pelvis'), spine: t('spine'), neck: t('neck'), head: t('head'), clavicle: t('collarbone'), upperarm: t('shoulder'), lowerarm: t('elbow'), hand: t('hand'), thigh: t('thigh'), calf: t('knee'), foot: t('foot'), ball: t('toes'), thumb: t('thumb'), index: t('index finger'), middle: t('middle finger'), ring: t('ring finger'), pinky: t('little finger'), fingers: t('fingers') };
 const STEP = 0.5; // percent of the height that an arrow key moves a joint by
 /** The two pictures, and which numbers of a place they show across and up. */
 const VIEWS = [['front', 0, t('from the front')], ['side', 1, t('from the side')]];
