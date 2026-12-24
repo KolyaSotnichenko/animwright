@@ -44,7 +44,8 @@ pub fn joints(path: &Path, kind: Option<Kind>, guess: bool, sight: &Sight) -> Re
     }
     let mut text = format!("{}\n", rig.path.display());
     let marks = rig.marks()?;
-    for (index, mark) in marks.iter().enumerate() {
+    // Someone who looks at the bare model does not ask about its joints.
+    for (index, mark) in marks.iter().enumerate().filter(|_| !sight.plain) {
         let _ = writeln!(text, "{}", describe(&rig.model, index, mark));
     }
     for note in rig.notes()? {

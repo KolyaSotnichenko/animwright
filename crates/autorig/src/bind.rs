@@ -291,8 +291,10 @@ fn strongest(all: impl Iterator<Item = (u16, f32)>) -> Weights {
             best.sort_by(|a, b| b.1.total_cmp(&a.1));
         }
     }
+    // What is too weak to matter fades out, because a sudden end would be a step in the skin.
     let floor = best[0].1 * 0.03;
-    best.iter_mut().filter(|w| w.1 < floor).for_each(|w| *w = (0, 0.0));
+    let kept = |w: f32| w * ((w - floor) / floor.max(1e-9)).clamp(0.0, 1.0);
+    best.iter_mut().for_each(|w| *w = if w.1 > floor { (w.0, kept(w.1)) } else { (0, 0.0) });
     let sum: f32 = best.iter().map(|w| w.1).sum();
     best.iter_mut().for_each(|w| w.1 /= sum.max(1e-9));
     if sum <= 0.0 {
@@ -503,4 +505,17 @@ fn one(bone: u16) -> Weights {
 pub fn bone_of(file: &RigFile, bones: &[Bone], joint: &str) -> Option<usize> {
     let name = crate::joints::result_name(file, joint);
     bones.iter().position(|b| b.name == name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_weak_bone_fades_out() {
+        let weak =
+            |w: f32| strongest([(0, 1.0 - w), (1, w)].into_iter()).iter().find(|b| b.0 == 1).map_or(0.0, |b| b.1);
+        let weights: Vec<f32> = (0..100).map(|i| weak(i as f32 * 0.001)).collect();
+        assert!(weights.windows(2).all(|w| (w[1] - w[0]).abs() < 0.005), "{weights:?}");
+    }
 }

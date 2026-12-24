@@ -99,6 +99,7 @@ impl Regions {
         let mut notes = Vec::new();
         let mut eye = Eye::new(model);
         let mut seeds: Vec<(usize, u8)> = Vec::new();
+        let mut slips: Vec<(f32, String)> = Vec::new();
         for (r, region) in file.regions.iter().enumerate() {
             for stroke in &region.paint {
                 let (hits, slip) = eye.see(stroke)?;
@@ -106,18 +107,27 @@ impl Regions {
                 let who = format!("{}: the stroke from the {} at {start:?}", region.name, name(stroke.from));
                 if hits.is_empty() {
                     notes.push(format!("{who} misses the model"));
-                } else if let Some(slip) = slip {
+                } else if let Some((slip, painted)) = slip {
                     let [left, forward, up] = model.percent(eye.points[slip]).map(f64::round);
-                    notes.push(format!(
-                        "{who} is mostly over something nearer or farther than where it starts, \
-                         such as at left {left} forward {forward} up {up}. Only what lies level with its start is painted"
-                    ));
+                    let share = painted * 100.0;
+                    let text = format!("{who} paints {share:.0}%, passes over left {left} forward {forward} up {up}");
+                    slips.push((painted, text));
                 }
                 seeds.extend(hits.into_iter().map(|p| (p, r as u8)));
             }
             if !seeds.iter().any(|s| s.1 == r as u8) {
                 bail!("region {}: none of its strokes touches the model", region.name);
             }
+        }
+        if !slips.is_empty() {
+            // The one that paints least most likely starts on the wrong part.
+            slips.sort_by(|a, b| a.0.total_cmp(&b.0));
+            notes.push(
+                "these strokes paint less than half of their length, because the rest lies nearer or farther than \
+                 their start. That is fine for strands of hair, and wrong when the start is on another part:"
+                    .into(),
+            );
+            notes.extend(slips.into_iter().map(|s| s.1));
         }
         let skin = Skin::new(model);
         let mut of_point = grow(model, &skin, &painter.colors(), &seeds);
@@ -431,7 +441,7 @@ impl<'a> Eye<'a> {
     /// The points of the skin under a stroke. It stays on the layer where it starts: where something else
     /// comes in front, or the part ends and one behind it shows, nothing is painted. Also returns a point
     /// that was passed over, if most were.
-    fn see(&mut self, stroke: &Stroke) -> Result<(Vec<usize>, Option<usize>)> {
+    fn see(&mut self, stroke: &Stroke) -> Result<(Vec<usize>, Option<Slip>)> {
         check_stroke(stroke)?;
         let frame = self.frame(stroke.from);
         let key = (stroke.from, stroke.cut.map_or(u64::MAX, f64::to_bits));
@@ -474,7 +484,8 @@ impl<'a> Eye<'a> {
         if out.is_empty() {
             out.extend(nearest.map(|n| n.1));
         }
-        let slip = passed.get(passed.len() / 2).filter(|_| passed.len() > out.len()).copied();
+        let painted = out.len() as f32 / (out.len() + passed.len()).max(1) as f32;
+        let slip = passed.get(passed.len() / 2).filter(|_| painted < 0.5).map(|p| (*p, painted));
         Ok((out, slip))
     }
 
@@ -498,6 +509,9 @@ impl<'a> Eye<'a> {
         seen
     }
 }
+
+/// A point that a stroke passes over without painting it, and the share of the stroke that does paint.
+type Slip = (usize, f32);
 
 /// A queue that gives the shortest way first.
 type Queue<T> = BinaryHeap<Reverse<(Way, T)>>;

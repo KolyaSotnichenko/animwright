@@ -411,9 +411,8 @@ fn a_limb_that_touches_the_body_is_joined_only_at_its_root() {
         }
     }
     for (part, cut) in rig.model.parts.iter().zip(&bound.cut) {
-        for (t, _) in part.triangles.iter().zip(cut).filter(|(_, cut)| **cut) {
-            panic!("torn at {:?}", rig.model.percent(part.points[t[0] as usize]));
-        }
+        let torn = part.triangles.iter().zip(cut).find(|(_, cut)| **cut).map(|(t, _)| part.points[t[0] as usize]);
+        assert!(torn.is_none(), "torn at {:?}", torn.map(|p| rig.model.percent(p)));
     }
 }
 

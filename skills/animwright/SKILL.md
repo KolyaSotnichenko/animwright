@@ -108,11 +108,11 @@ Vectors are `[left, forward, up]`, so the character's right is negative. Turns a
 
 | Channel | Meaning |
 | --- | --- |
-| `hips` | Offset from standing height, in model units. Lower the hips to bend the knees |
+| `hips` | Offset from their place in the model, in model units. Lower the hips to bend the knees. `rig` tells the height at which the legs are straight, `check` how far the knees bend |
 | `hips_turn`, `spine`, `chest`, `head` | Turn relative to the part below. They add up, so turn the head back when the chest turns |
 | `arm_r`, `arm_l` | Direction from shoulder to wrist, relative to the chest |
 | `reach_r`, `reach_l` | Arm extension, 1 is straight |
-| `elbow_r`, `elbow_l` | Where the elbow points while the arm hangs |
+| `elbow_r`, `elbow_l` | Where the elbow points while the arm hangs; it turns with the arm. `rig` prints the arms as the model was made |
 | `weapon` | Direction of the weapon, relative to the chest |
 | `hand_l` | Turn of the left hand relative to the forearm |
 | `foot_r`, `foot_l` | Offset of the foot from its rest place on the ground, not from the hips |
