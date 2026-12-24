@@ -37,6 +37,7 @@ pub struct Surface {
 
 impl Model {
     pub fn read(bytes: Vec<u8>, file: &RigFile) -> Result<Self> {
+        let bytes = animwright_core::material::readable(&bytes)?.unwrap_or(bytes);
         let gltf::Gltf { document, blob } = gltf::Gltf::from_slice(&bytes).context("cannot read the model")?;
         let blob = blob.context("the model must be a single .glb file")?;
         let data = |buffer: gltf::Buffer| match buffer.source() {

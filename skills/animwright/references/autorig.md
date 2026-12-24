@@ -2,7 +2,7 @@
 
 1. Call `joints` with the GLB. It writes `<model>.rig.toml` and shows the model from the front and the side with rulers in percent of its height. A two-legged model gets guessed joints. For any other body pass `kind = "creature"` and mark them yourself.
 2. **Check the direction first.** In the side view the model must look to the right. If it does not, set `facing` to the axis along which it looks (`"+z"`, `"-z"`, `"+x"`, `"-x"`), or `up = "z"` if it lies down, and call `joints` with `guess`.
-3. Compare every joint with the picture, first those with a `?`. A joint sits where the limb bends, in the middle of its thickness: `upper_arm` is the shoulder, `lower_arm` the elbow, `hand` the wrist, `upper_leg` the hip socket, `lower_leg` the knee, `foot` the ankle, `toes` the ball of the foot, `head` where the skull meets the neck. Armour, hair, wide clothes and any pose but arms held away from the body mislead the guess: then ignore it and read all joints off the rulers yourself. Use `near` for a close look at one joint.
+3. Compare every joint with the picture, first those with a `?`. The joints of a two-legged model are `hips`, `chest`, `head` and, with `_l` and `_r`, those of the limbs; `bind` adds a spine between hips and chest by itself, and fingers stay as they are. A joint sits where the limb bends, in the middle of its thickness: `upper_arm` is the shoulder, `lower_arm` the elbow, `hand` the wrist, `upper_leg` the hip socket, `lower_leg` the knee, `foot` the ankle, `toes` the ball of the foot, `head` where the skull meets the neck. Armour, hair, wide clothes and any pose but arms held away from the body mislead the guess: then ignore it and read all joints off the rulers yourself. Use `near` for a close look at one joint.
 4. Edit the file and call `joints` again until nothing is off. Leave out `forward` to put a joint in the middle of the body. Leave out the `_r` joint when it mirrors the `_l` one.
 5. Is it one piece with its hair, sleeves or skirt, or do limbs touch the body? Then mark regions before binding, see below. Models made from a picture or for printing usually need this.
 6. Call `bind`. Look at each test pose: does the elbow bend at the elbow, does the armpit or the hip collapse, does a hard part bend? Skin stretched near a bone usually means that this joint or its neighbour is off. Move it and bind again.
@@ -97,7 +97,7 @@ paint = [{ from = "front", at = [[-15, 70], [-20, 58]] }]
 on = ["upper_arm_r", "lower_arm_r", "hand_r"]
 root = { from = "front", at = [[-9, 84], [-9, 74]] }      # joined to the body here, elsewhere it only touches it
 
-[[soft]]                          # flesh without a border: a bust, a belly
+[[soft]]                          # flesh without a border: a bust, buttocks, a belly
 name = "belly"
 on = "hips"
 left = 0
@@ -109,11 +109,13 @@ size = [9, 7, 8]                  # how far it reaches to the left, forward and 
 - A stroke can have `cut` too, to paint what is hidden from that side.
 - A sleeve hangs `on` the forearm first and the upper arm second. If only the forearm holds it, its upper end tears away at the elbow.
 - Wide parts need a chain for about every third of their width, hair one for each thick strand, a ribbon one. A loose lock far from the rest is a region of its own.
+- After binding, set `off_body = true` in character.toml for long hair that hangs beside the back, see the topic details.
 - `bind` writes a `[[cloth]]` with `grown = true` for every chain and soft place into a new character.toml. It never changes one that exists, but tells you what differs. Tune `stiffness` and `air` there while you look at a clip, no new `bind` is needed.
 - Before you hand over a model in one piece, make a clip and `look` at it with `zoom` on `chest`, `hips` and both `upper_arm`, also with `side = "back"`: small tears do not show in whole pictures, although every check passes.
 - A part that is fused with another often loses its hidden inside to it. Compare a coloured and a `plain` picture with the same `cut`, and paint the inside with strokes that have that `cut`.
 - A `[[soft]]` place fades out towards its `size`, so make it reach well past the shape. Two beside each other, as for a bust, should overlap. If a crease stays between them, use one wide place for both.
 - Triangles between parts that only touched are left out. `bind` tells between which parts. A few hundred in a dense model are normal; many between parts that should hang together mean that one of them took something from the other. A visible hole means that a border runs through the middle of a part.
 - Skin that shows through a skirt or a coat in motion: let it follow the body more with a lower `loose`, such as 0.25, and bind again.
-- Draw one chain for each fold or strand and none on top of another.
+- Draw one chain for each fold or strand and none on top of another. A ponytail that moves as one needs a single chain along its middle, drawn from `back`, with 7 or 8 bones when it is long.
+- Where hair lay on the back or the skull, the model often has no skin under it. `bind` does not close such a hole and does not report it: lift the hair in a clip, look from `back`, and tell the person if it shows.
 - The model keeps its pose as rest pose, but a clip does not: arms that it leaves out hang down, and a sleeve sculpted on a raised arm then stands out like a board. `rig` prints the `arm_*`, `reach_*` and `elbow_*` that keep each arm as it was made; start from those. It also prints the `foot_*` that bring the feet under the body, and how high the hips can then go: a model sculpted with its legs apart rests lower than it stands, so measure `hips` in a walk from that height, not from 0. If it also names a roll, the model was made with its weight on one leg: add that roll in every key.

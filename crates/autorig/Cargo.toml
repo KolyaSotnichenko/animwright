@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+animwright-core = { path = "../core" }
 animwright-view = { path = "../view" }
 glam.workspace = true
 gltf.workspace = true
@@ -16,5 +17,4 @@ serde_json.workspace = true
 toml.workspace = true
 
 [dev-dependencies]
-animwright-core = { path = "../core" }
 tempfile = "3"

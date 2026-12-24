@@ -13,6 +13,7 @@ pub mod clip;
 pub mod creature;
 pub mod detail;
 pub mod export;
+pub mod material;
 pub mod math;
 pub mod object;
 pub mod own;

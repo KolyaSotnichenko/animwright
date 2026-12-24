@@ -36,6 +36,9 @@ pub struct Made {
     /// lie on what it grows out of, and its shape at rest already hangs under its own weight.
     #[serde(default)]
     pub grown: bool,
+    /// Keeps a `grown` part from sinking into the body it hangs beside, such as long hair on a back.
+    #[serde(default)]
+    pub off_body: bool,
     /// How many chains and how many bones in each, for `mesh`.
     pub columns: Option<usize>,
     pub rows: Option<usize>,
@@ -55,6 +58,11 @@ pub struct Cloth {
     stiffness: f64,
     air: f64,
     grown: bool,
+    /// Whether it is stopped by the body. What has grown there may be let through it.
+    solid: bool,
+    /// What each `grown` chain hangs beside, and how far the part reaches from each point towards it.
+    walls: Vec<Vec<Wall>>,
+    thick: Vec<f64>,
     links: Vec<Link>,
     /// Vertices of the cloth to measure, with what they were from the skin at rest.
     skin: Vec<(usize, f64)>,
@@ -86,6 +94,15 @@ struct Part {
     skin: Vec<(DVec3, DVec3)>,
 }
 
+/// The side of the skin of one bone that a `grown` chain hangs beside, as heights over a plane. It
+/// has no inside, so a lock of hair that gets behind it always comes back to its own side.
+#[derive(Debug, Clone)]
+struct Wall {
+    bone: Bone,
+    way: DVec3,
+    skin: Vec<DVec3>,
+}
+
 /// A point of the body that has come out through a triangle of the cloth.
 struct Poke {
     /// Which part of the body, and which of its points.
@@ -111,9 +128,17 @@ const RUB: f64 = 0.15;
 
 /// Steps in one frame of the clip: more when the body moves fast, so that it never jumps through.
 const STEPS: Range<usize> = 8..32;
+/// Distance that cloth keeps from the skin, in parts of the scale of the body.
+const MARGIN: f64 = 0.02;
 /// Chains longer than this swing slower, in parts of the height.
 const LONG: f64 = 0.25;
 const ROUNDS: usize = 6;
+/// Chains with fewer bones than this are too short to get into the body.
+const HANGS: usize = 4;
+/// A soft place is a single chain with fewer bones than this.
+const LIMB: usize = 3;
+/// How far flesh moves before it resists twice as much, in parts of the length of its bones.
+const GIVES: f64 = 0.07;
 
 pub(crate) fn find(
     joints: &Joints,
@@ -162,10 +187,18 @@ pub(crate) fn build(rig: &mut Rig, made: &Made, chains: Option<&Vec<Vec<Bone>>>,
     if made.grown && made.mesh.is_some() {
         return Err(Error::Invalid(format!("cloth \"{}\": grown is for a part that has bones", made.name)));
     }
+    if made.off_body && !made.grown {
+        return Err(Error::Invalid(format!(
+            "cloth \"{}\": off_body is for a part with grown = true, any other cloth always stays off the body",
+            made.name
+        )));
+    }
     let stiffness = made.stiffness.unwrap_or(0.3).clamp(0.0, 1.0);
     let own: Vec<Bone> = chains.iter().flatten().copied().collect();
-    let body = if made.grown { Vec::new() } else { body(rig, &own, later, range.as_ref()) };
-    let margin = 0.02 * rig.scale;
+    // Flesh is part of the body, and a short stub cannot get anywhere.
+    let hangs = !made.grown || made.off_body || chains.iter().any(|c| c.len() >= HANGS);
+    let body = if hangs { body(rig, &own, later, range.as_ref(), made.grown) } else { Vec::new() };
+    let margin = MARGIN * rig.scale;
     let mut cloth = Cloth {
         name: made.name.clone(),
         links: links(&points, closed, stiffness),
@@ -176,16 +209,24 @@ pub(crate) fn build(rig: &mut Rig, made: &Made, chains: Option<&Vec<Vec<Bone>>>,
         stiffness,
         air: made.air.unwrap_or(0.35).clamp(0.0, 1.0),
         grown: made.grown,
+        solid: !made.grown || made.off_body,
+        walls: Vec::new(),
+        thick: Vec::new(),
         skin: Vec::new(),
         faces: Vec::new(),
         body,
         margin,
     };
+    let still = at_rest(rig);
     if made.grown {
+        let beside = |line: &Vec<DVec3>| cloth.body.iter().filter_map(|p| wall(p, line, rig.scale)).collect();
+        cloth.walls = cloth.points.iter().map(beside).collect();
+        cloth.body.clear();
+        if made.off_body {
+            cloth.thick = cloth.thickness(rig, &still);
+        }
         return Ok(cloth);
     }
-    let still: HashMap<Bone, Placed> =
-        rig.joints.iter().map(|(b, p)| (*b, Placed { position: *p, turn: DMat3::IDENTITY, size: 1.0 })).collect();
     let belongs =
         |v: &crate::rig::Vertex| v.weights.iter().filter(|(b, _)| own.contains(b)).map(|(_, w)| w).sum::<f64>() > 0.6;
     let all: Vec<usize> = (0..rig.mesh.vertices.len()).filter(|i| belongs(&rig.mesh.vertices[*i])).collect();
@@ -207,6 +248,10 @@ pub(crate) fn build(rig: &mut Rig, made: &Made, chains: Option<&Vec<Vec<Bone>>>,
         part.skin.retain(|_| at.next().is_some_and(|k| !known.contains(&(i, k))));
     }
     Ok(cloth)
+}
+
+fn at_rest(rig: &Rig) -> HashMap<Bone, Placed> {
+    rig.joints.iter().map(|(b, p)| (*b, Placed { position: *p, turn: DMat3::IDENTITY, size: 1.0 })).collect()
 }
 
 fn parent(rig: &Rig, bone: Bone) -> Bone {
@@ -389,10 +434,11 @@ fn weave(rig: &mut Rig, made: &Made, mesh: &str) -> Result<Net> {
 }
 
 /// The skin that the cloth must stay outside of.
-fn body(rig: &Rig, own: &[Bone], later: &[Bone], range: Option<&Range<usize>>) -> Vec<Part> {
+fn body(rig: &Rig, own: &[Bone], later: &[Bone], range: Option<&Range<usize>>, grown: bool) -> Vec<Part> {
     const POINTS: usize = 220;
-    // Every point is compared with every other, which a sculpted model of a million triangles cannot afford.
-    const MANY: usize = 6000;
+    // Every point is compared with every other, which a sculpted model of a million triangles cannot
+    // afford. Such a model has a dozen grown parts and seldom layers of clothes.
+    let many = if grown { 1500 } else { 6000 };
     let mesh = &rig.mesh;
     let covers = |i: usize| {
         range.is_some_and(|r| r.contains(&i))
@@ -424,7 +470,7 @@ fn body(rig: &Rig, own: &[Bone], later: &[Bone], range: Option<&Range<usize>>) -
         .into_iter()
         .filter(|(_, all)| all.len() >= 8)
         .map(|(bone, all)| {
-            let all: Vec<_> = all.iter().step_by(all.len().div_ceil(MANY)).copied().collect();
+            let all: Vec<_> = all.iter().step_by(all.len().div_ceil(many)).copied().collect();
             let center = all.iter().map(|(p, _)| *p).sum::<DVec3>() / all.len() as f64;
             // The outermost layer only: clothes lie over skin that nothing can touch.
             let outer: Vec<_> = all
@@ -448,6 +494,49 @@ fn body(rig: &Rig, own: &[Bone], later: &[Bone], range: Option<&Range<usize>>) -
         .collect();
     parts.sort_by_key(|p| p.bone);
     parts
+}
+
+/// None when the chain does not hang beside this part of the body.
+fn wall(part: &Part, line: &[DVec3], scale: f64) -> Option<Wall> {
+    let near = 0.2 * scale;
+    // The more a point of the chain is straight above the skin, the more that skin counts. There may be
+    // none right under it, where the part has grown out of the body.
+    let faces = part.skin.iter().filter_map(|(at, normal)| {
+        let up = line[1..].iter().map(|p| *p - *at).min_by(|a, b| a.length().total_cmp(&b.length()))?;
+        let straight = up.normalize_or_zero().dot(*normal);
+        (up.length() < near && straight > 0.3).then_some(*normal * straight)
+    });
+    let way = faces.sum::<DVec3>().try_normalize()?;
+    let skin: Vec<DVec3> = part.skin.iter().filter(|(_, n)| n.dot(way) > 0.3).map(|(p, _)| *p - part.joint).collect();
+    if skin.len() < 4 {
+        return None;
+    }
+    let wall = Wall { bone: part.bone, way, skin };
+    // Hair hangs along a back, but not along the top of the shoulders. And where it already goes through
+    // the skin at rest, the skin cannot say on which side of it the hair belongs.
+    let along = (line[line.len() - 1] - line[0]).normalize_or_zero();
+    let still = Placed { position: part.joint, turn: DMat3::IDENTITY, size: 1.0 };
+    let margin = MARGIN * scale;
+    let through = |p: &DVec3| wall.height(&still, *p, margin * 4.0).is_some_and(|h| h < -margin);
+    (along.dot(way).abs() < 0.6 && !line[1..].iter().any(through)).then_some(wall)
+}
+
+impl Wall {
+    /// How far a point is above the skin, or None when there is no skin under it.
+    fn height(&self, placed: &Placed, p: DVec3, reach: f64) -> Option<f64> {
+        let local = placed.turn.transpose() * (p - placed.position) / placed.size.max(1e-6);
+        let (mut high, mut sum, mut nearest) = (0.0, 0.0, f64::INFINITY);
+        for at in &self.skin {
+            let up = local - *at;
+            let above = up.dot(self.way);
+            let aside = (up - self.way * above).length_squared();
+            nearest = nearest.min(aside);
+            let weight = (-aside / (reach * reach * 0.12)).exp();
+            high += above * weight;
+            sum += weight;
+        }
+        (nearest < reach * reach).then(|| high / sum * placed.size)
+    }
 }
 
 /// Keeps points that are far from each other.
@@ -563,22 +652,41 @@ impl Cloth {
         Some((high / sum, way.normalize_or(main), whose))
     }
 
+    /// A soft place of the body, not something that hangs from it.
+    fn flesh(&self) -> bool {
+        self.grown && self.chains.len() == 1 && self.chains[0].len() < LIMB
+    }
+
+    /// How far a point of a `grown` chain is above the body beside it, the way out, and whose skin it is.
+    fn beside(&self, bones: &HashMap<Bone, Placed>, c: usize, p: DVec3) -> Option<(f64, DVec3, Bone)> {
+        let over =
+            |w: &Wall| Some((w.height(&bones[&w.bone], p, self.margin * 4.0)?, bones[&w.bone].turn * w.way, w.bone));
+        self.walls.get(c)?.iter().filter_map(over).min_by(|a, b| a.0.total_cmp(&b.0))
+    }
+
+    /// Of chain `c`, how far a point is outside the body, whichever way that is known.
+    fn above(&self, bones: &HashMap<Bone, Placed>, c: usize, p: DVec3) -> Option<(f64, DVec3, Bone)> {
+        if self.grown { self.beside(bones, c, p) } else { self.outside(bones, p) }
+    }
+
     fn touch(
         &self,
-        earlier: &HashMap<Bone, Placed>,
-        bones: &HashMap<Bone, Placed>,
+        c: usize,
+        [earlier, bones]: [&HashMap<Bone, Placed>; 2],
         now: &[DVec3],
         a: usize,
         b: usize,
         least: f64,
     ) -> Option<Touch> {
         let at = (now[a] + now[b]) / 2.0;
-        let (high, way, whose) = self.outside(bones, at)?;
+        let (high, way, whose) = self.above(bones, c, at)?;
         // Far from the skin nothing can touch within one step.
         (high < least + self.margin * 3.0).then(|| {
             let (was, is) = (&earlier[&whose], &bones[&whose]);
             let moves = at - (was.position + was.turn * (is.turn.transpose() * (at - is.position)));
-            Touch { a, b, way, level: at.dot(way) - high + least, moves }
+            // Hair that has slipped round the body comes back over a few steps, or it would be thrown.
+            let most = if self.grown { self.margin } else { f64::INFINITY };
+            Touch { a, b, way, level: at.dot(way) + (least - high).min(most), moves }
         })
     }
 
@@ -616,11 +724,13 @@ impl Cloth {
             .enumerate()
             .flat_map(|(c, line)| line.iter().enumerate().map(move |(r, p)| (c, r, *p)))
             .collect();
-        let still: HashMap<Bone, Placed> =
-            rig.joints.iter().map(|(b, p)| (*b, Placed { position: *p, turn: DMat3::IDENTITY, size: 1.0 })).collect();
+        let still = at_rest(rig);
         // Cloth that lies on the skin at rest may stay as close as it was.
-        let rest_gap = |p: DVec3| self.outside(&still, p).map_or(self.margin, |(d, ..)| d.min(self.margin));
-        let gap: Vec<f64> = flat.iter().map(|(_, _, p)| rest_gap(*p)).collect();
+        let rest_gap = |p: DVec3, i: usize| {
+            let least = self.margin + self.thick.get(i).copied().unwrap_or(0.0);
+            self.above(&still, flat[i].0, p).map_or(least, |(d, ..)| d.min(least))
+        };
+        let gap: Vec<f64> = flat.iter().enumerate().map(|(i, (_, _, p))| rest_gap(*p, i)).collect();
 
         let row = self.points[0].len();
         let even = self.points.iter().all(|p| p.len() == row);
@@ -629,7 +739,7 @@ impl Cloth {
             .map(|next| next.filter(|_| even && self.points.len() > 1))
             .collect();
         // Between two points the net is straight, so it is closer to the skin there from the start.
-        let halfway = |i: usize, other: Option<usize>| other.map(|o| (o, rest_gap((flat[i].2 + flat[o].2) / 2.0)));
+        let halfway = |i: usize, other: Option<usize>| other.map(|o| (o, rest_gap((flat[i].2 + flat[o].2) / 2.0, i)));
         let middles: Vec<[Option<(usize, f64)>; 2]> = (0..flat.len())
             .map(|i| {
                 let below = flat.get(i + 1).filter(|next| next.0 == flat[i].0).map(|_| i + 1);
@@ -639,8 +749,7 @@ impl Cloth {
 
         // Real gravity for a person of ordinary height, whatever the units of the model.
         let gravity = DVec3::NEG_Z * 9.81 * rig.height / 1.75;
-        let needed: HashSet<Bone> =
-            self.body.iter().map(|p| p.bone).chain(self.held.iter().flatten().map(|h| h.0)).collect();
+        let needed: HashSet<Bone> = self.solids().chain(self.held.iter().flatten().map(|h| h.0)).collect();
         let mut now: Vec<DVec3> =
             flat.iter().map(|(c, _, p)| self.pinned(rig, &frames[order[0]].bones, *c, *p)).collect();
         let mut speed = vec![DVec3::ZERO; now.len()];
@@ -651,6 +760,9 @@ impl Cloth {
             .map(|line| line.windows(2).map(|w| w[0].distance(w[1])).sum::<f64>())
             .map(|long| if self.grown { (LONG * rig.height / long.max(1e-9)).min(1.0) } else { 1.0 })
             .collect();
+        let long = |line: &Vec<DVec3>| line.windows(2).map(|w| w[0].distance(w[1])).sum::<f64>();
+        let give: Vec<f64> = self.points.iter().map(|line| GIVES * long(line).max(1e-9)).collect();
+        let flesh = self.flesh();
         let mut kept: Vec<Vec<DVec3>> = Vec::with_capacity(count);
         for (step, &index) in order.iter().enumerate() {
             let from = &frames[if step == 0 { index } else { order[step - 1] }].bones;
@@ -685,7 +797,14 @@ impl Cloth {
                     // A lock of hair or a sleeve gives way more the further it is from where it grows.
                     let spring = if self.grown { spring * slower[*c] / *r as f64 } else { spring };
                     let calm = 1.0 - (-dt * spring.sqrt() * rest).exp();
-                    speed[i] += (target - now[i]) * spring * dt;
+                    // Flesh gives way easily at first and hardly any further, so that what springs in a
+                    // walk does not fly about in a jump.
+                    let taut = if flesh {
+                        (now[i].distance_squared(target) / (give[*c] * size).powi(2)).min(12.0)
+                    } else {
+                        0.0
+                    };
+                    speed[i] += (target - now[i]) * spring * (1.0 + taut) * dt;
                     let carried = (target - self.pinned(rig, &earlier, *c, *at)) / dt;
                     let off = carried - speed[i];
                     speed[i] += off * calm;
@@ -693,11 +812,11 @@ impl Cloth {
                 }
                 // Where the skin is changes little within a step, so it is looked up once.
                 let mut touches: Vec<Touch> = Vec::new();
-                for i in (0..flat.len()).filter(|i| flat[*i].1 > 0) {
-                    touches.extend(self.touch(&earlier, &bones, &now, i, i, gap[i]));
+                for i in (0..flat.len()).filter(|i| self.solid && flat[*i].1 > 0) {
+                    touches.extend(self.touch(flat[i].0, [&earlier, &bones], &now, i, i, gap[i]));
                     for (other, least) in middles[i].into_iter().flatten() {
                         // Halfway to the neighbours, where a knee could pass between two points.
-                        touches.extend(self.touch(&earlier, &bones, &now, i, other, least));
+                        touches.extend(self.touch(flat[i].0, [&earlier, &bones], &now, i, other, least));
                     }
                 }
                 for _ in 0..ROUNDS {
@@ -891,11 +1010,16 @@ impl Cloth {
         }
     }
 
+    /// Bones that this cloth has to know the place of, to stay off them.
+    fn solids(&self) -> impl Iterator<Item = Bone> {
+        let walls = self.walls.iter().flatten().filter(|_| self.solid);
+        self.body.iter().map(|p| p.bone).chain(walls.map(|w| w.bone))
+    }
+
     fn steps(&self, from: &HashMap<Bone, Placed>, to: &HashMap<Bone, Placed>) -> usize {
-        let fastest = self.body.iter().map(|part| {
-            let far = |placed: &Placed| placed.carry(part.center - part.joint);
-            far(&from[&part.bone]).distance(far(&to[&part.bone]))
-        });
+        let body = self.body.iter().map(|part| (part.bone, part.center - part.joint));
+        let walls = self.walls.iter().flatten().filter(|_| self.solid).map(|w| (w.bone, w.skin[0]));
+        let fastest = body.chain(walls).map(|(bone, at)| from[&bone].carry(at).distance(to[&bone].carry(at)));
         let steps = fastest.fold(0.0, f64::max) / self.margin.max(1e-6);
         (steps.ceil() as usize).clamp(STEPS.start, STEPS.end)
     }
@@ -980,6 +1104,57 @@ impl Cloth {
                 frame.bones.insert(*bone, Placed { position: points[here], turn, size });
             }
         }
+    }
+
+    /// How far the skin of a part reaches from each point of its chains towards the body.
+    fn thickness(&self, rig: &Rig, still: &HashMap<Bone, Placed>) -> Vec<f64> {
+        let mut skin: HashMap<Bone, Vec<DVec3>> = HashMap::new();
+        for vertex in &rig.mesh.vertices {
+            if let Some((bone, _)) = vertex.weights.iter().max_by(|a, b| a.1.total_cmp(&b.1)) {
+                skin.entry(*bone).or_default().push(vertex.position);
+            }
+        }
+        let of_point = |c: usize, r: usize, p: DVec3| {
+            let chain = &self.chains[c];
+            let own = skin.get(&chain[r.min(chain.len() - 1)])?;
+            let (_, way, _) = self.beside(still, c, p)?;
+            let mut deep: Vec<f64> = own.iter().map(|v| (p - *v).dot(way)).collect();
+            deep.sort_by(f64::total_cmp);
+            // A few stray hairs say nothing about the lock.
+            Some(deep[deep.len() * 8 / 10].max(0.0))
+        };
+        let lines = self.points.iter().enumerate();
+        lines
+            .flat_map(|(c, line)| line.iter().enumerate().map(move |(r, p)| (c, r, *p)))
+            .map(|(c, r, p)| of_point(c, r, p).unwrap_or(0.0))
+            .collect()
+    }
+
+    /// Where a `grown` part is deepest in the body: the frame, the bone, how deep.
+    pub(crate) fn sinks(&self, rig: &Rig, frames: &[Frame]) -> Option<(usize, String, f64)> {
+        if self.walls.is_empty() {
+            return None;
+        }
+        let still = at_rest(rig);
+        let mut deepest: Option<(usize, Bone, f64)> = None;
+        for (c, (chain, line)) in self.chains.iter().zip(&self.points).enumerate() {
+            let last = chain[chain.len() - 1];
+            for (r, rest) in line.iter().enumerate().skip(1) {
+                let usual = self.beside(&still, c, *rest).map_or(0.0, |(d, ..)| d.min(0.0));
+                let bone = chain.get(r).copied().unwrap_or(last);
+                for (f, frame) in frames.iter().enumerate() {
+                    let at = frame.bones[&bone].carry(*rest - rig.joints[&bone]);
+                    let Some((high, _, whose)) = self.beside(&frame.bones, c, at) else { continue };
+                    let deep = usual - high;
+                    if deep > self.margin * 2.5 && deepest.is_none_or(|(_, _, most)| deep > most) {
+                        deepest = Some((f, whose, deep));
+                    }
+                }
+            }
+        }
+        let (frame, whose, deep) = deepest?;
+        let name = rig.bones.iter().find(|b| b.bone == whose).map_or("body", |b| &b.name);
+        Some((frame, name.to_owned(), deep))
     }
 
     /// How far the tip of the liveliest chain swings against what holds it, and how long that chain is.

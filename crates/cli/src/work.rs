@@ -338,9 +338,17 @@ pub fn describe_report(clip: &Clip, rig: &Rig, report: &Report) -> String {
         }
     }
     if !report.swings.is_empty() {
-        let one = |(name, far, long): &(String, f64, f64)| format!("{name} {far:.2} of {long:.2}");
+        let one = |(name, far, long): &(String, f64, f64)| {
+            format!("{name} {:.0}% ({far:.3} of {long:.2})", 100.0 * far / long.max(1e-9))
+        };
         let all: Vec<String> = report.swings.iter().map(one).collect();
-        let _ = write!(out, "\n     tips swing, of the length: {}", all.join(", "));
+        let _ = write!(out, "\n     tips swing, in parts of their length: {}", all.join(", "));
+    }
+    for (name, frame, bone, deep) in &report.sinks {
+        let _ = write!(
+            out,
+            "\n     ? {name} goes {deep:.3} into the {bone} at frame {frame}: look at it there. off_body = true in character.toml keeps it out"
+        );
     }
     for i in report.issues() {
         let (from, to) = (i.frames.start(), i.frames.end());

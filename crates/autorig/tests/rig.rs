@@ -390,6 +390,85 @@ fn a_part_that_has_grown_together_with_the_body_gets_its_own_bones() {
     assert!(rig.picture(&Sight::default()).unwrap().regions.iter().any(|l| l.contains("hair") && l.contains("orange")));
 }
 
+/// The statue with one part that has bones of its own, hair or flesh, and the text of its character.toml.
+fn with_part(change: impl Fn(&mut RigFile)) -> (tempfile::TempDir, PathBuf) {
+    let (folder, mut rig) = statue();
+    change(&mut rig.file);
+    let bound = rig.bind(&|_| ()).unwrap();
+    let saved = rig.save(&bound).unwrap();
+    (folder, saved.character)
+}
+
+#[test]
+fn long_hair_can_be_kept_out_of_a_leaning_back() {
+    let (_folder, path) = with_part(|file| {
+        let mut hair = region("hair", vec![stroke(Side::Back, &[[0.0, 95.0], [0.0, 55.0]])], &["head"]);
+        hair.chains = vec![stroke(Side::Back, &[[0.0, 94.0], [0.0, 52.0]])];
+        hair.bones = Some(6);
+        let sides = [Side::Left, Side::Right].map(|s| stroke(s, &[[0.0, 95.0], [0.0, 88.0]]));
+        let front =
+            [stroke(Side::Front, &[[0.0, 95.0], [0.0, 50.0]]), stroke(Side::Back, &[[-14.0, 75.0], [14.0, 45.0]])];
+        file.regions = vec![region("body", sides.into_iter().chain(front).collect(), &[]), hair];
+    });
+    let text = std::fs::read_to_string(&path).unwrap();
+    // The chest leans and the head stays level, so the hair would hang through the back.
+    let lean = "name = \"t\"\nframes = 30\n[[key]]\nframe = 0\n[key.set]\nchest = [0, 0, 0]\n\
+                [[key]]\nframe = 12\n[key.set]\nchest = [45, 0, 0]\nhead = [-45, 0, 0]\n";
+    let sinks = |text: &str| {
+        std::fs::write(&path, text).unwrap();
+        let (_, rig) = Character::load(&path).unwrap();
+        let clip = Clip::parse(lean).unwrap();
+        let motion = solve(&clip, &rig);
+        let tip = rig.bones.iter().find(|b| b.name == "hair_1_6").unwrap().bone;
+        let places: Vec<DVec3> = motion.frames.iter().map(|f| f.bones[&tip].position).collect();
+        let step = places.windows(2).map(|w| w[0].distance(w[1])).fold(0.0, f64::max) / rig.height;
+        (check(&clip, &rig, &motion).sinks, step)
+    };
+    let (through, _) = sinks(&text);
+    assert!(through.iter().any(|(name, ..)| name == "hair"), "{through:?}");
+    let (kept, step) = sinks(&text.replace("grown = true", "grown = true\noff_body = true"));
+    assert!(kept.is_empty(), "{kept:?}");
+    // And it is not thrown about.
+    assert!(step < 0.08, "{step}");
+}
+
+#[test]
+fn flesh_follows_the_body_late_and_comes_to_rest() {
+    let (_folder, path) = with_part(|file| {
+        file.soft.push(Soft {
+            name: "belly".into(),
+            on: "hips".into(),
+            left: 0.0,
+            up: 58.0,
+            forward: 10.0,
+            size: [8.0, 6.0, 8.0],
+            loose: None,
+            stiffness: None,
+            air: None,
+        });
+    });
+    let (_, rig) = Character::load(&path).unwrap();
+    let drop = format!(
+        "name = \"t\"\nframes = 60\nfps = 30\n[[key]]\nframe = 0\n[key.set]\nhips = [0, 0, 0]\n\
+         [[key]]\nframe = 5\n[key.set]\nhips = [0, 0, {}]\n",
+        -0.08 * rig.height
+    );
+    let motion = solve(&Clip::parse(&drop).unwrap(), &rig);
+    let bone = |name: &str| rig.bones.iter().find(|b| b.name == name).unwrap().bone;
+    let (root, tip) = (bone("belly_1_1"), bone("belly_1_2"));
+    let rest = rig.joints[&tip].z - rig.joints[&root].z;
+    let up: Vec<f64> = motion
+        .frames
+        .iter()
+        .map(|f| (f.bones[&tip].position.z - f.bones[&root].position.z - rest) / rig.height)
+        .collect();
+    let (high, low) = (up.iter().copied().fold(0.0, f64::max), up.iter().copied().fold(0.0, f64::min));
+    // It stays behind when the body drops, swings past its place, and settles.
+    assert!(high > 0.002 && low < -0.002, "{high} {low}");
+    assert!(high.max(-low) < 0.05, "{high} {low}");
+    assert!(up[45..].iter().all(|u| u.abs() < 0.0015), "{:?}", &up[45..]);
+}
+
 #[test]
 fn a_limb_that_touches_the_body_is_joined_only_at_its_root() {
     let (_folder, mut rig) = statue();
