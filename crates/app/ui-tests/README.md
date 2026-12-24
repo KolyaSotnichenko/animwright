@@ -7,7 +7,7 @@ They start the real program and drive it through WebDriver, as a person would: o
 Once:
 
 ```sh
-sudo apt-get install libwebkit2gtk-4.1-dev webkit2gtk-driver xvfb
+sudo apt-get install libwebkit2gtk-4.1-dev webkitgtk-webdriver xvfb   # webkit2gtk-driver before Ubuntu 26.04
 ```
 
 Then, from the root of the repository:

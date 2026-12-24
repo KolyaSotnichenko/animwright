@@ -34,7 +34,7 @@ function ready() {
       return false;
     }
   });
-  assert.ok(found, 'WebKitWebDriver is not on the PATH. On Ubuntu: sudo apt-get install webkit2gtk-driver');
+  assert.ok(found, 'WebKitWebDriver is not on the PATH. On Ubuntu: sudo apt-get install webkitgtk-webdriver (webkit2gtk-driver before 26.04)');
   assert.ok(process.env.DISPLAY, 'There is no display. Run the tests under xvfb-run (see README.md)');
 }
 

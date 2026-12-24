@@ -43,7 +43,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev webkit2gtk-driver xvfb
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev webkitgtk-webdriver xvfb
       - uses: Swatinem/rust-cache@v2
       # One system is enough to see that Godot plays what the export writes.
       - if: runner.os == 'Linux'
