@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use animwright_agents::{Computer, Kind};
+use animwright_autorig::Sight;
 use animwright_core::{Clip, Rig, solve};
 use animwright_engines::Engine;
 use animwright_project::{CHARACTER, Project, shelf};
@@ -37,7 +38,8 @@ animwright: check game animations written as text
   animwright export-sprites <godot|unity> <folder>     make a folder of sprite sheets, inside the project, ready to use
   animwright imported <out-folder>                     what the engine made of them, after it has imported them
   animwright joints <model.glb | model.rig.toml> <out.png> [--kind creature] [--guess] [--near hand_l]
-                                                   mark the joints of a model without a skeleton
+                                                   [--from back,left] [--cut 40] [--plain]
+                                                   mark the joints and regions of a model without a skeleton
   animwright bind <model.rig.toml> <out.png>           give it the skeleton and show test poses
   animwright sprites <character.toml> <clip.toml> [<out-folder>]
                                                    draw the clip as sprites, as sprites.toml beside the character says
@@ -116,7 +118,8 @@ fn run(mut args: Vec<String>) -> Result<bool> {
         args.retain(|a| a != name);
         args.len() < count
     };
-    let (drafts, still_root, guess) = (flag("--drafts"), flag("--no-root-motion"), flag("--guess"));
+    let (drafts, still_root) = (flag("--drafts"), flag("--no-root-motion"));
+    let (guess, plain) = (flag("--guess"), flag("--plain"));
     let for_unreal = Options {
         to: option(&mut args, "--to")?,
         skeleton: option(&mut args, "--skeleton")?,
@@ -125,6 +128,10 @@ fn run(mut args: Vec<String>) -> Result<bool> {
     };
     let kind = body::kind(option(&mut args, "--kind")?.as_deref())?;
     let near = option(&mut args, "--near")?;
+    let from = body::sides(option(&mut args, "--from")?.as_deref())?;
+    let cut = option(&mut args, "--cut")?;
+    let cut = cut.map(|c| c.parse().with_context(|| format!("--cut needs a number, not \"{c}\""))).transpose()?;
+    let sight = Sight { near, from, cut, plain };
     let before = option(&mut args, "--before")?.map(PathBuf::from);
     let side = work::side(option(&mut args, "--side")?.as_deref())?;
     let zoom = work::zoom(option(&mut args, "--zoom")?.as_deref())?;
@@ -184,7 +191,7 @@ fn run(mut args: Vec<String>) -> Result<bool> {
             println!("{found}");
             return Ok(passed);
         }
-        (Some("joints"), [model, out]) => show_body(body::joints(model, kind, guess, near.as_deref())?, out)?,
+        (Some("joints"), [model, out]) => show_body(body::joints(model, kind, guess, &sight)?, out)?,
         (Some("bind"), [model, out]) => show_body(body::bind(model)?, out)?,
         (Some("sprites"), [character, clip, out @ ..]) if out.len() < 2 => {
             show(&work::sprites(character, clip, out.first().map(PathBuf::as_path))?, &sheet)?;

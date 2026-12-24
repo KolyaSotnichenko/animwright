@@ -3,7 +3,7 @@
 use std::fmt::Write;
 use std::path::Path;
 
-use animwright_autorig::{AutoRig, Kind, describe};
+use animwright_autorig::{AutoRig, Kind, Side, Sight, describe};
 use animwright_core::Character;
 use anyhow::{Result, bail};
 use image::RgbImage;
@@ -23,8 +23,18 @@ pub fn kind(name: Option<&str>) -> Result<Option<Kind>> {
     }
 }
 
-/// Opens a model or its rig file and shows where the joints are.
-pub fn joints(path: &Path, kind: Option<Kind>, guess: bool, near: Option<&str>) -> Result<Picture> {
+/// The sides named in a list such as `back,left`.
+pub fn sides(list: Option<&str>) -> Result<Vec<Side>> {
+    let names = list.unwrap_or_default().split(',').map(str::trim).filter(|n| !n.is_empty());
+    let sides = names.map(Side::named).collect::<Result<Vec<_>>>()?;
+    if sides.len() > 6 {
+        bail!("name up to six sides");
+    }
+    Ok(sides)
+}
+
+/// Opens a model or its rig file and shows where the joints and the regions are.
+pub fn joints(path: &Path, kind: Option<Kind>, guess: bool, sight: &Sight) -> Result<Picture> {
     let mut rig = AutoRig::open(path, kind.unwrap_or_default())?;
     if kind.is_some_and(|k| k != rig.file.kind) {
         bail!("{} already says another kind: change `kind` there", rig.path.display());
@@ -40,6 +50,10 @@ pub fn joints(path: &Path, kind: Option<Kind>, guess: bool, near: Option<&str>) 
     for note in rig.notes()? {
         let _ = writeln!(text, "note: {note}");
     }
+    let picture = rig.picture(sight)?;
+    for line in &picture.regions {
+        let _ = writeln!(text, "{line}");
+    }
     let missing = rig.missing();
     let _ = if rig.file.kind == Kind::Creature && marks.is_empty() {
         write!(text, "no joints yet: read them off the rulers and write them in the rig file, then look again")
@@ -48,7 +62,7 @@ pub fn joints(path: &Path, kind: Option<Kind>, guess: bool, near: Option<&str>) 
     } else {
         write!(text, "correct what is off in the rig file and look again, or go on with `bind`")
     };
-    Ok(Picture { image: rig.picture(near)?, text })
+    Ok(Picture { image: picture.image, text })
 }
 
 /// Builds the skeleton, writes the model and shows it in test poses.
@@ -57,6 +71,9 @@ pub fn bind(path: &Path) -> Result<Picture> {
     let bound = rig.bind(&|_| ())?;
     let saved = rig.save(&bound)?;
     let mut text = format!("wrote {} with {} bones\n", saved.model.display(), bound.bones.len());
+    for line in &bound.regions {
+        let _ = writeln!(text, "{line}");
+    }
     for pose in &bound.poses {
         let torn: Vec<String> =
             pose.torn.iter().map(|t| format!("{} ({} edges, up to {:.1}x)", t.bone, t.edges, t.worst)).collect();
@@ -79,6 +96,17 @@ pub fn bind(path: &Path) -> Result<Picture> {
             rig.character(&bound)?
         );
     } else {
+        let ours_cloth = |text: &str| toml::from_str::<toml::Table>(text).ok().and_then(|t| t.get("cloth").cloned());
+        let needed = rig.character(&bound)?;
+        if !saved.new_character && ours_cloth(&needed) != ours_cloth(&ours) {
+            let at = needed.find("[[cloth]]").unwrap_or(needed.len());
+            let _ = writeln!(
+                text,
+                "{} was there before and stays as it is. If its [[cloth]] is not meant to differ, make it:\n{}",
+                saved.character.display(),
+                &needed[at..]
+            );
+        }
         let _ = match Character::load(&saved.character) {
             Ok(_) => write!(text, "{} can be animated now", saved.character.display()),
             Err(error) => write!(text, "the skeleton is done, but Animwright cannot animate it yet: {error}"),

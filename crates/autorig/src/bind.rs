@@ -6,12 +6,14 @@
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use anyhow::Result;
 use glam::Vec3;
 use rayon::prelude::*;
 
 use crate::file::{Kind, RigFile};
 use crate::joints::Bone;
 use crate::model::Model;
+use crate::region::{Regions, soften};
 use crate::volume::Volume;
 
 /// Up to four bones of one point. The weights add up to one.
@@ -24,14 +26,24 @@ const BLUR: f32 = 0.014;
 const BELT: f32 = 0.05;
 const NOBODY: u16 = u16::MAX;
 
-/// Weights for every point of every surface of the model, in order.
+pub struct Binding {
+    /// Weights for every point of every surface of the model, in order.
+    pub weights: Vec<Vec<Weights>>,
+    /// Triangles that only stick two parts together which now move apart. Empty when there are none.
+    pub cut: Cut,
+}
+
+/// For every surface and each of its triangles, whether it is left out.
+pub type Cut = Vec<Vec<bool>>;
+
 pub fn bind(
     file: &RigFile,
     model: &Model,
     volume: &Volume,
     bones: &[Bone],
+    regions: Option<&Regions>,
     progress: &(dyn Fn(f32) + Sync),
-) -> Vec<Vec<Weights>> {
+) -> Result<Binding> {
     let mut volume_solid = volume.solid.clone();
     let mut owner = vec![NOBODY; volume_solid.len()];
     let step = volume.cell * 0.4;
@@ -51,7 +63,9 @@ pub fn bind(
             }
         }
     }
-    let reached = reached(volume, &volume_solid, &owner);
+    let holder = |i: usize| (i, Some(owner[i]).filter(|o| *o != NOBODY));
+    let passes = |a: usize, b: usize| regions.is_none_or(|r| r.passes(volume, model.height, holder(a), holder(b)));
+    let reached = reached(volume, &volume_solid, &owner, &passes);
 
     let strides = volume.strides();
     let free: Vec<usize> = (0..volume_solid.len()).filter(|i| reached[*i] && owner[*i] == NOBODY).collect();
@@ -59,7 +73,7 @@ pub fn bind(
         let mut out = [u32::MAX; 6];
         for (axis, stride) in strides.iter().enumerate() {
             for (k, n) in [i - stride, i + stride].into_iter().enumerate() {
-                if reached[n] {
+                if reached[n] && passes(*i, n) {
                     out[axis * 2 + k] = n as u32;
                 }
             }
@@ -71,11 +85,15 @@ pub fn bind(
     let all_beside: Vec<[u32; 6]> = all.par_iter().map(neighbours).collect();
     // One step moves heat by a cube along a random side six times out of seven.
     let blurs = ((model.height * BLUR / volume.cell).powi(2) * 3.5).ceil() as usize;
-    let start: Vec<u16> = free.par_iter().map(|i| nearest(bones, volume.center(cube_of(volume, *i)))).collect();
+    let start: Vec<u16> = free.par_iter().map(|i| nearest(bones, volume.center(volume.at(*i)))).collect();
 
     // Corners of the cubes around each point, shared by all bones.
     let points: Vec<Vec3> = model.parts.iter().flat_map(|p| p.points.iter().copied()).collect();
-    let samples: Vec<Vec<(usize, f32)>> = points.par_iter().map(|p| around(volume, &reached, *p)).collect();
+    let samples: Vec<Vec<(usize, f32)>> = points
+        .par_iter()
+        .enumerate()
+        .map(|(i, p)| around(volume, |c| reached[c] && regions.is_none_or(|r| r.feels(i, c, holder(c).1)), *p))
+        .collect();
     let done = AtomicUsize::new(0);
     let heat: Vec<(u16, Vec<f32>)> = (0..bones.len() as u16)
         .into_par_iter()
@@ -128,25 +146,141 @@ pub fn bind(
         free_the_belt(model.height, bones, &points, &names, &mut heat);
     }
     let skin = Skin::new(model);
+    if let Some(regions) = regions {
+        stay_inside(regions, bones, &points, &names, &mut heat);
+    }
+    // From here on every bone has its list, in the order of the skeleton.
+    let mut by_bone = vec![Vec::new(); bones.len()];
+    names.iter().zip(heat).for_each(|(b, h)| by_bone[*b as usize] = h);
+    by_bone.iter_mut().filter(|h| h.is_empty()).for_each(|h| *h = vec![0.0; points.len()]);
+    if let Some(regions) = regions {
+        regions.hang(file, bones, &points, &mut by_bone);
+        knit(regions, model.height, &skin, &points, &mut by_bone);
+    }
+    soften(file, model, regions, bones, &points, &mut by_bone)?;
     let mut weights: Vec<Weights> = (0..points.len())
         .into_par_iter()
-        .map(|i| strongest(names.iter().zip(&heat).map(|(b, at)| (*b, at[skin.first[i]]))))
+        .map(|i| strongest(by_bone.iter().enumerate().map(|(b, at)| (b as u16, at[skin.first[i]]))))
         .collect();
-    stiffen(file, model, bones, &skin, &mut weights);
+    stiffen(file, model, bones, &skin, regions, &mut weights);
+    let cut = regions.map(|r| welds(r, model, &points, &weights)).unwrap_or_default();
     let mut rest = weights.as_slice();
     let split = |p: &crate::model::Surface| {
         let (own, after) = rest.split_at(p.points.len());
         rest = after;
         own.to_vec()
     };
-    let out = model.parts.iter().map(split).collect();
+    let weights = model.parts.iter().map(split).collect();
     progress(1.0);
-    out
+    Ok(Binding { weights, cut })
 }
 
-fn cube_of(volume: &Volume, i: usize) -> [usize; 3] {
-    let [x, y, _] = volume.size;
-    [i % x, i / x % y, i / (x * y)]
+/// Skin of a region without chains follows only the joints that hold the region.
+fn stay_inside(regions: &Regions, bones: &[Bone], points: &[Vec3], names: &[u16], heat: &mut [Vec<f32>]) {
+    for (i, p) in points.iter().enumerate() {
+        let Some(only) = regions.only(i) else { continue };
+        let mut sum = 0.0;
+        for (name, heat) in names.iter().zip(heat.iter_mut()) {
+            if only.contains(name) {
+                sum += heat[i];
+            } else {
+                heat[i] = 0.0;
+            }
+        }
+        if sum < 1e-3 {
+            let far = |b: u16| {
+                let lines = bones[b as usize].lines.iter().map(|l| line_distance(*p, *l));
+                lines.fold(f32::INFINITY, f32::min)
+            };
+            let nearest = only.iter().min_by(|a, b| far(**a).total_cmp(&far(**b)));
+            names.iter().zip(heat.iter_mut()).filter(|(b, _)| Some(*b) == nearest).for_each(|(_, h)| h[i] = 1.0);
+        }
+    }
+}
+
+/// How far the weights are evened out where a region grows out of its neighbour, in parts of the height.
+const KNIT: f32 = 0.014;
+
+/// Evens out the weights along the skin where a region is attached, and nowhere else.
+fn knit(regions: &Regions, height: f32, skin: &Skin, points: &[Vec3], weights: &mut [Vec<f32>]) {
+    let crosses = |(a, b): &&(u32, u32)| regions.of_point[*a as usize] != regions.of_point[*b as usize];
+    let (seams, plain): (Vec<_>, Vec<_>) = skin.edges.par_iter().partition(|e| crosses(e));
+    let one = |(a, b): &(u32, u32)| regions.grown_together(points, *a as usize, *b as usize, height);
+    let seams: Vec<(u32, u32)> = seams.into_par_iter().filter(one).collect();
+    if seams.is_empty() {
+        return;
+    }
+    let mean = seams.iter().map(|(a, b)| points[*a as usize].distance(points[*b as usize])).sum::<f32>();
+    let mean = (mean / seams.len() as f32).max(height * 1e-4);
+    // Each round spreads a weight by about eight tenths of an edge.
+    let rounds = (height * KNIT / mean / 0.8).powi(2).ceil().clamp(1.0, 80.0) as usize;
+    let mut near: Vec<u32> = seams.iter().flat_map(|(a, b)| [*a, *b]).collect();
+    let mut edges = plain;
+    edges.extend(seams);
+    let beside = Beside::new(points.len(), &edges);
+    let mut at = vec![u32::MAX; points.len()];
+    near.sort_unstable();
+    near.dedup();
+    near.iter().enumerate().for_each(|(k, p)| at[*p as usize] = k as u32);
+    // Three times the spread is as far as anything is felt.
+    let mut from = 0;
+    for _ in 0..((rounds as f32).sqrt() * 2.5).ceil() as usize {
+        let ring = near.len();
+        for k in from..ring {
+            for n in beside.of(near[k] as usize) {
+                if at[*n as usize] == u32::MAX {
+                    at[*n as usize] = near.len() as u32;
+                    near.push(*n);
+                }
+            }
+        }
+        from = ring;
+    }
+    weights.par_iter_mut().for_each(|w| {
+        if near.iter().all(|p| w[*p as usize] == 0.0) {
+            return;
+        }
+        for _ in 0..rounds {
+            let even = |p: &u32| {
+                let all = beside.of(*p as usize);
+                // The outermost ring stays as it is, so the change ends softly.
+                if all.is_empty() || at[*p as usize] >= from as u32 {
+                    return w[*p as usize];
+                }
+                let sum: f32 = all.iter().map(|n| w[*n as usize]).sum();
+                0.35 * w[*p as usize] + 0.65 * sum / all.len() as f32
+            };
+            let next: Vec<f32> = near.iter().map(even).collect();
+            near.iter().zip(next).for_each(|(p, v)| w[*p as usize] = v);
+        }
+    });
+}
+
+/// The triangles between two parts that only touch, where the parts now move apart.
+fn welds(regions: &Regions, model: &Model, points: &[Vec3], weights: &[Weights]) -> Cut {
+    let differ = |a: usize, b: usize| {
+        let of = |w: &Weights, bone: u16| w.iter().filter(|o| o.0 == bone).map(|o| o.1).sum::<f32>();
+        let all = weights[a].iter().chain(&weights[b]).map(|w| w.0);
+        let mut bones: Vec<u16> = all.collect();
+        bones.sort_unstable();
+        bones.dedup();
+        bones.into_iter().map(|bone| (of(&weights[a], bone) - of(&weights[b], bone)).abs()).sum::<f32>()
+    };
+    let mut base = 0;
+    let mut cut = Vec::new();
+    for part in &model.parts {
+        let weld = |t: &[u32; 3]| {
+            let [a, b, c] = t.map(|i| base + i as usize);
+            [(a, b), (b, c), (c, a)].into_iter().any(|(a, b)| {
+                regions.of_point[a] != regions.of_point[b]
+                    && !regions.grown_together(points, a, b, model.height)
+                    && differ(a, b) > 0.5
+            })
+        };
+        cut.push(part.triangles.par_iter().map(weld).collect());
+        base += part.points.len();
+    }
+    cut
 }
 
 fn strongest(all: impl Iterator<Item = (u16, f32)>) -> Weights {
@@ -167,7 +301,7 @@ fn strongest(all: impl Iterator<Item = (u16, f32)>) -> Weights {
     best
 }
 
-fn line_distance(p: Vec3, (a, b): (Vec3, Vec3)) -> f32 {
+pub fn line_distance(p: Vec3, (a, b): (Vec3, Vec3)) -> f32 {
     let along = b - a;
     let t = ((p - a).dot(along) / along.length_squared().max(1e-12)).clamp(0.0, 1.0);
     p.distance(a + along * t)
@@ -179,14 +313,14 @@ fn nearest(bones: &[Bone], p: Vec3) -> u16 {
 }
 
 /// The solid cubes that are connected to some bone.
-fn reached(volume: &Volume, solid: &[bool], owner: &[u16]) -> Vec<bool> {
+fn reached(volume: &Volume, solid: &[bool], owner: &[u16], passes: &dyn Fn(usize, usize) -> bool) -> Vec<bool> {
     let mut reached = vec![false; solid.len()];
     let mut open: Vec<usize> = (0..solid.len()).filter(|i| owner[*i] != NOBODY).collect();
     open.iter().for_each(|i| reached[*i] = true);
     while let Some(i) = open.pop() {
         for stride in volume.strides() {
             for n in [i - stride, i + stride] {
-                if solid[n] && !reached[n] {
+                if solid[n] && !reached[n] && passes(i, n) {
                     reached[n] = true;
                     open.push(n);
                 }
@@ -197,7 +331,7 @@ fn reached(volume: &Volume, solid: &[bool], owner: &[u16]) -> Vec<bool> {
 }
 
 /// The reached cubes around a point, with how close each is.
-fn around(volume: &Volume, reached: &[bool], p: Vec3) -> Vec<(usize, f32)> {
+fn around(volume: &Volume, takes: impl Fn(usize) -> bool, p: Vec3) -> Vec<(usize, f32)> {
     let at = (p - volume.origin) / volume.cell - 0.5;
     let low = at.floor();
     let part = at - low;
@@ -211,7 +345,7 @@ fn around(volume: &Volume, reached: &[bool], p: Vec3) -> Vec<(usize, f32)> {
             continue;
         }
         let i = volume.index(c);
-        if reached[i] && weight > 0.0 {
+        if weight > 0.0 && takes(i) {
             out.push((i, weight));
         }
     }
@@ -237,14 +371,60 @@ fn free_the_belt(height: f32, bones: &[Bone], points: &[Vec3], names: &[u16], he
 }
 
 /// The surface as one skin, whatever pieces the file cuts it into.
-struct Skin {
+pub struct Skin {
     /// For every point, the first one in the same place. The file lists a point again at every seam.
-    first: Vec<usize>,
+    pub first: Vec<usize>,
     edges: Vec<(u32, u32)>,
 }
 
+/// The neighbours of every point.
+pub struct Beside {
+    start: Vec<u32>,
+    all: Vec<u32>,
+}
+
+impl Beside {
+    fn new(points: usize, edges: &[(u32, u32)]) -> Self {
+        let mut start = vec![0u32; points + 1];
+        edges.iter().flat_map(|e| [e.0, e.1]).for_each(|p| start[p as usize + 1] += 1);
+        (0..points).for_each(|i| start[i + 1] += start[i]);
+        let mut next = start.clone();
+        let mut all = vec![0; edges.len() * 2];
+        for (a, b) in edges.iter().flat_map(|(a, b)| [(*a, *b), (*b, *a)]) {
+            all[next[a as usize] as usize] = b;
+            next[a as usize] += 1;
+        }
+        Self { start, all }
+    }
+
+    pub fn of(&self, point: usize) -> &[u32] {
+        &self.all[self.start[point] as usize..self.start[point + 1] as usize]
+    }
+}
+
 impl Skin {
-    fn new(model: &Model) -> Self {
+    pub fn beside(&self) -> Beside {
+        Beside::new(self.first.len(), &self.edges)
+    }
+
+    /// A number for every point, the same for all that are connected.
+    pub fn pieces(&self) -> Vec<usize> {
+        let mut group: Vec<usize> = self.first.clone();
+        fn find(group: &mut [usize], mut i: usize) -> usize {
+            while group[i] != i {
+                group[i] = group[group[i]];
+                i = group[i];
+            }
+            i
+        }
+        for (from, to) in &self.edges {
+            let (a, b) = (find(&mut group, *from as usize), find(&mut group, *to as usize));
+            group[a] = b;
+        }
+        (0..group.len()).map(|i| find(&mut group, i)).collect()
+    }
+
+    pub fn new(model: &Model) -> Self {
         let mut same = std::collections::HashMap::new();
         let grain = model.height * 1e-4;
         let points: Vec<Vec3> = model.parts.iter().flat_map(|p| p.points.iter().copied()).collect();
@@ -266,19 +446,14 @@ impl Skin {
 }
 
 /// Separate small pieces, such as a buckle or an eye, move as one hard thing.
-fn stiffen(file: &RigFile, model: &Model, bones: &[Bone], skin: &Skin, weights: &mut [Weights]) {
-    let mut group: Vec<usize> = skin.first.clone();
-    fn find(group: &mut [usize], mut i: usize) -> usize {
-        while group[i] != i {
-            group[i] = group[group[i]];
-            i = group[i];
-        }
-        i
-    }
-    for (from, to) in &skin.edges {
-        let (a, b) = (find(&mut group, *from as usize), find(&mut group, *to as usize));
-        group[a] = b;
-    }
+fn stiffen(
+    file: &RigFile,
+    model: &Model,
+    bones: &[Bone],
+    skin: &Skin,
+    regions: Option<&Regions>,
+    weights: &mut [Weights],
+) {
     let mut fixed = vec![None; weights.len()];
     let mut base = 0;
     for part in &model.parts {
@@ -288,9 +463,8 @@ fn stiffen(file: &RigFile, model: &Model, bones: &[Bone], skin: &Skin, weights: 
         base += part.points.len();
     }
     let mut pieces: std::collections::HashMap<usize, Vec<usize>> = std::collections::HashMap::new();
-    for i in 0..weights.len() {
-        let root = find(&mut group, i);
-        pieces.entry(root).or_default().push(i);
+    for (i, piece) in skin.pieces().into_iter().enumerate() {
+        pieces.entry(piece).or_default().push(i);
     }
     let largest = pieces.values().map(Vec::len).max().unwrap_or(0);
     let points: Vec<Vec3> = model.parts.iter().flat_map(|p| p.points.iter().copied()).collect();
@@ -299,7 +473,9 @@ fn stiffen(file: &RigFile, model: &Model, bones: &[Bone], skin: &Skin, weights: 
         let (low, high) = all.fold((Vec3::MAX, Vec3::MIN), |(a, b), p| (a.min(p), b.max(p)));
         low.distance(high)
     };
-    for piece in pieces.values() {
+    // A loose lock of hair bends with its chain.
+    let bends = |piece: &[usize]| regions.is_some_and(|r| piece.iter().any(|i| r.is_woven(*i)));
+    for piece in pieces.values().filter(|p| !bends(p)) {
         let mut sums = vec![0f32; bones.len()];
         piece.iter().flat_map(|i| weights[*i]).for_each(|(b, w)| sums[b as usize] += w / piece.len() as f32);
         let (bone, share) =

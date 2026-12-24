@@ -2,9 +2,10 @@
 
 1. Call `joints` with the GLB. It writes `<model>.rig.toml` and shows the model from the front and the side with rulers in percent of its height. A two-legged model gets guessed joints. For any other body pass `kind = "creature"` and mark them yourself.
 2. **Check the direction first.** In the side view the model must look to the right. If it does not, set `facing` to the axis along which it looks (`"+z"`, `"-z"`, `"+x"`, `"-x"`), or `up = "z"` if it lies down, and call `joints` with `guess`.
-3. Compare every joint with the picture, first those with a `?`. A joint sits where the limb bends, in the middle of its thickness: `upper_arm` is the shoulder, `lower_arm` the elbow, `hand` the wrist, `upper_leg` the hip socket, `lower_leg` the knee, `foot` the ankle, `toes` the ball of the foot, `head` where the skull meets the neck. Armour, hair and wide clothes mislead the guess. Use `near` for a close look at one joint.
+3. Compare every joint with the picture, first those with a `?`. A joint sits where the limb bends, in the middle of its thickness: `upper_arm` is the shoulder, `lower_arm` the elbow, `hand` the wrist, `upper_leg` the hip socket, `lower_leg` the knee, `foot` the ankle, `toes` the ball of the foot, `head` where the skull meets the neck. Armour, hair, wide clothes and any pose but arms held away from the body mislead the guess: then ignore it and read all joints off the rulers yourself. Use `near` for a close look at one joint.
 4. Edit the file and call `joints` again until nothing is off. Leave out `forward` to put a joint in the middle of the body. Leave out the `_r` joint when it mirrors the `_l` one.
-5. Call `bind`. Look at each test pose: does the elbow bend at the elbow, does the armpit or the hip collapse, does a hard part bend? Skin stretched near a bone usually means that this joint or its neighbour is off. Move it and bind again.
+5. Is it one piece with its hair, sleeves or skirt, or do limbs touch the body? Then mark regions before binding, see below. Models made from a picture or for printing usually need this.
+6. Call `bind`. Look at each test pose: does the elbow bend at the elbow, does the armpit or the hip collapse, does a hard part bend? Skin stretched near a bone usually means that this joint or its neighbour is off. Move it and bind again.
 
 ```toml
 facing = "+z"
@@ -42,3 +43,72 @@ name = "leg_back_l"
 kind = "leg"
 bones = ["leg_back_l_1", "leg_back_l_2", "leg_back_l_3"]
 ```
+
+## Look at the model
+
+`joints` takes these, and as a command `--from back,left`, `--cut 40`, `--near 5,12,75` and `--plain`:
+
+- `from`: any of `front`, `back`, `left`, `right`, `top`, `bottom`. Read the rulers: in `back` and `left` they run the other way.
+- `cut`: hides everything nearer to you than this place on the ruler that points at you. `from = ["top"]` with `cut = 40` shows the legs cut open at 40 percent, `from = ["left"]` with `cut = 9` shows what a sleeve hides. The inner side of the skin is dark red. This is how to find an elbow in a sleeve, or a knee behind cloth.
+- `near`: a joint, a soft place, or `left,forward,up`.
+- `plain`: the model in its own colours, without joints and regions.
+
+## A model in one piece
+
+Without regions a sleeve that touches the hip is glued to it, and hair moves with the shoulder it lies on. You decide what the parts are and draw them on the pictures; the tool finds their borders, places the bones, shares out the skin and cuts what is only stuck together.
+
+1. **List the parts** that swing by themselves (hair, ribbons, sleeves, skirt, tails of a coat, a cape) and those that only touch the body (an arm on the hip, a thing in the hand). Look with `plain` from all four sides.
+2. **Paint.** Each part is a `[[region]]` with strokes over it, and `body` is the rest. Regions grow from their strokes until they meet, and stop most easily where the colour changes. A stroke stays on the layer where it starts, so start it on the part. One to four strokes for a part are enough to begin with, on each side that shows it.
+3. **Call `joints`** and look at the colours, then paint where a colour is wrong: a stroke of the right region over the wrong patch. Look at hands, at the inside of sleeves and between the legs with `near`, because a finger that belongs to the hair flies off with it.
+4. **Draw the chains**, each from where the part is attached to its tip, in the order in which they lie side by side. They are white in the pictures.
+5. **`bind`.** In the row `swing` every part with own bones swings to one side: nothing of the body may go with it, and nothing of the part may stay behind.
+
+```toml
+[[region]]
+name = "body"                     # everything that only the joints move; it always needs strokes too
+paint = [
+  { from = "front", at = [[0, 92], [0, 85]] },            # what the two rulers show, here left and up
+  { from = "right", at = [[17, 42], [15, 24]] },          # here forward and up
+]
+
+[[region]]
+name = "ponytail"
+paint = [{ from = "back", at = [[-9, 92], [-9, 80], [-12, 55]] }]
+on = ["head"]                     # the joint that holds it
+chains = [
+  { from = "back", at = [[-8, 93], [-9, 80], [-9, 49]] },
+  { from = "back", at = [[-11, 93], [-18, 78], [-32, 56]] },
+]
+bones = 5                         # in each chain, 4 without this line
+stiffness = 0.5                   # these two go to character.toml, see the topic details
+air = 0.35
+
+[[region]]
+name = "skirt"
+paint = [{ from = "front", at = [[-3, 55], [11, 56]] }]
+on = ["hips", "upper_leg_l", "upper_leg_r"]   # the thighs carry it too, its bones hang from the first
+loose = 0.55                      # how much of the movement is its own, the rest comes from `on`
+chains = [{ from = "front", at = [[-2, 61], [-3, 51]] }, { from = "front", at = [[5, 61], [6, 50]] }]
+bones = 2
+
+[[region]]                        # no chains: it moves only with `on`
+name = "arm_r"
+paint = [{ from = "front", at = [[-15, 70], [-20, 58]] }]
+on = ["upper_arm_r", "lower_arm_r", "hand_r"]
+root = { from = "front", at = [[-9, 84], [-9, 74]] }      # joined to the body here, elsewhere it only touches it
+
+[[soft]]                          # flesh without a border: a bust, a belly
+name = "belly"
+on = "hips"
+left = 0
+forward = 12
+up = 60
+size = [9, 7, 8]                  # how far it reaches to the left, forward and up
+```
+
+- A stroke can have `cut` too, to paint what is hidden from that side.
+- A sleeve hangs `on` the forearm first and the upper arm second. If only the forearm holds it, its upper end tears away at the elbow.
+- Wide parts need a chain for about every third of their width, hair one for each thick strand, a ribbon one. A loose lock far from the rest is a region of its own.
+- `bind` writes a `[[cloth]]` with `grown = true` for every chain and soft place into a new character.toml. It never changes one that exists, but tells you what differs. Tune `stiffness` and `air` there while you look at a clip, no new `bind` is needed.
+- Triangles between parts that only touched are left out. A few hundred in a dense model are normal. A visible hole means that a border runs through the middle of a part.
+- The model keeps its pose as rest pose. With legs apart the feet need the same offset in every key to come under the body.

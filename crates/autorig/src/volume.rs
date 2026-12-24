@@ -56,6 +56,11 @@ impl Volume {
         (c[2] * self.size[1] + c[1]) * self.size[0] + c[0]
     }
 
+    pub fn at(&self, index: usize) -> [usize; 3] {
+        let [x, y, _] = self.size;
+        [index % x, index / x % y, index / (x * y)]
+    }
+
     pub fn cube(&self, p: Vec3) -> Option<[usize; 3]> {
         let c = ((p - self.origin) / self.cell).floor();
         let inside = (0..3).all(|i| c[i] >= 0.0 && (c[i] as usize) < self.size[i]);

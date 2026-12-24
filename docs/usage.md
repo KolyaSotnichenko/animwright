@@ -31,6 +31,8 @@ cargo run --release -- bind hero.rig.toml poses.png
 
 `joints` guesses the joints of a two-legged model, writes them to `hero.rig.toml` and draws them over the model with rulers. The agent or a person corrects the text. `bind` writes `hero-rigged.glb`, with bones named as in Unreal's mannequin, and a `character.toml`, and draws the model in test poses. With `--kind creature` the agent marks the joints of any other body itself. It runs on the processor and needs no neural network.
 
+A sculpted or generated model is often one piece: the hair, sleeves and skirt have grown together with the body. The agent draws strokes over the parts on the pictures. `joints` grows regions from them, `bind` gives each its own chains of bones and cuts what was only stuck together, and the engine then swings them in every clip. `animwright guide autorig` explains the file.
+
 ## Creatures
 
 Animals, insects, birds, fish and monsters use `kind = "creature"` in `character.toml`:

@@ -3,6 +3,7 @@
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
 
+use animwright_autorig::Sight;
 use animwright_engines::Engine as Game;
 use animwright_project::{Author, CHARACTER, Project, Variants, shelf};
 use animwright_unreal::Options;
@@ -43,8 +44,16 @@ struct JointsInput {
     kind: Option<String>,
     /// Replace all joints of a two-legged body with a new guess, for example after changing `facing`.
     guess: Option<bool>,
-    /// Name of a joint to look at closely.
+    /// What to look at closely: a joint, a soft place, or a place as "left,forward,up".
     near: Option<String>,
+    /// Sides to look from: "front", "back", "left", "right", "top", "bottom". Front and right if left out,
+    /// or all four sides around if the file has regions.
+    from: Option<Vec<String>>,
+    /// Hide everything nearer to the viewer than this, in percent on the ruler that points at the viewer:
+    /// with from = ["top"] and 40 you see the legs from above, cut open at that height.
+    cut: Option<f64>,
+    /// Show the model alone, without joints and the colours of its regions.
+    plain: Option<bool>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -241,13 +250,19 @@ impl Server {
     }
 
     #[tool(
-        description = "See a model that has no skeleton, from the front and the side, with rulers and its joints. The first call writes a .rig.toml beside it, with guessed joints for a two-legged body. Correct the joints in that file and call it again.",
+        description = "See a model that has no skeleton, from any side, with rulers, its joints, and the regions of its skin that move by themselves, such as hair and sleeves. The first call writes a .rig.toml beside it, with guessed joints for a two-legged body. Correct that file and call it again. Read the guide's topic autorig first.",
         annotations(read_only_hint = false, destructive_hint = false)
     )]
     async fn joints(&self, Parameters(input): Parameters<JointsInput>) -> CallToolResult {
         run(move || {
             let kind = body::kind(input.kind.as_deref())?;
-            shown(body::joints(&input.model, kind, input.guess.unwrap_or(false), input.near.as_deref())?)
+            let sight = Sight {
+                near: input.near,
+                from: body::sides(input.from.map(|f| f.join(",")).as_deref())?,
+                cut: input.cut,
+                plain: input.plain.unwrap_or(false),
+            };
+            shown(body::joints(&input.model, kind, input.guess.unwrap_or(false), &sight)?)
         })
         .await
     }

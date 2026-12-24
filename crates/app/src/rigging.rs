@@ -90,7 +90,7 @@ impl Rigging {
         let painter = Painter::new(&self.rig.model)?;
         let mut poses = Vec::new();
         for pose in &bound.poses {
-            let pictures = painter.pose(pose, POSE_PIXELS).iter().map(jpeg).collect::<Result<Vec<_>>>()?;
+            let pictures = painter.pose(pose, &bound.cut, POSE_PIXELS).iter().map(jpeg).collect::<Result<Vec<_>>>()?;
             let torn: Vec<&str> = pose.torn.iter().map(|t| t.bone.as_str()).collect();
             poses.push(json!({ "name": pose.name, "pictures": pictures, "torn": torn }));
         }
