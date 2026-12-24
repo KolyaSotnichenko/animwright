@@ -86,8 +86,8 @@ air = 0.0
 | a little firmer | 0.6 | a quarter less |
 | clearly firmer | 0.7 | two fifths less |
 
-- Start from the value that the file has now and go by the same steps. Change both sides alike, and only the part that they named: "the bust" is not the buttocks. Hair goes by steps of 0.1 as well.
-- Compare the swing that `check` prints before and after, and tell the person both. Below 0.35 flesh stops looking like a body; say so before you go there.
+- These are averages of a walk and a jump: a very calm motion can change twice as much. Start from the value that the file has now and go by the same steps, so 0.55 becomes 0.45. Change both sides alike, and only the part that they named: "the bust" is not the buttocks. Hair goes by steps of 0.1 as well.
+- Compare the swing that `check` prints before and after, and tell the person both. Up to about 55 percent in a jump is fine when they asked for it. Below 0.35 flesh stops looking like a body; say so before you go there.
 - If only one clip should be softer, that is in the motion: let the hips drop faster or stop harder in it. The stiffness belongs to the character.
 
 The channel `wind` blows on it: `[left, forward, up]` in model units per second. With `in_place` the air of the walk is there already. Add wind only for weather, not to hold hair off the body.

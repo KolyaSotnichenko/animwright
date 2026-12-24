@@ -101,6 +101,9 @@ foot_l_turn = [-14, 0]
 - **Run:** 14 to 18 frames, stride about 0.7 L to each side, whole body 15 to 30 degrees forward with the head turned back up, elbows bent (`reach` 0.7). Both feet are in the air for a moment before each contact, with the hips highest there; the heel of the leg behind comes up high (`foot_*_turn` pitch 70).
 - **Tired or wounded:** 32 to 44 frames, foot 0.2 to 0.25 L to each side, feet barely lifted, hips lower and 0.1 L or more to the standing side, spine bent and head hanging. The lean moves the arms and the weapon, so convert their directions.
 - **Sneaking:** hips 0.25 L lower, the toes touch first, no bounce.
+- **Which kind of loop:** a game usually wants the cycle on the spot, `in_place`, and moves and turns the character itself. That is also what "a walk in a loop" means. Make a real path only when the person asks for one.
+- **Along a path or a circle:** without `in_place`, `hips` and `foot_*` are places on the ground, so work them out with a short script, one step after another, and keep the script. A foot stands with one place and one yaw from contact to lift, also in a turn. The yaw of the hips, and of each foot when it lands, follows the path; it may grow past 360 degrees, and a loop closes when it ends a whole number of turns later. Lean 2 to 5 degrees into the curve. A key on every frame is fine when a script writes them.
+- **High heels:** a shoe with a heel stands on its ball and its heel as the model was made, and that is `foot_*_turn` pitch 0. Pitch the foot less at the contact than in a flat shoe, about -11, or the heel looks as if it stabbed the ground.
 
 ## Strike
 
