@@ -1,9 +1,11 @@
 # A model without a skeleton
 
-1. Call `joints` with the GLB. It writes `<model>.rig.toml` and shows the model from the front and the side with rulers in percent of its height. A two-legged model gets guessed joints. For any other body pass `kind = "creature"` and mark them yourself.
+1. Call `joints` with the GLB. It writes `<model>.rig.toml` with guessed joints and shows the model from the front and the side with rulers in percent of its height. A body that does not stand on two legs like a person needs `kind = "creature"` in this first call: any number of legs, arms, wings, tails or heads.
 2. **Check the direction first.** In the side view the model must look to the right. If it does not, set `facing` to the axis along which it looks (`"+z"`, `"-z"`, `"+x"`, `"-x"`), or `up = "z"` if it lies down, and call `joints` with `guess`.
-3. Compare every joint with the picture, first those with a `?`. The joints of a two-legged model are `hips`, `chest`, `head` and, with `_l` and `_r`, those of the limbs; `bind` adds a spine between hips and chest by itself, and fingers stay as they are. A joint sits where the limb bends, in the middle of its thickness: `upper_arm` is the shoulder, `lower_arm` the elbow, `hand` the wrist, `upper_leg` the hip socket, `lower_leg` the knee, `foot` the ankle, `toes` the ball of the foot, `head` where the skull meets the neck. Armour, hair, wide clothes and any pose but arms held away from the body mislead the guess: then ignore it and read all joints off the rulers yourself. Use `near` for a close look at one joint.
-4. Edit the file and call `joints` again until nothing is off. Leave out `forward` to put a joint in the middle of the body. Leave out the `_r` joint when it mirrors the `_l` one.
+3. Compare every joint with the picture, first those with a `?`, which says why it is in doubt. A joint sits where the limb bends, in the middle of its thickness. Most guesses are within 2 percent of the height, but the worst are at shoulders, hips and neck, under hair, armour and wide clothes, and on arms that touch the body. Look at those with `near`, and with `cut` where something hides them. If only the left side is right, delete the `_r` joint: it then mirrors the `_l` one.
+   - A two-legged model has `hips`, `chest`, `head` and, with `_l` and `_r`, `upper_arm` (the shoulder), `lower_arm` (the elbow), `hand` (the wrist), `upper_leg` (the hip socket), `lower_leg` (the knee), `foot` (the ankle) and `toes` (the ball of the foot). `head` is where the skull meets the neck. `bind` adds a spine between hips and chest by itself, and fingers stay as they are.
+   - A creature gets a draft, see below.
+4. Edit the file and call `joints` again until nothing is off. Leave out `forward` to put a joint in the middle of the body.
 5. Is it one piece with its hair, sleeves or skirt, or do limbs touch the body? Then mark regions before binding, see below. Models made from a picture or for printing usually need this.
 6. Call `bind`. Look at each test pose: does the elbow bend at the elbow, does the armpit or the hip collapse, does a hard part bend? Skin stretched near a bone usually means that this joint or its neighbour is off. Move it and bind again.
 
@@ -22,7 +24,14 @@ up = 78.5
 forward = -1.0
 ```
 
-A creature's joints also need `parent`; exactly one, `pelvis`, has none. Say how they move with `[[part]]`: `kind` is `leg`, `chain` (spine, neck, head, tail) or `wing`, and `bones` go from the body outwards. For a leg, `foot = true` says that its last bone lies on the ground, and `toes` names a joint after it. Do not call a part `body`. Name the sides `_l` and `_r`.
+**A creature** starts with a draft: `pelvis`, `spine_1` and on, `leg_1_l_1` and on for what stands on the ground, the foremost pair first, `neck`, `tail`, and `limb` for everything else, such as arms, wings, fins and jaws. It knows where limbs are, not what they are, so go through it:
+
+- Rename what you recognise, also in the `parent` of others: `limb_2_l_1` becomes `wing_l_1`. Delete what should not move by itself, such as a horn, with everything that hangs from it.
+- Add what is missing. Short things (ears, claws, a jaw) and what lies close to the body are left out.
+- Put a joint at each real knee, hock and wing bend. The draft places them where the middle line bends most, and spreads them evenly over a straight limb.
+- A wing or a fan of feathers may have a second chain along its edge. Keep it only if it should fold.
+
+A creature's joints also need `parent`; exactly one, `pelvis`, has none. Usually the parts are recognised from the joints. If not, say how they move with `[[part]]`: `kind` is `leg`, `chain` (spine, neck, head, tail) or `wing`, and `bones` go from the body outwards. For a leg, `foot = true` says that its last bone lies on the ground, and `toes` names a joint after it. Do not call a part `body`. Name the sides `_l` and `_r`.
 
 ```toml
 kind = "creature"

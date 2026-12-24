@@ -28,6 +28,8 @@ const BONE: Color = [255, 190, 40];
 const SIDE: u32 = 744;
 const MARGIN: u32 = 36;
 const GAP: u32 = 8;
+/// A body this many times longer or wider than high is drawn in pictures below each other.
+const LONG: f32 = 1.8;
 
 /// Regions in a picture, one after another. The body keeps its own look, but without colour.
 const TINTS: [(Color, &str); 12] = [
@@ -130,6 +132,37 @@ impl Frame {
     }
 }
 
+/// One picture among several: a square, of which only a band in the middle is kept.
+struct Sheet {
+    frame: Frame,
+    pixels: u32,
+    band: u32,
+}
+
+impl Sheet {
+    fn new(side: Side, [low, high]: [Vec3; 2], near: Option<Vec3>, model: &Model) -> Self {
+        let axes = side.axes();
+        let whole = |size: f32| Frame { axes, center: (low + high) / 2.0, size };
+        if let Some(center) = near {
+            return Self { frame: Frame { axes, center, size: model.height * 0.24 }, pixels: SIDE, band: SIDE };
+        }
+        let span = high - low;
+        if span.max_element() < span.y * LONG {
+            return Self { frame: whole(span.max_element() * 1.06), pixels: SIDE, band: SIDE };
+        }
+        let [across, along] = side.rulers().map(|axis| axis.dot(span) * 1.06);
+        let pixels = SIDE * 2 + GAP;
+        let size = across.max(along * pixels as f32 / SIDE as f32);
+        let band = (along / size * pixels as f32).ceil() as u32;
+        Self { frame: whole(size), pixels, band: band.clamp(64, SIDE) }
+    }
+
+    /// Rows above the band.
+    fn skip(&self) -> u32 {
+        (self.pixels - self.band) / 2
+    }
+}
+
 struct Style<'a> {
     regions: Option<(&'a [u8], u8)>,
     /// Nothing nearer to the viewer than this depth is drawn.
@@ -207,67 +240,69 @@ impl<'a> Painter<'a> {
     pub fn marks(&self, marks: &[Mark], shown: &Shown) -> RgbImage {
         let rest: Vec<Vec<Vec3>> = self.model.parts.iter().map(|p| p.points.clone()).collect();
         let (low, high) = bounds(rest.iter().flatten());
-        let (center, size) = match shown.near {
-            Some(p) => (p, self.model.height * 0.24),
-            None => ((low + high) / 2.0, (high - low).max_element() * 1.06),
-        };
         let sides = match (shown.from, shown.regions) {
             ([], None) if shown.strokes.is_empty() => &[Side::Front, Side::Right][..],
             ([], _) => &[Side::Front, Side::Right, Side::Back, Side::Left][..],
             (some, _) => some,
         };
-        let row_height = MARGIN * 2 + SIDE;
-        let pictures_height = row_height * sides.len().div_ceil(2) as u32;
+        let sheets: Vec<Sheet> =
+            sides.iter().map(|side| Sheet::new(*side, [low, high], shown.near, self.model)).collect();
+        // A long body needs the whole width, or its joints would lie on top of each other.
+        let wide = sheets.iter().any(|s| s.pixels > SIDE);
+        let columns = if wide { 1 } else { 2 };
+        let mut tops = Vec::new();
+        let mut pictures_height = 0;
+        for row in sheets.chunks(columns) {
+            tops.push(pictures_height);
+            pictures_height += MARGIN * 2 + row[0].band;
+        }
         let rows = marks.len().div_ceil(2) as u32;
         let legend = shown.legend.len().div_ceil(2) as u32;
         let height = pictures_height + 10 + (rows + legend) * 13 + 8;
         let mut sheet = RgbImage::from_pixel(GAP * 3 + SIDE * 2 + MARGIN, height, Rgb(PAPER));
         let pictures: Vec<RgbImage> = sides
             .par_iter()
-            .map(|side| {
-                let frame = Frame { axes: side.axes(), center, size };
-                let limit = side.limit(shown.cut, self.model, &frame);
+            .zip(&sheets)
+            .map(|(side, paper)| {
+                let frame = &paper.frame;
+                let limit = side.limit(shown.cut, self.model, frame);
                 let mut picture =
-                    self.solid(&rest, &frame, SIDE, LIGHT, &Style { regions: shown.regions, limit, cut: &[] });
-                self.rulers(&mut picture, *side, &frame);
+                    self.solid(&rest, frame, paper.pixels, LIGHT, &Style { regions: shown.regions, limit, cut: &[] });
+                self.rulers(&mut picture, *side, paper);
                 for (_, stroke) in shown.strokes.iter().filter(|(from, s)| from == side && !s.is_empty()) {
-                    let at = |p: &Vec3| [0, 1].map(|k| frame.at(*p)[k] * f64::from(SIDE));
+                    let at = |p: &Vec3| [0, 1].map(|k| frame.at(*p)[k] * f64::from(paper.pixels));
                     line(&mut picture, at(&stroke[0]), at(&stroke[0]), 4, [0, 0, 0]);
                     stroke.windows(2).for_each(|w| line(&mut picture, at(&w[0]), at(&w[1]), 1, [0, 0, 0]));
                 }
-                self.joints(&mut picture, &frame, marks, shown.chains);
-                picture
+                self.joints(&mut picture, paper, marks, shown.chains);
+                image::imageops::crop_imm(&picture, 0, paper.skip(), paper.pixels, paper.band).to_image()
             })
             .collect();
-        for (i, (side, picture)) in sides.iter().zip(&pictures).enumerate() {
-            let x = MARGIN + (i as u32 % 2) * (SIDE + GAP);
-            let top = i as u32 / 2 * row_height;
+        for (i, ((side, picture), paper)) in sides.iter().zip(&pictures).zip(&sheets).enumerate() {
+            let column = i % columns;
+            let x = MARGIN + column as u32 * (SIDE + GAP);
+            let top = tops[i / columns];
             let title = match shown.cut {
                 Some(cut) => format!("{}, cut at {cut}", side.title()),
                 None => side.title().to_owned(),
             };
             text(&mut sheet, x, top + 6, 1, INK, &title);
             sheet.copy_from(picture, x, top + MARGIN).expect("the picture fits the sheet");
-            let frame = Frame { axes: side.axes(), center, size };
-            for (value, at) in self.ticks(*side, &frame, 0) {
+            for (value, at) in self.ticks(*side, paper, 0) {
                 let label = format!("{value}");
                 let left = (x + at).saturating_sub(label.len() as u32 * LETTER / 2);
                 text(&mut sheet, left, top + MARGIN - 12, 1, FAINT, &label);
-                text(&mut sheet, left, top + MARGIN + SIDE + 4, 1, FAINT, &label);
+                text(&mut sheet, left, top + MARGIN + paper.band + 4, 1, FAINT, &label);
             }
             // The picture on the right shares the ruler on the left when both count the same.
-            let own = i % 2 == 0 || sides[i - 1].axes()[1] != side.axes()[1];
+            let own = column == 0 || sides[i - 1].axes()[1] != side.axes()[1];
             if own {
-                let left = if i % 2 == 0 { 4 } else { x + 2 };
-                for (value, at) in self.ticks(*side, &frame, 1) {
-                    text(
-                        &mut sheet,
-                        left,
-                        top + MARGIN + at - 4,
-                        1,
-                        if i % 2 == 0 { FAINT } else { [90, 20, 20] },
-                        &format!("{value:>3}"),
-                    );
+                let left = if column == 0 { 4 } else { x + 2 };
+                let color = if column == 0 { FAINT } else { [90, 20, 20] };
+                let seen = paper.skip()..paper.skip() + paper.band;
+                for (value, at) in self.ticks(*side, paper, 1).into_iter().filter(|(_, at)| seen.contains(at)) {
+                    let y = (top + MARGIN + at - paper.skip()).saturating_sub(4);
+                    text(&mut sheet, left, y, 1, color, &format!("{value:>3}"));
                 }
             }
         }
@@ -289,12 +324,13 @@ impl<'a> Painter<'a> {
         sheet
     }
 
-    fn joints(&self, picture: &mut RgbImage, frame: &Frame, marks: &[Mark], chains: &[(Vec3, Vec3)]) {
+    fn joints(&self, picture: &mut RgbImage, paper: &Sheet, marks: &[Mark], chains: &[(Vec3, Vec3)]) {
+        let (frame, pixels) = (&paper.frame, f64::from(paper.pixels));
         let pixel = |p: Vec3| {
             let [x, y, _] = frame.at(p);
-            [x * f64::from(SIDE), y * f64::from(SIDE)]
+            [x * pixels, y * pixels]
         };
-        let shown = |p: [f64; 2]| p.iter().all(|v| (0.0..f64::from(SIDE)).contains(v));
+        let shown = |p: [f64; 2]| p.iter().all(|v| (0.0..pixels).contains(v));
         for (a, b) in chains {
             let (a, b) = (pixel(*a), pixel(*b));
             if shown(a) && shown(b) {
@@ -393,25 +429,28 @@ impl<'a> Painter<'a> {
         sheet
     }
 
-    /// Whole tens of percent on one axis of the picture, with their pixel.
-    fn ticks(&self, side: Side, frame: &Frame, axis: usize) -> Vec<(i32, u32)> {
-        let step = if frame.size < self.model.height * 0.5 { 2 } else { 10 };
-        (-60..=100)
+    /// Round percents on one axis of the picture, far enough apart to be read, with their pixel.
+    fn ticks(&self, side: Side, paper: &Sheet, axis: usize) -> Vec<(i32, u32)> {
+        let pixels = f64::from(paper.pixels);
+        let percent = pixels * f64::from(self.model.height / paper.frame.size) / 100.0;
+        let far = |step: &i32| f64::from(*step) * percent >= 40.0;
+        let step = [1, 2, 5, 10, 20, 50, 100, 200, 500].into_iter().find(far).unwrap_or(1000);
+        (-100..=100)
             .map(|i| i * step)
             .filter_map(|value| {
                 let p = side.rulers()[axis] * (value as f32 / 100.0 * self.model.height);
                 // Only this axis matters, so the others may stay at zero.
-                let at = frame.at(p)[axis] * f64::from(SIDE);
-                (at >= 0.0 && at < f64::from(SIDE)).then_some((value, at as u32))
+                let at = paper.frame.at(p)[axis] * pixels;
+                (at >= 0.0 && at < pixels).then_some((value, at as u32))
             })
             .collect()
     }
 
-    fn rulers(&self, picture: &mut RgbImage, side: Side, frame: &Frame) {
+    fn rulers(&self, picture: &mut RgbImage, side: Side, paper: &Sheet) {
         for axis in 0..2 {
-            for (value, at) in self.ticks(side, frame, axis) {
+            for (value, at) in self.ticks(side, paper, axis) {
                 let strength = if value == 0 || value == 50 { 90 } else { 45 };
-                for i in 0..SIDE {
+                for i in 0..paper.pixels {
                     let (x, y) = if axis == 0 { (at, i) } else { (i, at) };
                     let pixel = picture.get_pixel_mut(x, y);
                     pixel.0.iter_mut().for_each(|c| *c = (u32::from(*c) * (255 - strength) / 255) as u8);

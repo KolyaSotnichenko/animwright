@@ -5,9 +5,11 @@
 //! an ordinary skinned GLB, which the rest of Animwright reads like any other.
 
 mod bind;
+mod draft;
 mod draw;
 mod file;
 mod joints;
+mod limbs;
 mod model;
 mod patch;
 mod pose;
@@ -16,6 +18,7 @@ mod volume;
 mod write;
 
 use std::borrow::Cow;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
@@ -26,6 +29,7 @@ pub use bind::{Cut, Weights};
 pub use draw::{Painter, Plain, Shown, describe};
 pub use file::{Facing, Joint, Kind, Part, Region, RigFile, Side, Soft, Stroke, Up};
 pub use joints::{BIPED, Bone, Mark};
+pub use limbs::Limb;
 pub use model::Model;
 pub use pose::{TestPose, Torn};
 
@@ -72,7 +76,7 @@ pub struct Picture {
 
 impl AutoRig {
     /// Opens a rig file, or a model. A model without a rig file gets one, with
-    /// guessed joints when `kind` has two legs.
+    /// guessed joints.
     pub fn open(path: &Path, kind: Kind) -> Result<Self> {
         let is_model = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("glb"));
         let at = if is_model { RigFile::beside(path) } else { path.to_owned() };
@@ -83,25 +87,24 @@ impl AutoRig {
         }
         let mut file = RigFile { kind, ..RigFile::new(path)? };
         let (model, volume) = read(&at, &file)?;
-        if kind == Kind::Biped {
-            file.joints = joints::guess(&model, &volume);
-        }
+        file.joints = first(kind, &model, &volume);
         file.save(&at)?;
         Ok(Self { path: at, file, model, volume })
     }
 
-    /// Replaces all joints of a two-legged body with a new guess, for example
-    /// after `facing` was corrected.
+    /// Replaces all joints with a new guess, for example after `facing` was corrected.
     pub fn guess(&mut self) -> Result<()> {
-        if self.file.kind != Kind::Biped {
-            bail!("joints can be guessed only for a two-legged body");
-        }
-        self.file.joints = joints::guess(&self.model, &self.volume);
+        self.file.joints = first(self.file.kind, &self.model, &self.volume);
         self.file.save(&self.path)
     }
 
     pub fn marks(&self) -> Result<Vec<Mark>> {
         joints::marks(&self.file, &self.model, &self.volume)
+    }
+
+    /// The middle lines of everything that sticks out of the body, longest way first.
+    pub fn limbs(&self) -> Vec<Limb> {
+        limbs::limbs(&self.volume, &limbs::depth(&self.volume))
     }
 
     /// What the agent or the person should know besides the joints.
@@ -110,6 +113,13 @@ impl AutoRig {
         if self.file.kind == Kind::Biped && joints::looks_away(&self.marks()?, &self.volume) {
             notes.push(
                 "the feet point backwards: if the model looks away, change `facing` and guess the joints again".into(),
+            );
+        }
+        let (across, along) = (self.volume.mirrors(0), self.volume.mirrors(2));
+        if along > 0.85 && along > across + 0.15 {
+            notes.push(
+                "the front and the back of this body are alike and its sides are not, so it probably looks to one side: check the pictures, change `facing` and guess the joints again"
+                    .into(),
             );
         }
         Ok(notes)
@@ -351,6 +361,14 @@ pub struct Saved {
     pub character: PathBuf,
     /// False when the folder already had one, which is never overwritten.
     pub new_character: bool,
+}
+
+/// The joints that a new rig file starts with.
+fn first(kind: Kind, model: &Model, volume: &Volume) -> BTreeMap<String, Joint> {
+    match kind {
+        Kind::Biped => joints::guess(model, volume),
+        Kind::Creature => draft::draft(model, volume),
+    }
 }
 
 fn read(at: &Path, file: &RigFile) -> Result<(Model, Volume)> {

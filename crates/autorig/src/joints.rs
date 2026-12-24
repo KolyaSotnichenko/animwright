@@ -6,6 +6,7 @@ use anyhow::{Result, bail};
 use glam::Vec3;
 
 use crate::file::{Joint, Kind, RigFile};
+use crate::limbs::{self, Limb};
 use crate::model::Model;
 use crate::volume::Volume;
 
@@ -354,106 +355,260 @@ fn tip(name: &str, at: Vec3, parent: Option<Vec3>, model: &Model, volume: &Volum
     if inside.distance(at) < step { at + along * model.height * 0.02 } else { inside }
 }
 
-/// A first guess for a two-legged body with its arms away from it. It is meant
-/// to be looked at and corrected, not trusted.
+/// A first guess for a two-legged body. It is meant to be looked at and corrected, not trusted.
 pub fn guess(model: &Model, volume: &Volume) -> BTreeMap<String, Joint> {
     let h = model.height;
-    let shape = Silhouette::new(volume);
-    let central = |y: f32| shape.across(y).into_iter().find(|r| r.0 <= 0.0 && r.1 >= 0.0);
-    let wide = |y: f32| central(y).map_or(0.0, |r| r.1 - r.0);
-    let heights: Vec<f32> = (1..=100).map(|i| h * i as f32 / 100.0).collect();
-
-    // Between the legs nothing is in the middle.
-    let crotch = heights.iter().rfind(|y| **y < h * 0.6 && central(**y).is_none()).copied();
-    let crotch = crotch.filter(|y| *y > h * 0.05).map_or(h * 0.46, |y| y + h * 0.005);
-    // The farthest place on each side is a hand.
-    let hand = |side: f32| {
-        let far = |y: f32| shape.across(y).into_iter().map(|r| if side > 0.0 { r.1 } else { -r.0 }).fold(0.0, f32::max);
-        heights.iter().filter(|y| **y > crotch * 0.6).map(|y| (far(*y), *y)).max_by(|a, b| a.0.total_cmp(&b.0)).unwrap()
+    let depth = limbs::depth(volume);
+    let limbs = limbs::limbs(volume, &depth);
+    let shape = Slices::new(volume, &depth, h);
+    let arms = arms(&limbs, &shape);
+    let shoulders: Vec<f32> = arms.iter().flatten().map(|a| a[0].y).collect();
+    let shoulder = match shoulders.as_slice() {
+        [] => h * 0.79,
+        list => list.iter().sum::<f32>() / list.len() as f32,
     };
-    let hands = [hand(1.0), hand(-1.0)];
-    // The neck is the narrowest place with something wider above it.
-    let low = crotch + (h - crotch) * 0.4;
-    let level = hands[0].1.max(hands[1].1);
-    let mut above = 0f32;
-    let mut neck = None;
-    for y in heights.iter().rev().filter(|y| **y > low) {
-        let width = wide(*y);
-        if width < above * 0.9 && neck.is_none_or(|(w, _)| width < w) {
-            neck = Some((width, *y));
-        }
-        above = above.max(width);
-        // Level arms make everything below them look wide.
-        if *y < level && width > h * 0.5 {
-            break;
-        }
-    }
-    let neck = neck.map_or(crotch + (h - crotch) * 0.75, |n| n.1);
-    let trunk = neck - crotch;
+    let crotch = shape.crotch(shoulder);
+    let depths: Vec<f32> = arms.iter().flatten().map(|a| a[0].z).collect();
+    let middle = (!depths.is_empty()).then(|| depths.iter().sum::<f32>() / depths.len() as f32);
+    // A big head on a short body also has short legs.
+    let stout = ((0.72 - shoulder / h) / 0.27).clamp(0.0, 1.0);
+    let usual = shoulder * (0.6 - 0.27 * stout);
+    let hidden = crotch.is_none_or(|c| c < usual - shoulder * 0.12);
+    let crotch = crotch.filter(|_| !hidden).unwrap_or(usual);
+    let hip = crotch + shoulder * (0.06 + 0.07 * stout);
+    let neck = shape.neck(shoulder, middle);
+    let head = neck.map_or(shoulder + (h - shoulder) * 0.35, |n| n.y + h * 0.015);
+    let head = Vec3::new(0.0, head.max(shoulder + (h - shoulder) * 0.1), neck.unwrap_or_default().z);
+    let hips = hip + shoulder * 0.035;
 
     let mut out: BTreeMap<String, Joint> = BTreeMap::new();
     let round = |v: f32| (f64::from(v / h) * 1000.0).round() / 10.0;
-    let mut put = |name: String, x: f32, y: f32, z: Option<f32>| {
-        out.insert(name, Joint { left: round(x), up: round(y), forward: z.map(round), ..Joint::default() });
+    let mut put = |name: String, at: Vec3, deep: bool, doubt: Option<&str>| {
+        let forward = deep.then(|| round(at.z));
+        let doubt = doubt.map(String::from);
+        out.insert(name, Joint { left: round(at.x), up: round(at.y), forward, doubt, ..Joint::default() });
     };
-    let hips = crotch + trunk * 0.27;
-    put("hips".into(), 0.0, hips, None);
-    put("chest".into(), 0.0, hips + (neck - hips) * 0.58, None);
-    put("head".into(), 0.0, neck + h * 0.01, None);
-    for (suffix, side, (far, far_y)) in [("l", 1.0f32, hands[0]), ("r", -1.0, hands[1])] {
-        let leg = |y: f32| {
-            let runs = shape.across(y);
-            let own = runs.iter().filter(|r| (r.0 + r.1) * side > 0.0 && r.0 * r.1 >= 0.0);
-            own.max_by(|a, b| (a.1 - a.0).total_cmp(&(b.1 - b.0))).map(|r| (r.0 + r.1) / 2.0)
-        };
-        let ankle = (h * 0.06).min(crotch * 0.4);
-        let ankle_x = leg(ankle * 1.4).unwrap_or(side * h * 0.06);
-        let hip = (leg(crotch * 0.93).unwrap_or(ankle_x) * 0.9, crotch + trunk * 0.19);
-        let knee = ankle + (hip.1 - ankle) * 0.51;
-        put(format!("upper_leg_{suffix}"), hip.0, hip.1, None);
-        put(format!("lower_leg_{suffix}"), leg(knee).unwrap_or((hip.0 + ankle_x) / 2.0), knee, None);
-        put(format!("foot_{suffix}"), ankle_x, ankle, None);
-        let toes = Vec3::new(leg(h * 0.015).unwrap_or(ankle_x), h * 0.015, 0.0);
+    let legs = hidden.then_some("the legs are hidden here, so this is only where they usually are");
+    put("hips".into(), Vec3::Y * hips, false, legs);
+    let chest = shoulder - (shoulder - hips) * 0.3;
+    put("chest".into(), Vec3::Y * chest, false, None);
+    let unsure = neck.is_none().then_some("no neck was found, so this is only where it usually is");
+    put("head".into(), head, neck.is_some(), unsure);
+    for (suffix, side, arm) in [("l", 1.0f32, arms[0]), ("r", -1.0, arms[1])] {
+        let ankle = (shape.ankle(side, hip) + h * 0.01).clamp(hip * (0.085 + 0.18 * stout), hip * (0.2 + 0.1 * stout));
+        let knee = ankle + (hip - ankle) * 0.51;
+        let ankle_x = shape.leg(ankle * 1.4, side).unwrap_or(side * h * 0.06);
+        let hip_x = shape.leg(crotch * 0.93, side).unwrap_or(ankle_x) * 0.95;
+        let knee_x = if hidden { (hip_x + ankle_x) / 2.0 } else { shape.leg(knee, side).unwrap_or(ankle_x) };
+        put(format!("upper_leg_{suffix}"), Vec3::new(hip_x, hip, 0.0), false, legs);
+        put(format!("lower_leg_{suffix}"), Vec3::new(knee_x, knee, 0.0), false, legs);
+        // At the ankle the foot already begins, so its middle lies in front of the shin that stands on it.
+        let depth =
+            |up: f32| thickest(volume, Vec3::new(ankle_x, up, 0.0), 2).map(|(back, front)| (back + front) / 2.0);
+        let back = [ankle, ankle * 1.3, ankle * 1.6].into_iter().filter_map(depth).min_by(f32::total_cmp);
+        put(format!("foot_{suffix}"), Vec3::new(ankle_x, ankle, back.unwrap_or_default()), back.is_some(), None);
+        let toes = Vec3::new(shape.leg(h * 0.015, side).unwrap_or(ankle_x), h * 0.015, 0.0);
         let ball = thickest(volume, toes, 2).map(|(heel, toe)| heel + (toe - heel) * 0.68);
-        put(format!("toes_{suffix}"), toes.x, toes.y, ball);
+        put(format!("toes_{suffix}"), toes.with_z(ball.unwrap_or_default()), ball.is_some(), None);
 
-        // The arm is thin until it meets the torso.
-        let arm = |x: f32, near: f32| {
-            let away = |r: &(f32, f32)| (r.0 - near).max(near - r.1).max(0.0);
-            shape.upright(x * side).into_iter().min_by(|a, b| away(a).total_cmp(&away(b)))
-        };
-        let steps: Vec<f32> = (0..60).map(|i| far * (1.0 - i as f32 / 60.0)).collect();
-        let mut path: Vec<(f32, f32)> = Vec::new();
-        let mut thick: Vec<f32> = Vec::new();
-        for x in steps {
-            let near = path.last().map_or(far_y, |p| p.1);
-            let Some(run) = arm(x, near) else { continue };
-            let width = run.1 - run.0;
-            let mut sorted = thick.clone();
-            sorted.sort_by(f32::total_cmp);
-            // Compared with the body too, because fingers are thinner than the arm.
-            if path.len() > 6 && width > trunk * 0.33 && width > sorted[sorted.len() / 2] * 1.3 {
-                break;
-            }
-            path.push((x, (run.0 + run.1) / 2.0));
-            thick.push(width);
+        let usual = [0.0, 0.14, 0.29].map(|x| Vec3::new((0.09 + x) * h * side, shoulder, 0.0));
+        let unsure = arm.is_none().then_some("no arm was found on this side, so this is only a place to start from");
+        for (name, at) in ["upper_arm", "lower_arm", "hand"].iter().zip(arm.unwrap_or(usual)) {
+            put(format!("{name}_{suffix}"), at, arm.is_some(), unsure);
         }
-        let inner = path.last().map_or(h * 0.1, |p| p.0);
-        // The last steps already lean towards the torso.
-        let shoulder = path.len().checked_sub(4).map_or((h * 0.1, neck - trunk * 0.13), |i| path[i]);
-        let shoulder = (inner * 0.92, shoulder.1.min(neck));
-        let length = far - shoulder.0;
-        let at = |t: f32| {
-            let x = shoulder.0 + length * t;
-            let nearest = path.iter().min_by(|a, b| (a.0 - x).abs().total_cmp(&(b.0 - x).abs()));
-            (x * side, nearest.map_or(shoulder.1, |p| p.1))
-        };
-        let (elbow, wrist) = (at(0.38), at(0.74));
-        put(format!("upper_arm_{suffix}"), shoulder.0 * side, shoulder.1, None);
-        put(format!("lower_arm_{suffix}"), elbow.0, elbow.1, None);
-        put(format!("hand_{suffix}"), wrist.0, wrist.1, None);
     }
     out
+}
+
+/// Shoulder, elbow and wrist.
+type Arm = [Vec3; 3];
+
+/// The two limbs that are most like arms, and like each other.
+fn arms(limbs: &[Limb], shape: &Slices) -> [Option<Arm>; 2] {
+    let h = shape.height;
+    let across = Vec3::new(-1.0, 1.0, 1.0);
+    // Nobody has shoulders this far above the legs, but a hat has a rim there.
+    let highest = shape.crotch(h).map_or(h, |c| c / 0.27);
+    let mut found: Vec<(f32, Arm, f32)> = Vec::new();
+    for side in [1.0, -1.0] {
+        let own = (0..limbs.len()).flat_map(|i| arm(limbs, i, side, h));
+        found.extend(own.map(|(score, arm)| (if arm[0].y > highest { score * 0.2 } else { score }, arm, side)));
+    }
+    let unlike = |a: &Arm, b: &Arm| (0..3).map(|i| a[i].distance(b[i] * across)).sum::<f32>() / h;
+    let mut best: Option<(f32, Arm, Arm)> = None;
+    let mut offer = |score: f32, left: Arm, right: Arm| {
+        if best.is_none_or(|b| score > b.0) {
+            best = Some((score, left, right));
+        }
+    };
+    for (score, arm, side) in &found {
+        for (other_score, other, _) in found.iter().filter(|f| *side > 0.0 && f.2 < 0.0) {
+            offer((score + other_score) / (1.0 + 30.0 * unlike(arm, other)), *arm, *other);
+        }
+        // Something may hide the other arm. It is there if the body is.
+        let other = arm.map(|p| p * across);
+        if other[1..].iter().all(|p| shape.volume.is_solid(*p)) {
+            let [left, right] = if *side > 0.0 { [*arm, other] } else { [other, *arm] };
+            offer(*score, left, right);
+        }
+    }
+    match best {
+        Some((_, left, right)) => [Some(left), Some(right)],
+        None => [1.0, -1.0].map(|side| {
+            let own = found.iter().filter(|f| f.2 == side);
+            own.max_by(|a, b| a.0.total_cmp(&b.0)).map(|f| f.1)
+        }),
+    }
+}
+
+/// The arms that a limb may be, one for every place where it could meet the trunk, and how likely they are.
+fn arm(limbs: &[Limb], limb: usize, side: f32, h: f32) -> Vec<(f32, Arm)> {
+    let tip = limbs[limb].tip();
+    if tip.x * side < h * 0.05 || tip.y < h * 0.12 {
+        return Vec::new();
+    }
+    let way = limbs::inwards(limbs, limb);
+    let mut arc = vec![0.0];
+    way.windows(2).for_each(|w| arc.push(arc[arc.len() - 1] + w[0].0.distance(w[1].0)));
+    let median = |from: f32, to: f32| {
+        let own = way.iter().zip(&arc).filter(|(_, a)| (from..=to).contains(*a));
+        let mut own: Vec<f32> = own.map(|(w, _)| w.1).collect();
+        own.sort_by(f32::total_cmp);
+        own.get(own.len() / 2).copied()
+    };
+    // An arm grows where it meets the trunk, more than a forearm grows above the wrist.
+    let part = h * 0.03;
+    let growth = |i: usize| {
+        let before = median(arc[i] - part * 3.0, arc[i] - part)?;
+        Some(median(arc[i] + part, arc[i] + part * 2.5)? / before)
+    };
+    let place = |end: f32, share: f32| way[arc.iter().position(|a| *a >= end * (1.0 - share)).unwrap_or(0)].0;
+    let joints = |end: f32| [place(end, 0.0), place(end, 0.35), place(end, 0.715)];
+    // Long and round. The rim of a hat or a strand of hair is long and thin.
+    let likely = |end: f32| {
+        let own = way.iter().zip(&arc).filter(|(_, a)| (end * 0.1..end * 0.9).contains(*a));
+        let mut own: Vec<f32> = own.map(|(w, _)| w.1).collect();
+        own.sort_by(f32::total_cmp);
+        end * own.get(own.len() / 4).copied().unwrap_or_default().powi(2)
+    };
+    let growths: Vec<f32> = (0..way.len()).map(|i| growth(i).unwrap_or(0.0)).collect();
+    let mut found = Vec::new();
+    for (i, most) in growths.iter().enumerate() {
+        let near = |j: &usize| (arc[*j] - arc[i]).abs() < part * 1.5;
+        if *most < 1.2 || (0..way.len()).filter(near).any(|j| growths[j] > *most) {
+            continue;
+        }
+        let start = (0..=i).rev().take_while(|j| growths[*j] >= most * 0.9).last().unwrap_or(i);
+        let end = arc[start];
+        let Some(thick) = median(end * 0.3, end * 0.8).filter(|_| end > h * 0.15) else { continue };
+        // Farther in is the spine, not a shoulder.
+        if way[start].0.x * side < (thick * 1.5).max(h * 0.045) {
+            continue;
+        }
+        found.push((likely(end) * (most - 1.0).min(0.6), joints(end)));
+    }
+    // A stout arm is as thick as the trunk is deep, and does not grow at all.
+    if let Some(thick) = median(0.0, h * 0.2)
+        && let Some(i) = way.iter().position(|w| w.0.x * side < (thick * 1.8).max(h * 0.07))
+        && arc[i] > h * 0.15
+    {
+        found.push((likely(arc[i]) * 0.15, joints(arc[i])));
+    }
+    found
+}
+
+/// The body cut into slices from the feet to the head.
+struct Slices<'a> {
+    volume: &'a Volume,
+    depth: &'a [f32],
+    height: f32,
+}
+
+impl<'a> Slices<'a> {
+    fn new(volume: &'a Volume, depth: &'a [f32], height: f32) -> Self {
+        Self { volume, depth, height }
+    }
+
+    fn levels(&self) -> impl DoubleEndedIterator<Item = f32> {
+        let step = self.volume.cell;
+        (0..(self.height / step) as usize).map(move |i| (i as f32 + 0.5) * step)
+    }
+
+    /// How much is solid from the front to the back, at a place seen from the front.
+    fn thick(&self, x: f32, y: f32) -> f32 {
+        self.volume.runs(Vec3::new(x, y, 0.0), 2).iter().map(|r| r.1 - r.0).sum()
+    }
+
+    /// The middle of the leg on one side at a height, seen from the front.
+    fn leg(&self, y: f32, side: f32) -> Option<f32> {
+        let cell = self.volume.cell;
+        let columns: Vec<f32> =
+            (0..(self.height * 0.25 / cell) as usize).map(|i| self.thick((i as f32 + 0.5) * cell * side, y)).collect();
+        let thickest = (0..columns.len()).max_by(|a, b| columns[*a].total_cmp(&columns[*b]))?;
+        let own = |i: &usize| columns[*i] > columns[thickest] * 0.4;
+        let from = (0..=thickest).rev().take_while(own).last()?;
+        let to = (thickest..columns.len()).take_while(own).last()?;
+        Some((from + to + 1) as f32 / 2.0 * cell * side)
+    }
+
+    /// Where the legs part. Thighs that touch are still much thinner between them than in the middle of each.
+    fn crotch(&self, shoulder: f32) -> Option<f32> {
+        let cell = self.volume.cell;
+        let parted = |y: f32| {
+            let most = |from: f32, to: f32| {
+                let steps = ((to - from) / cell).ceil() as usize;
+                (0..=steps).map(|i| self.thick(from + (to - from) * i as f32 / steps as f32, y)).fold(0.0, f32::max)
+            };
+            let middle = (-2..=2).map(|i| self.thick(i as f32 * cell, y)).fold(f32::INFINITY, f32::min);
+            let reach = self.height * 0.15;
+            middle < 0.6 * most(cell, reach).min(most(-reach, -cell))
+        };
+        self.levels().filter(|y| *y < shoulder * 0.75).rfind(|y| parted(*y))
+    }
+
+    /// The thinnest place between the shoulders and something thicker above.
+    fn neck(&self, shoulder: f32, middle: Option<f32>) -> Option<Vec3> {
+        let volume = self.volume;
+        // The largest ball at a height does not see a collar, and above the shoulders it is not in the hair behind.
+        let near = |z: f32| middle.is_none_or(|m| (z - m).abs() < self.height * 0.06);
+        let ball = |y: f32| {
+            let reach = (self.height * 0.05 / volume.cell) as i32;
+            let start = |i: i32| volume.cube(Vec3::new(i as f32 * volume.cell, y, volume.origin.z));
+            let slice =
+                (-reach..=reach).filter_map(start).flat_map(|[x, y, _]| (0..volume.size[2]).map(move |z| [x, y, z]));
+            let size = |c: &[usize; 3]| self.depth[volume.index(*c)];
+            let slice = slice.filter(|c| near(volume.center(*c).z));
+            slice.max_by(|a, b| size(a).total_cmp(&size(b))).map(|c| (volume.center(c), size(&c)))
+        };
+        let high = shoulder + (self.height - shoulder) * 0.6;
+        let mut most = 0f32;
+        let mut best: Option<(Vec3, f32)> = None;
+        for (at, size) in self.levels().rev().take_while(|y| *y > shoulder).filter_map(ball) {
+            if at.y < high && size < most * 0.9 && best.is_none_or(|b| size < b.1) {
+                best = Some((at, size));
+            }
+            most = most.max(size);
+        }
+        best.map(|b| b.0)
+    }
+
+    /// Where the shin meets the foot: below it the body is longer from the heel to the toes.
+    fn ankle(&self, side: f32, hip: f32) -> f32 {
+        let long = |y: f32| {
+            let cell = self.volume.cell;
+            let steps = (self.height * 0.2 / cell) as usize;
+            (1..steps)
+                .filter_map(|i| {
+                    let runs = self.volume.runs(Vec3::new(i as f32 * cell * side, y, 0.0), 2);
+                    Some(runs.last()?.1 - runs.first()?.0)
+                })
+                .fold(0.0, f32::max)
+        };
+        let mut shin: Vec<f32> = self.levels().filter(|y| (hip * 0.2..hip * 0.4).contains(y)).map(long).collect();
+        shin.sort_by(f32::total_cmp);
+        let shin = shin.get(shin.len() / 2).copied().unwrap_or_default();
+        self.levels().filter(|y| *y < hip * 0.25).rfind(|y| long(*y) > shin * 1.25).unwrap_or(hip * 0.05)
+    }
 }
 
 /// True when the feet point backwards, so `facing` is probably wrong.
@@ -469,54 +624,6 @@ pub fn looks_away(marks: &[Mark], volume: &Volume) -> bool {
         sum += (sole.1 - shin.1) - (shin.0 - sole.0);
     }
     sum < -volume.cell * 4.0
-}
-
-/// The body from the front. Thin things, such as a cape or a held blade, are left out.
-struct Silhouette<'a> {
-    volume: &'a Volume,
-    filled: Vec<bool>,
-}
-
-impl<'a> Silhouette<'a> {
-    fn new(volume: &'a Volume) -> Self {
-        let [width, height, depth] = volume.size;
-        let filled = (0..width * height)
-            .map(|i| (0..depth).filter(|z| volume.solid[volume.index([i % width, i / width, *z])]).count() >= 4)
-            .collect();
-        Self { volume, filled }
-    }
-
-    /// Solid stretches at a height, from right to left.
-    fn across(&self, y: f32) -> Vec<(f32, f32)> {
-        self.runs(0, 1, y)
-    }
-
-    /// Solid stretches at a distance from the middle, upwards.
-    fn upright(&self, x: f32) -> Vec<(f32, f32)> {
-        self.runs(1, 0, x)
-    }
-
-    fn runs(&self, along: usize, fixed: usize, at: f32) -> Vec<(f32, f32)> {
-        let Volume { origin, cell, size, .. } = self.volume;
-        let line = ((at - origin[fixed]) / cell).floor();
-        if line < 0.0 || line as usize >= size[fixed] {
-            return Vec::new();
-        }
-        let mut runs: Vec<(f32, f32)> = Vec::new();
-        let mut open = false;
-        for i in 0..size[along] {
-            let (x, y) = if along == 0 { (i, line as usize) } else { (line as usize, i) };
-            let solid = self.filled[y * size[0] + x];
-            let from = origin[along] + i as f32 * cell;
-            match (solid, open) {
-                (true, false) => runs.push((from, from + cell)),
-                (true, true) => runs.last_mut().unwrap().1 = from + cell,
-                _ => {}
-            }
-            open = solid;
-        }
-        runs
-    }
 }
 
 /// Pairs of joints to join by a line in a picture.

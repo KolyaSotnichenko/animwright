@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use animwright_autorig::{AutoRig, Joint, Kind, Region, RigFile, Side, Sight, Soft, Stroke, Weights};
+use animwright_autorig::{AutoRig, Facing, Joint, Kind, Region, RigFile, Side, Sight, Soft, Stroke, Weights};
 use animwright_core::{Bone, Character, Clip, check, solve};
 use glam::DVec3;
 use serde_json::json;
@@ -68,7 +68,9 @@ fn a_two_legged_model_can_be_animated_after_binding() {
     // The artist's knight also has bones in its cape.
     for bone in old.bones.iter().filter(|b| Bone::biped().contains(&b.bone)) {
         let off = (new.joints[&bone.bone] / new_height).distance(old.joints[&bone.bone] / old_height);
-        assert!(off < 0.12, "{} is off by {:.0}% of the height", bone.name, off * 100.0);
+        // The artist's hips lie as low as the crotch, and the spine with them.
+        let most = if ["hips", "spine"].contains(&bone.name.as_str()) { 0.12 } else { 0.08 };
+        assert!(off < most, "{} is off by {:.0}% of the height", bone.name, off * 100.0);
     }
     let length = |rig: &animwright_core::Rig| {
         let weapon = rig.weapon.as_ref().unwrap();
@@ -189,8 +191,9 @@ fn creature(folder: &Path) -> PathBuf {
 fn a_creature_gets_the_joints_and_parts_of_its_file() {
     let folder = tempfile::tempdir().unwrap();
     let model = creature(folder.path());
-    let empty = AutoRig::open(&model, Kind::Creature).unwrap();
-    assert!(empty.marks().unwrap().is_empty());
+    let mut empty = AutoRig::open(&model, Kind::Creature).unwrap();
+    empty.file.joints.clear();
+    empty.file.save(&empty.path).unwrap();
     assert!(empty.bind(&|_| ()).is_err());
 
     let mut text = std::fs::read_to_string(&empty.path).unwrap();
@@ -229,6 +232,51 @@ fn a_creature_gets_the_joints_and_parts_of_its_file() {
     assert!(character.contains("kind = \"creature\"") && character.contains("root = \"pelvis\""), "{character}");
     assert!(character.contains("name = \"leg_back_l\""), "{character}");
     assert!(rig.test_picture(&bound).unwrap().width() > 500);
+}
+
+#[test]
+fn a_creature_starts_with_a_draft_that_can_be_bound() {
+    let folder = tempfile::tempdir().unwrap();
+    let rig = AutoRig::open(&creature(folder.path()), Kind::Creature).unwrap();
+    let marks = rig.marks().unwrap();
+    assert!(marks.iter().all(|m| m.doubts.is_empty()), "{marks:?}");
+    let place = |name: &str| rig.model.percent(marks.iter().find(|m| m.name == name).expect(name).at);
+    // The foremost pair of legs comes first, and each stands in its box.
+    for (leg, along) in [("leg_1", 0.5), ("leg_2", -0.5)] {
+        let [left, forward, up] = place(&format!("{leg}_l_3"));
+        assert!((left - 13.0).abs() < 3.0, "{leg}: {left}");
+        assert!((forward - (along - 0.175) * 100.0).abs() < 4.0, "{leg}: {forward}");
+        assert!(up < 30.0, "{leg}: {up}");
+        assert_eq!(place(&format!("{leg}_r_3"))[0], -left);
+    }
+    assert!(place("pelvis")[1] < -30.0);
+    assert!(rig.bind(&|_| ()).is_ok());
+}
+
+#[test]
+fn hair_down_the_back_does_not_mislead_the_guess() {
+    let (_folder, mut rig) = statue();
+    let real = rig.marks().unwrap();
+    rig.guess().unwrap();
+    for mark in rig.marks().unwrap() {
+        let real = real.iter().find(|m| m.name == mark.name).unwrap();
+        let [a, b] = [mark.at, real.at].map(|p| rig.model.percent(p));
+        // The hair moves the middle of the slab, and boxes have no joints of their own.
+        let off = (a[0] - b[0]).hypot(a[2] - b[2]);
+        assert!(off < 9.0, "{} is at {a:?} and not at {b:?}", mark.name);
+    }
+}
+
+#[test]
+fn a_body_that_looks_to_one_side_is_noticed() {
+    let folder = tempfile::tempdir().unwrap();
+    let model = creature(folder.path());
+    let mut rig = AutoRig::open(&model, Kind::Creature).unwrap();
+    let told = |rig: &AutoRig| rig.notes().unwrap().iter().any(|n| n.contains("looks to one side"));
+    assert!(!told(&rig));
+    rig.file.facing = Facing::PlusX;
+    rig.file.save(&rig.path).unwrap();
+    assert!(told(&AutoRig::open(&model, Kind::Creature).unwrap()));
 }
 
 fn stroke(from: Side, at: &[[f64; 2]]) -> Stroke {
