@@ -1,3 +1,5 @@
+**New in 0.6.1:** the Linux version starts on Ubuntu 24.04 again. 0.6.0 needed a newer system there. If it does not start for you, install this version by hand once. Mac and Windows are the same as in 0.6.0.
+
 **New in 0.6.0**
 
 - **Fingers.** A two-legged model without a skeleton now gets finger bones, so it can grip, point and close its fists. A new test pose shows both fists. Your agent can correct a finger, and a hand whose skin would tear stays in one piece and says so.
