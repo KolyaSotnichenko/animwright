@@ -281,7 +281,7 @@ impl AutoRig {
             name: s.name.clone(),
             bones: vec![format!("{}_1", s.name)],
             grown: true,
-            stiffness: s.stiffness.unwrap_or(0.75),
+            stiffness: s.stiffness.unwrap_or(0.5),
             air: s.air.unwrap_or(0.0),
         });
         hung.chain(soft).collect()

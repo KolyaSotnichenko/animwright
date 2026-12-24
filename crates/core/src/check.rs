@@ -78,6 +78,8 @@ pub struct Report {
     pub knees: Vec<Option<(f64, f64)>>,
     /// Hair, sleeves and the like: name, how far the tip swings, and how long the part is.
     pub swings: Vec<(String, f64, f64)>,
+    /// Those of them that go into the body: name, frame where it is worst, which bone's skin, how deep.
+    pub sinks: Vec<(String, usize, String, f64)>,
 }
 
 impl Check {
@@ -190,7 +192,9 @@ pub fn check(clip: &Clip, rig: &Rig, motion: &Motion) -> Report {
     let knees = if rig.plan.is_none() && rig.object.is_none() { knees(frames, &contacts) } else { Vec::new() };
     let swing = |c: &detail::cloth::Cloth| c.swing(rig, frames).map(|(far, long)| (c.name.clone(), far, long));
     let swings = rig.details.cloth.iter().filter_map(swing).collect();
-    Report { checks, fastest, contacts, knees, swings }
+    let sinks = |c: &detail::cloth::Cloth| c.sinks(rig, frames).map(|(f, bone, far)| (c.name.clone(), f, bone, far));
+    let sinks = rig.details.cloth.iter().filter_map(sinks).collect();
+    Report { checks, fastest, contacts, knees, swings, sinks }
 }
 
 /// A stance with bent knees is no fault, but on the small pictures it is easily missed.

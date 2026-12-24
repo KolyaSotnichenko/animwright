@@ -55,14 +55,26 @@ stiffness = 0.35               # 0 is silk, 1 is a board; 0.3 without this line
 # rows = 5
 ```
 
-A sculpted model is often one piece: hair, sleeves and soft parts of the body have grown together with it. Give such a part bones, as regions and soft places in the topic autorig do, and say `grown = true`. It then does not look for the body under it, keeps the shape that it was made in, and only swings with the motion, more towards its end. It can pass through a leg, so look at that yourself. `check` tells how far each tip swings, which still pictures do not show: in a calm walk about a tenth of the length is natural for long hair, and under a twentieth looks frozen. Then lower `stiffness` by 0.1, or let the hips and the head sway more, because hair moves only when what holds it does. Hair and sleeves move well at a stiffness of 0.4 to 0.5, and the soft parts of a body, which should barely move in a calm walk, at 0.75 with `air = 0`.
+A sculpted model is often one piece: hair, sleeves and soft parts of the body have grown together with it. Give such a part bones, as regions and soft places in the topic autorig do, and say `grown = true`. It then keeps the shape that it was made in and only swings with the motion, more towards its end.
+
+- **Hair and sleeves** move well at a stiffness of 0.4 to 0.5. `check` tells how far each tip swings, which still pictures do not show: in a calm walk about a tenth of the length is natural for long hair, and under a twentieth looks frozen. Then lower `stiffness` by 0.1, or let the hips and the head sway more, because hair moves only when what holds it does.
+- **Long hair beside a back** needs `off_body = true`, or it sinks into the back as soon as the character leans, crouches or takes off. `check` names the part and the frame where that happens. Do not use it for skirts, short curls or what lies between the legs: a limb would throw them about.
+- **Flesh**, such as a bust, buttocks or a belly, has mass and springs: it comes after the body, swings past its place and settles within two or three swings. Use a stiffness of 0.45 to 0.55 with `air = 0`. In a calm walk its tip should swing about a tenth to a sixth of its length. Under a twentieth it looks like plastic, and a person will call it stiff. In a jump or a landing 30 to 50 percent is right, not a fault: flesh resists more the further it moves, so one stiffness serves both clips. Go above 0.65 only for muscle or tight, firm clothes.
 
 ```toml
 [[cloth]]
 name = "ponytail"
 bones = ["ponytail_1"]
 grown = true
+off_body = true
 stiffness = 0.5
+
+[[cloth]]
+name = "breast_l"
+bones = ["breast_l_1"]
+grown = true
+stiffness = 0.5
+air = 0.0
 ```
 
-The channel `wind` blows on it: `[left, forward, up]` in model units per second.
+The channel `wind` blows on it: `[left, forward, up]` in model units per second. With `in_place` the air of the walk is there already. Add wind only for weather, not to hold hair off the body.

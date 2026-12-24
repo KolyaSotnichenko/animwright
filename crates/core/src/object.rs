@@ -18,7 +18,7 @@ use crate::rig::{Bone, Character, Kind, Mesh, Rig, RigBone};
 use crate::skeleton::{Joints, Skeleton};
 use crate::solid::{Solid, sample};
 use crate::solve::{Curves, Frame, Placed};
-use crate::{Error, Result};
+use crate::{Error, Result, material};
 
 /// How a part may move in one way: `slide`, `turn` or `size` of a `[[part]]`.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -148,11 +148,14 @@ fn invalid<T>(message: String) -> Result<T> {
 }
 
 /// Gives every part of an object a joint, so that a model made of separate pieces works the same as
-/// one with a skeleton. Other models are returned as they are.
+/// one with a skeleton. Every other model only gets materials that the engine can read. None when
+/// the model can be used as it is.
 pub(crate) fn prepare(model: &[u8], character: &Character) -> Result<Option<Vec<u8>>> {
+    let readable = material::readable(model)?;
     if character.kind != Kind::Object {
-        return Ok(None);
+        return Ok(readable);
     }
+    let model = readable.as_deref().unwrap_or(model);
     for (wrong, field) in [
         (character.weapon.is_some(), "weapon"),
         (character.root.is_some(), "root"),
