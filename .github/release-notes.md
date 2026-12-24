@@ -1,8 +1,14 @@
-**New in 0.5.1:** long hair and sleeves of models made in one piece swing wider and slower, also in clips you already have. Skin tears less where many bones meet, once the model is bound again. Your agent can look closely at any joint, and is told when a knee stays bent, when the hips lean in the model, and how far hair swings.
+**New in 0.6.0**
 
-**New in 0.5.0:** your agent can rig a sculpted model that is one piece with its hair, sleeves and skirt. It marks the parts on pictures of the model, and Animwright gives them bones, shares out the skin and lets them swing with the motion.
+- **Fingers.** A two-legged model without a skeleton now gets finger bones, so it can grip, point and close its fists. A new test pose shows both fists. Your agent can correct a finger, and a hand whose skin would tear stays in one piece and says so.
+- **Better automatic joints.** The first guess is about twice as close to where an artist would put the joints, also under long hair, coats and big hats. Creatures of any shape start with a draft skeleton: spine, legs, tail, neck, wings.
+- **Livelier bodies.** The bust and buttocks spring with each step and settle. Ask your agent for softer or firmer. Characters you already have keep their setting.
+- **Hair and sculpted models.** Long hair can be kept off the back, and holes that open under fused hair are closed.
+- **More models open.** Older Sketchfab files with glossy materials are no longer refused.
+- **The window** no longer freezes while it draws sprites, exports or binds a skeleton, says at once which heavy character it is opening, and tells you when something fails. The variants panel works again once you have rejected a variant with a reason, and changing the language on the launch screen stays there.
+- **For agents:** long commands show their progress, and mistakes in a command or a clip are answered with what to do.
 
-Known limits: the skin of such models stretches in extreme poses (arms straight up, a deep squat) and has rough edges where sculpted parts are fused, the marked parts cannot be edited in the window, and these models have not been tried in a game engine yet. Characters made with these parts do not open in 0.4.0 or older.
+Known limits: binding a heavy sculpted model with wide sleeves takes longer than before (about 18 seconds instead of 10 on a model of a million triangles). Fingers that touch may be found as one, and creatures get no fingers by themselves. The raised or bent arms of a posed model in wide sleeves are not guessed, so your agent places them. The skin of sculpted models stretches in extreme poses, skin that lay under hair keeps the dark colour, the marked parts cannot be edited in the window, and these models have not been tried in a game engine yet. The new version was tried by hand on Linux; on Mac and Windows only the automatic tests ran. Characters that use the new settings for hair and fingers may not open in 0.5.1 or older.
 
 **Mac:** download `Animwright-Mac.dmg`, drag Animwright to Applications and open it. Apple has not checked this build, so macOS refuses the first time: open System Settings, Privacy & Security, and press "Open Anyway" at the bottom.
 
