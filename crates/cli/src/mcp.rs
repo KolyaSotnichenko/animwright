@@ -70,10 +70,11 @@ struct LookInput {
     clip: PathBuf,
     /// Path to an earlier version of the clip. It is drawn as a blue shape behind.
     before: Option<PathBuf>,
-    /// Side of the character to look from, besides the front: "right", the default, "left", or "top" for the view from above.
+    /// Side of the character to look from, besides the front: "right", the default, "left", "back", or "top" for the view from above.
     /// Choose the one where nothing hides the limb that matters.
     side: Option<String>,
-    /// Look closely at one part: "face", "hand_r", "hand_l" or "cloth". The picture moves with it.
+    /// Look closely at one part: "face", "hand_r", "hand_l", "cloth", or what is around a joint, such as "chest",
+    /// "hips" or "upper_arm_r". The picture moves with it.
     /// Fingers and faces are too small to judge without it.
     zoom: Option<String>,
     /// Show only these frames, twice as large. Up to four.

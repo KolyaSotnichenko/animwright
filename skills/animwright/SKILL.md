@@ -58,7 +58,7 @@ Passing checks means nothing is broken. It does not mean that the motion looks a
 - Orange line: path of the weapon tip, or of what `hit_with` names, over the last five frames, one point per frame. It should follow an arc and not turn back on itself.
 - Green and blue marks, and `#` in the text: the right and the left foot stand on the ground.
 - Blue shape behind: the version before.
-- The sheet is too small for fingers, a face or a cape. After changing them ask for `zoom`: `face`, `hand_r`, `hand_l` or `cloth`.
+- The sheet is too small for fingers, a face or a cape. After changing them ask for `zoom`: `face`, `hand_r`, `hand_l` or `cloth`. A joint as `zoom`, such as `chest`, `hips` or `upper_arm_r`, shows what is around it from the front and from `side` (also `back`). Torn or creased skin is only visible there, and no check finds it.
 - A problem names its worst stretch of frames only. The same fault can be in other frames, so fix it in every key that shares the pose.
 
 ## Clip file

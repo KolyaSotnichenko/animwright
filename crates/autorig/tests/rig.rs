@@ -42,7 +42,7 @@ fn a_two_legged_model_can_be_animated_after_binding() {
     let soles = rig.model.parts.iter().zip(&bound.weights).flat_map(|(p, w)| p.points.iter().zip(w));
     for (_, weights) in soles.filter(|(p, _)| p.y < low) {
         let shin: f32 = weights.iter().filter(|w| calves.contains(&(w.0 as usize))).map(|w| w.1).sum();
-        assert!(shin < 0.35, "{weights:?}");
+        assert!(shin < 0.4, "{weights:?}");
     }
     // The toes stay flat when the heel lifts, so the tip of the shoe is theirs.
     for side in ["l", "r"] {

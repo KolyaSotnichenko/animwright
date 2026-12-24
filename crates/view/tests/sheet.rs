@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use animwright_core::rig::Side;
-use animwright_core::{Character, Clip, check, solve};
+use animwright_core::{Bone, Character, Clip, check, solve};
 use animwright_view::{Renderer, View, Zoom, closeup, overview};
 
 #[test]
@@ -59,5 +59,22 @@ fn a_close_picture_shows_what_it_is_about() {
     for (zoom, a, b) in [(Zoom::Face, 24, 30), (Zoom::Hand(Side::Left), 9, 40)] {
         let changed = draw(zoom, a).pixels().zip(draw(zoom, b).pixels()).filter(|(a, b)| a != b).count();
         assert!(changed > 400, "{zoom:?}: only {changed} pixels changed");
+    }
+}
+
+#[test]
+fn a_joint_can_be_seen_closely_from_any_side() {
+    let zoom = Zoom::named("hips").unwrap();
+    assert_eq!(zoom, Zoom::Around(Bone::Hips));
+    assert!(Zoom::named("nose").is_none());
+    let (_, rig) =
+        Character::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/knight/character.toml")).unwrap();
+    let clip = Clip::parse("name = \"still\"\nframes = 4\n[[key]]\nframe = 0\n[key.set]\nhips = [0, 0, 0]").unwrap();
+    let motion = solve(&clip, &rig);
+    let renderer = Renderer::new(&rig).unwrap();
+    for view in [View::Front, View::Back, View::Left] {
+        let framing = renderer.around(Bone::Hips, view, &motion.frames[0]).unwrap();
+        let [x, y, _] = framing.project(motion.frames[0].bones[&Bone::Hips].position);
+        assert!((x - 0.5).abs() < 1e-9 && (y - 0.5).abs() < 1e-9, "the joint is in the middle");
     }
 }

@@ -27,6 +27,8 @@ const FADE: f32 = 0.05;
 /// How far around its root a region without chains is joined to the body, in parts of the height.
 const JOINT: f32 = 0.08;
 
+/// A chain that goes so much nearer or farther between two of its places is on two layers.
+const JUMP: f32 = 0.1;
 /// A stroke that suddenly is so much nearer or farther has left its part, in parts of the height.
 const LAYER: f32 = 0.03;
 
@@ -138,7 +140,7 @@ impl Regions {
             let on = region.on.iter().map(|joint| bone(file, bones, joint, &region.name)).collect::<Result<_>>()?;
             let weave = match region.chains.as_slice() {
                 [] => None,
-                _ => Some(weave(region, r as u8, model, volume, &of_cube)?),
+                _ => Some(weave(region, r as u8, model, volume, &of_cube, &mut notes)?),
             };
             let root = region.root.as_ref().map(|stroke| Root::new(stroke, model)).transpose()?;
             own.push(Own { on, root, weave });
@@ -166,6 +168,24 @@ impl Regions {
             out
         };
         file.regions.iter().enumerate().map(about).collect()
+    }
+
+    /// Between which regions triangles are left out, and how many, the most first.
+    pub fn parted(&self, file: &RigFile, model: &Model, cut: &[Vec<bool>]) -> Vec<String> {
+        let mut pairs: HashMap<(u8, u8), usize> = HashMap::new();
+        let mut base = 0;
+        for (part, cut) in model.parts.iter().zip(cut) {
+            for (t, _) in part.triangles.iter().zip(cut).filter(|(_, cut)| **cut) {
+                let of = t.map(|i| self.of_point[base + i as usize]);
+                let (low, high) = (of[0].min(of[1]).min(of[2]), of[0].max(of[1]).max(of[2]));
+                *pairs.entry((low, high)).or_default() += 1;
+            }
+            base += part.points.len();
+        }
+        let mut pairs: Vec<_> = pairs.into_iter().collect();
+        pairs.sort_by_key(|(pair, count)| (Reverse(*count), *pair));
+        let name = |r: u8| &file.regions[r as usize].name;
+        pairs.into_iter().map(|((a, b), count)| format!("{} and {} {count}", name(a), name(b))).collect()
     }
 
     fn woven(&self, r: u8) -> bool {
@@ -632,7 +652,14 @@ fn cubes(model: &Model, volume: &Volume, of_point: &mut [u8]) -> Vec<u8> {
 }
 
 /// Lays the chains of a region through the middle of what is under their strokes.
-fn weave(region: &Region, r: u8, model: &Model, volume: &Volume, of_cube: &[u8]) -> Result<Weave> {
+fn weave(
+    region: &Region,
+    r: u8,
+    model: &Model,
+    volume: &Volume,
+    of_cube: &[u8],
+    notes: &mut Vec<String>,
+) -> Result<Weave> {
     let count = region.bones.unwrap_or(4);
     let (mut chains, mut step) = (Vec::new(), Vec::new());
     for (c, stroke) in region.chains.iter().enumerate() {
@@ -643,6 +670,19 @@ fn weave(region: &Region, r: u8, model: &Model, volume: &Volume, of_cube: &[u8])
         }
         if line.len() < 2 {
             bail!("region {}: chain {} does not lie over it", region.name, c + 1);
+        }
+        let toward = stroke.from.axes()[2];
+        let jump = |w: &&[Vec3]| (w[1] - w[0]).dot(toward).abs();
+        if let Some(w) =
+            line.windows(2).max_by(|a, b| jump(a).total_cmp(&jump(b))).filter(|w| jump(w) > model.height * JUMP)
+        {
+            let [left, forward, up] = model.percent(w[1]).map(f64::round);
+            notes.push(format!(
+                "{}: chain {} jumps to another layer at left {left} forward {forward} up {up}. Either something there \
+                 has the wrong region, or draw it from another side or with `cut`",
+                region.name,
+                c + 1
+            ));
         }
         // Folds and gaps between locks move the middle back and forth, which must not bend the bones.
         for _ in 0..line.len().min(12) {

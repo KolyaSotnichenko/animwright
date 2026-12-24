@@ -24,6 +24,8 @@ pub enum Zoom {
     Face,
     Hand(Side),
     Cloth,
+    /// What is around a joint, with everything that is in front of it.
+    Around(Bone),
 }
 
 impl Zoom {
@@ -33,7 +35,7 @@ impl Zoom {
             "hand_r" => Self::Hand(Side::Right),
             "hand_l" => Self::Hand(Side::Left),
             "cloth" => Self::Cloth,
-            _ => return None,
+            _ => Self::Around(Bone::named(name)?),
         })
     }
 
@@ -43,6 +45,7 @@ impl Zoom {
             Self::Face => "face".into(),
             Self::Hand(side) => format!("hand_{}", side.suffix()),
             Self::Cloth => "cloth".into(),
+            Self::Around(bone) => bone.name(),
         }
     }
 }
@@ -159,7 +162,7 @@ impl<'a> Renderer<'a> {
     pub fn close(&self, zoom: Zoom, frame: &Frame, second: bool) -> Option<Framing> {
         let rig = self.rig;
         let (bone, center, back, up, size) = match zoom {
-            Zoom::Cloth => return None,
+            Zoom::Cloth | Zoom::Around(_) => return None,
             Zoom::Face => {
                 let skin = rig.surface.get(&Bone::Head)?;
                 let (low, high) = skin.iter().fold((f64::INFINITY, 0.0), |(a, b), p| (p.z.min(a), p.z.max(b)));
@@ -188,6 +191,15 @@ impl<'a> Renderer<'a> {
         // Lit from the viewer's shoulder, so that nothing important is in the dark.
         let light = (back + axes[1] * 0.6 - right * 0.7).normalize();
         Some(Framing { axes, center: [axes[0].dot(center), axes[1].dot(center)], size, light, only: Some(zoom) })
+    }
+
+    /// A picture that moves with a joint but does not turn with it.
+    pub fn around(&self, bone: Bone, view: View, frame: &Frame) -> Option<Framing> {
+        let center = frame.bones.get(&bone)?.position;
+        let axes = view.axes();
+        let size = self.rig.height * 0.32;
+        let only = Some(Zoom::Around(bone));
+        Some(Framing { axes, center: [axes[0].dot(center), axes[1].dot(center)], size, light: light(), only })
     }
 
     /// Draws one frame. `ghost` is another version, shown as a blue shape behind.
@@ -240,7 +252,7 @@ impl<'a> Renderer<'a> {
         let top = match zoom {
             Zoom::Face => Bone::Head,
             Zoom::Hand(side) => Bone::Hand(side),
-            Zoom::Cloth => return vec![true; rig.mesh.vertices.len()],
+            Zoom::Cloth | Zoom::Around(_) => return vec![true; rig.mesh.vertices.len()],
         };
         let mut bones = vec![top];
         for bone in &rig.bones {

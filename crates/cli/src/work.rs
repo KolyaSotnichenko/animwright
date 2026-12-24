@@ -454,7 +454,8 @@ pub fn side(name: Option<&str>) -> Result<View> {
         None | Some("right") => Ok(View::Right),
         Some("left") => Ok(View::Left),
         Some("top") => Ok(View::Top),
-        Some(other) => bail!("side must be right, left or top, not \"{other}\""),
+        Some("back") => Ok(View::Back),
+        Some(other) => bail!("side must be right, left, back or top, not \"{other}\""),
     }
 }
 
@@ -463,7 +464,9 @@ pub fn zoom(name: Option<&str>) -> Result<Option<Zoom>> {
     let Some(name) = name else { return Ok(None) };
     match Zoom::named(name) {
         Some(zoom) => Ok(Some(zoom)),
-        None => bail!("zoom must be face, hand_r, hand_l or cloth, not \"{name}\""),
+        None => bail!(
+            "zoom must be face, hand_r, hand_l, cloth or a joint such as chest, hips or upper_arm_r, not \"{name}\""
+        ),
     }
 }
 
