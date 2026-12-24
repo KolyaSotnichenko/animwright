@@ -9,6 +9,7 @@ mod draft;
 mod draw;
 mod file;
 mod joints;
+mod legs;
 mod limbs;
 mod model;
 mod patch;
@@ -86,7 +87,18 @@ impl AutoRig {
             return Ok(Self { path: at, file, model, volume });
         }
         let mut file = RigFile { kind, ..RigFile::new(path)? };
-        let (model, volume) = read(&at, &file)?;
+        let (mut model, mut volume) = read(&at, &file)?;
+        // A new file says `+z`. Many models look another way, and the feet tell which.
+        let by_feet = (kind == Kind::Biped).then(|| legs::facing(&volume, &limbs::depth(&volume), model.height));
+        if let Some(facing) = by_feet.flatten().filter(|f| *f != file.facing) {
+            file.facing = facing;
+            // Two copies of a large model need not be in memory at once.
+            drop((model, volume));
+            (model, volume) = read(&at, &file)?;
+            model
+                .notes
+                .push("`facing` is set by where the feet point; change it if the model looks another way".into());
+        }
         file.joints = first(kind, &model, &volume);
         file.save(&at)?;
         Ok(Self { path: at, file, model, volume })
