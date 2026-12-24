@@ -180,7 +180,10 @@ fn a_build_can_be_given_and_mistakes_are_explained() {
     let own = given("root = \"root\"\n[[part]]\nname = \"rear\"\nkind = \"chain\"\nbones = [\"body_01\", \"body_02\"]");
     let own = own.unwrap();
     assert!(own.channel("rear_curl").is_some() && own.channel("tail").is_none());
-    let error = |text: &str| given(text).err().expect("this is a mistake").to_string();
+    let error = |text: &str| {
+        let Err(error) = given(text) else { panic!("this is a mistake") };
+        error.to_string()
+    };
     let missing = error("root = \"root\"\n[[part]]\nname = \"rear\"\nkind = \"chain\"\nbones = [\"nothing\"]");
     assert!(missing.contains("nothing"), "{missing}");
     assert!(error("weapon = \"head\"").contains("weapon"));

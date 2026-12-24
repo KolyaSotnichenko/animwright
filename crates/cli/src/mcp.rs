@@ -2,6 +2,8 @@
 
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 
 use animwright_autorig::Sight;
 use animwright_engines::Engine as Game;
@@ -11,11 +13,12 @@ use anyhow::{Context, Result, bail};
 use base64::Engine;
 use image::codecs::jpeg::JpegEncoder;
 use rmcp::handler::server::{router::tool::ToolRouter, wrapper::Parameters};
-use rmcp::model::{CallToolResult, ContentBlock, ServerCapabilities, ServerConfig};
+use rmcp::model::{CallToolResult, ContentBlock, ProgressNotificationParam, ServerCapabilities, ServerConfig};
 use rmcp::service::RequestContext;
 use rmcp::{RoleServer, ServerHandler, ServiceExt, schemars, tool, tool_handler, tool_router};
 use serde::Deserialize;
 
+use crate::progress::Watch;
 use crate::{body, window, work};
 
 const INSTRUCTIONS: &str = "Animwright turns poses written in a TOML file into a game animation. \
@@ -273,8 +276,19 @@ impl Server {
         description = "Give the model the skeleton marked in its .rig.toml. It writes a new GLB, leaves the original alone, and shows the result in test poses with the places where the skin tears.",
         annotations(read_only_hint = false, destructive_hint = false)
     )]
-    async fn bind(&self, Parameters(input): Parameters<BindInput>) -> CallToolResult {
-        run(move || shown(body::bind(&input.rig)?)).await
+    async fn bind(
+        &self,
+        Parameters(input): Parameters<BindInput>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        let done = Arc::new(AtomicU32::new(0));
+        let seen = done.clone();
+        let watch = tell(&context, 100.0, move || f64::from(seen.load(Ordering::Relaxed)));
+        run(move || {
+            let _watch = watch;
+            shown(body::bind(&input.rig, &|part| done.store((part * 100.0) as u32, Ordering::Relaxed))?)
+        })
+        .await
     }
 
     #[tool(
@@ -345,7 +359,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Try hundreds of variants of what [[vary]] allows, throw out the broken ones, and show the most different of the rest, one per row. Choose by eye. The person sees them in the Animwright window and may choose too.",
+        description = "Try hundreds of variants of what [[vary]] allows, throw out the broken ones, and show the most different of the rest, one per row. Choose by eye. The person sees them in the Animwright window and may choose too. Each try simulates the cloth again: 100 tries of the example knight, who has a cape, take about 5 seconds on 4 cores, so 300, the default, take about 15 seconds and 5000 several minutes. A heavier character takes longer.",
         annotations(read_only_hint = false, destructive_hint = false)
     )]
     async fn vary(
@@ -354,17 +368,24 @@ impl Server {
         context: RequestContext<RoleServer>,
     ) -> CallToolResult {
         let agent = agent(&context);
+        let count = input.count.unwrap_or(300).clamp(1, work::MOST_TRIES);
+        let tried = Arc::new(AtomicUsize::new(0));
+        let seen = tried.clone();
+        let watch = tell(&context, count as f64, move || seen.load(Ordering::Relaxed) as f64);
         run(move || {
             let character = character_file(&input.character);
             let figure = work::Figure::load(&character)?;
-            let count = input.count.unwrap_or(300).clamp(1, work::MOST_TRIES);
             let keep = input.keep.unwrap_or(6).clamp(1, work::MOST_KEPT);
             let place = place(&character, &input.clip);
             let mut lost = None;
             if let Some((project, clip)) = &place {
                 lost = project.report_activity(&agent, "vary", Some(clip.clone()), "").err();
             }
-            let varied = work::vary(&figure, &input.clip, &input.out, count, keep, input.seed.unwrap_or(1))?;
+            let seed = input.seed.unwrap_or(1);
+            let varied = work::vary(&figure, &input.clip, &input.out, count, keep, seed, &|| {
+                tried.fetch_add(1, Ordering::Relaxed);
+            })?;
+            drop(watch);
             let mut text = varied.summary;
             if let Some((project, clip)) = place {
                 if !varied.items.is_empty() {
@@ -388,7 +409,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Write the accepted clips for Unreal Engine 5.8: GLB files and a script that imports them with notifies for strikes and steps and a montage for each clip that does not loop.",
+        description = "Write the accepted clips for Unreal Engine 5.8: GLB files and a script that imports them with notifies for strikes and steps and a montage for each clip that does not loop. A clip is accepted only by the person, with the Accept button in the window: `show` it and ask them.",
         annotations(read_only_hint = false, destructive_hint = false)
     )]
     async fn unreal(&self, Parameters(input): Parameters<UnrealInput>) -> CallToolResult {
@@ -416,7 +437,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Write the accepted clips for Godot 4 or Unity 6, into the game's project, or as one GLB for any other engine. Loops and events of strikes and steps are included. For Unreal use `unreal`.",
+        description = "Write the accepted clips for Godot 4 or Unity 6, into the game's project, or as one GLB for any other engine. Loops and events of strikes and steps are included. A clip is accepted only by the person, with the Accept button in the window: `show` it and ask them. For Unreal use `unreal`.",
         annotations(read_only_hint = false, destructive_hint = false)
     )]
     async fn export(&self, Parameters(input): Parameters<ExportInput>) -> CallToolResult {
@@ -549,6 +570,19 @@ impl ServerHandler for Server {
         info.instructions = Some(INSTRUCTIONS.into());
         info
     }
+}
+
+/// Tells a client that asked for it how far a tool is, out of `total`. Only when it takes a while.
+fn tell(context: &RequestContext<RoleServer>, total: f64, done: impl Fn() -> f64 + Send + 'static) -> Option<Watch> {
+    let token = context.meta.get_progress_token()?;
+    let peer = context.peer.clone();
+    let runtime = tokio::runtime::Handle::current();
+    Some(Watch::new(move |_| {
+        let told = ProgressNotificationParam::new(token.clone(), done()).with_total(total);
+        let peer = peer.clone();
+        // A client that is gone does not need to know.
+        drop(runtime.spawn(async move { drop(peer.notify_progress(told).await) }));
+    }))
 }
 
 fn agent(context: &RequestContext<RoleServer>) -> String {

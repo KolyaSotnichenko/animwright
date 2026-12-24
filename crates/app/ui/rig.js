@@ -1,7 +1,7 @@
 // Giving a skeleton to a model that has none: joints over the model, and how the body bends with them.
 import { h, icon, tool, working } from './dom.js';
 import { failed } from './errors.js';
-import { part } from './words.js';
+import { named, part } from './words.js';
 import { t } from './language.js';
 
 const { invoke } = window.__TAURI__.core;
@@ -183,9 +183,12 @@ export class Rig {
 /** Names of the bones in a finished model, for people. */
 function bones(names) {
   const said = names.map((name) => {
-    const [root] = name.split('_');
+    // Hair and cloth have chains of bones, such as sleeve_l_2_1.
+    const stem = name.replace(/(_\d+)+$/, '');
+    const [root] = stem.split('_');
+    if (!BONES[root]) return named(stem);
     const side = name.endsWith('_l') ? 'left {bone}' : name.endsWith('_r') ? 'right {bone}' : '{bone}';
-    return t(side, { bone: BONES[root] ?? name });
+    return t(side, { bone: BONES[root] });
   });
   return [...new Set(said)].join(', ');
 }

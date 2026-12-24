@@ -10,7 +10,7 @@ import { tips } from './tip.js';
 import { change, count, lang, other, page, t } from './language.js';
 import { watch } from './updates.js';
 import { drawLines, drawPoses, tall } from './timeline.js';
-import { CHECKS, about, ago, measured, part, wanted } from './words.js';
+import { CHECKS, about, ago, measured, named, part, wanted } from './words.js';
 
 const { invoke } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
@@ -30,8 +30,13 @@ const S = {
   baking: false, drawing: false, reading: false, // slow work that the screen says it is doing
   picturesOf: '', cellsOf: '',
   home: false, recent: [], recentText: '', // the launch screen, also while a character is open
+  starting: null, startingClip: null, // the character that the window was started with, while it is read
 };
-const partName = (name) => part(name, S.data?.flat);
+/** A bone, a part or a row in words. Bones of cloth, fingers and the face are told by what they belong to. */
+function partName(name) {
+  const [kind, of] = stage?.model?.names?.[name] ?? [];
+  return kind === 'cloth' ? named(of) : part(of ?? name, S.data?.flat);
+}
 const kept = new Map(); // motion and pictures that were read already
 let stage; // the view that suits the open character: `solid` or `flat`
 let solid;
@@ -96,7 +101,7 @@ async function readAll() {
   const moved = before?.root !== data.root;
   skew = Date.now() - data.now;
   S.data = data;
-  if (moved || data.reloaded || !stage.model) {
+  if (moved || before.read !== data.read || !stage.model) {
     kept.clear();
     // The old clip does not fit the new body.
     if (moved) Object.assign(S, { clip: null, shownId: null });
@@ -761,6 +766,7 @@ const paintKey = ({ root, size, at }) => `${root} ${size} ${at}`;
 let painting = false;
 
 async function goHome() {
+  S.starting = null;
   play(false);
   await readRecent();
   S.home = true;
@@ -774,6 +780,7 @@ async function goHome() {
  * person has been told why by then.
  */
 async function openWith(command, input, clip = null) {
+  if (S.starting) S.startingClip = clip;
   let switched = false;
   try {
     const got = await invoke(command, input);
@@ -786,6 +793,7 @@ async function openWith(command, input, clip = null) {
     switched = true;
     Object.assign(S, { home: false, tab: 'clip', mode: 'main' });
     await refresh();
+    S.starting = null;
     opening(null);
     if (clip && S.data.clips.some((c) => c.id === clip)) {
       select(clip);
@@ -823,12 +831,21 @@ let wait;
 function opening(name) {
   clearTimeout(wait);
   $('opening').hidden = true;
-  if (!name) return;
+  // The screen that the window starts with says it already.
+  if (!name || S.starting) return;
   $('opening').textContent = t('Opening “{name}”…', { name });
   wait = setTimeout(() => { $('opening').hidden = false; }, 400);
 }
 
+/** What is on the screen while the character that the window was started with is read. */
+function startingScreen() {
+  fill($('first'),
+    h('div', { cls: 'start starting' }, h('div', {}, h('div', { cls: 'logo' }, 'Animwright'), working(t('Opening “{name}”…', { name: S.starting })))),
+    h('div', { cls: 'corner' }, update, h('button', { type: 'button', cls: 'i language', 'aria-label': other, onclick: switchLanguage }, other)));
+}
+
 function first() {
+  if (S.starting) return startingScreen();
   const place = h('div', { cls: 'agents' });
   agentPanel(place).catch((error) => failed(error, t('The agents could not be listed')));
   const logo = h('div', { cls: 'logo' }, 'Animwright');
@@ -943,10 +960,24 @@ function keys(event) {
 
 /** Where the person is, to come back to after the page is loaded again. */
 function here() {
+  if (S.starting) return { starting: S.starting, clip: S.startingClip };
   // The list goes along, so that the launch screen is there at once, before the program answers.
   if (S.home || !S.data) return { home: true, recent: S.recent };
   const places = ['id', 'version', 'side', 'tab', 'mode', 'compare', 'grid', 'picked', 'time', 'speed', 'follow', 'query', 'playing'];
   return { ...Object.fromEntries(places.map((key) => [key, S[key]])), layers: stage.layers };
+}
+
+/** The page was loaded again while the character it was started with was on its way. */
+async function arrive(clip) {
+  if (await takeAsked()) return;
+  while (await invoke('opening')) await new Promise((done) => setTimeout(done, 200));
+  if (!await invoke('started')) return goHome();
+  await refresh();
+  if (clip && S.data.clips.some((c) => c.id === clip)) {
+    select(clip);
+    play(!calm.matches);
+  }
+  invoke('showing').catch(failed);
 }
 
 async function back(place) {
@@ -1009,6 +1040,12 @@ async function begin() {
   $('language').textContent = lang === 'uk' ? 'EN' : 'UA';
   $('language').dataset.tip = other;
   $('language').addEventListener('click', switchLanguage);
+  // After a change of language the person is where they were.
+  const place = JSON.parse(sessionStorage.getItem('again'));
+  sessionStorage.removeItem('again');
+  // The event that tells of an opening may be over before the page listens, so it asks.
+  S.starting = await invoke('opening') ?? place?.starting ?? null;
+  if (S.starting) render();
   agents.connected().then((names) => { S.agents = names; header(); }, (error) => failed(error, t('The agents could not be listed')));
   watch(update, (text) => toast(text, true));
   document.addEventListener('keydown', keys);
@@ -1023,12 +1060,10 @@ async function begin() {
   await listen('asked', () => takeAsked().catch((error) => failed(error, t('The asked character could not be shown'))));
   await listen('changed', () => refresh().catch(failed));
   requestAnimationFrame(tick);
-  // After a change of language the person is where they were.
-  const place = JSON.parse(sessionStorage.getItem('again'));
-  sessionStorage.removeItem('again');
   const open = await invoke('started');
   S.playing = !calm.matches;
-  if (place?.home) {
+  if (place?.starting) await arrive(place.clip);
+  else if (place?.home) {
     Object.assign(S, { home: true, recent: place.recent });
     render();
     // The character that was open stays open behind the launch screen.
@@ -1038,6 +1073,7 @@ async function begin() {
     if (place) await back(place);
     else await refresh();
   } else if (!await takeAsked()) await goHome();
+  S.starting = null;
   setInterval(async () => {
     // An agent may finish something while the person looks at the launch screen.
     if (!S.home || document.hidden || !await readRecent() || !S.home) return;

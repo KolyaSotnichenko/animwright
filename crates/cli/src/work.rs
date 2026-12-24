@@ -5,7 +5,8 @@ use std::path::{Path, PathBuf};
 
 use animwright_core::object::Plan;
 use animwright_core::own::Player;
-use animwright_core::{Character, Clip, Motion, Report, Rig, check, own_pose, search, solve, upright};
+use animwright_core::vary::search_watched;
+use animwright_core::{Character, Clip, Motion, Report, Rig, check, own_pose, solve, upright};
 use animwright_project::VariantFile;
 use animwright_sprites::parts::is_puppet;
 use animwright_sprites::{Atlas, Job, Puppet, PuppetClip, PuppetReport, Settings, align, bake, cut};
@@ -511,8 +512,16 @@ fn check_memory(count: usize, frames: usize) -> Result<()> {
     Ok(())
 }
 
-/// Writes the kept variants as `1.toml`, `2.toml`... in `out`.
-pub fn vary(figure: &Figure, path: &Path, out: &Path, count: usize, keep: usize, seed: u64) -> Result<Varied> {
+/// Writes the kept variants as `1.toml`, `2.toml`... in `out`. `tried` is called after each try.
+pub fn vary(
+    figure: &Figure,
+    path: &Path,
+    out: &Path,
+    count: usize,
+    keep: usize,
+    seed: u64,
+    tried_one: &(dyn Fn() + Sync),
+) -> Result<Varied> {
     check_vary(count, keep)?;
     // The names in [[vary]], and each kept variant as its values and its clip.
     let names: Vec<String>;
@@ -523,7 +532,7 @@ pub fn vary(figure: &Figure, path: &Path, out: &Path, count: usize, keep: usize,
         Figure::Solid(rig) => {
             let clip = Clip::load(path, rig)?;
             check_memory(count, clip.frames)?;
-            let found = search(&clip, rig, count, keep, seed)?;
+            let found = search_watched(&clip, rig, count, keep, seed, tried_one)?;
             (tried, passed, discarded) = (found.tried, found.passed, found.discarded);
             names = clip.vary.iter().map(|v| v.name.clone()).collect();
             let draw = || anyhow::Ok(variants(&Renderer::new(rig)?, &clip, &found.best));
@@ -533,7 +542,7 @@ pub fn vary(figure: &Figure, path: &Path, out: &Path, count: usize, keep: usize,
         Figure::Flat(puppet) => {
             let clip = puppet.clip(path)?;
             check_memory(count, clip.frames)?;
-            let found = puppet.search(&clip, count, keep, seed)?;
+            let found = puppet.search_watched(&clip, count, keep, seed, tried_one)?;
             (tried, passed, discarded) = (found.tried, found.passed, found.discarded);
             names = clip.vary.iter().map(|v| v.name.clone()).collect();
             sheet = (!found.best.is_empty()).then(|| puppet.variants(&clip, &found.best));

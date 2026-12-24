@@ -14,6 +14,11 @@ use serde::{Deserialize, Serialize};
 
 pub const MANIFEST: &str = "animwright.json";
 pub const RESULT: &str = "imported.json";
+/// What to do when no clip may go to the game, for a person and for an agent, on the command line and over MCP.
+pub const HOW_TO_ACCEPT: &str = "A clip is accepted only by the person, with the Accept button in the Animwright window: \
+an agent opens it with `show` (`animwright show <character.toml>`) and asks them. To export clips as they are \
+without that, only if the person asked for it: --drafts on the command line, drafts = true over MCP, or \
+\"Also clips that are not accepted\" on the Export screen of the window";
 
 #[derive(Debug, Clone)]
 pub struct Options {
@@ -122,8 +127,11 @@ pub fn gather(
         items.push((item, motion));
     }
     if items.is_empty() {
+        if skipped.is_empty() {
+            bail!("nothing to export. There is no clip beside the character");
+        }
         let reasons: Vec<_> = skipped.iter().map(|(name, why)| format!("{name}: {why}")).collect();
-        bail!("nothing to export. {}", reasons.join(", "));
+        bail!("nothing to export. {}. {HOW_TO_ACCEPT}", reasons.join(", "));
     }
     Ok(Cast { name: asset_name(&stem(&character.model)), exporter, clips: items, skipped })
 }
@@ -181,9 +189,9 @@ fn events(clip: &Clip, rig: &Rig, report: &Report) -> Vec<Event> {
             // A foot that stands in the first frame has not just come down.
             None => !clip.looped || on[(i + frames - back % frames) % frames],
         };
-        for i in 0..frames {
+        for (i, stands) in on.iter().take(frames).enumerate() {
             // One frame off the ground is noise, not a step.
-            if on[i] && !before(i, 1) && !before(i, 2) {
+            if *stands && !before(i, 1) && !before(i, 2) {
                 events.push(event(format!("Step_{side}"), i, true));
             }
         }

@@ -54,15 +54,13 @@ fn note_in(list: &Path, new: Made) -> Result<()> {
 }
 
 /// Folders, each inside the one before, where coding agents keep the workspace of one conversation,
-/// and caches. Other dot-folders may well be a person's own lasting place.
-const PASSING: [&[&str]; 11] = [
+/// and caches. Other dot-folders may well be a person's own lasting place, and so may a git worktree
+/// that an agent made: it is a checkout of the game's own repository.
+const PASSING: [&[&str]; 8] = [
     &[".claude", "workspaces"],
-    &[".claude", "worktrees"],
     &["claude", "scratch-workspaces"],
     &["claude", "local-agent-mode-sessions"],
-    &[".codex", "worktrees"],
     &[".codex", ".tmp"],
-    &[".cursor", "worktrees"],
     &[".gemini", "tmp"],
     &[".cache"],
     &["library", "caches"],
@@ -144,10 +142,8 @@ mod tests {
         assert!(!temporary(Path::new("/Users/me/Documents/Animwright/zoo")));
         assert!(!temporary(Path::new("/Users/me/Desktop/3d models/zoo")));
         for passing in [
-            "/home/me/.codex/worktrees/1a2b/game/zoo",
-            "/home/me/.cursor/worktrees/game/x1/zoo",
+            "/home/me/.codex/.tmp/1a2b/zoo",
             "/home/me/.gemini/tmp/9f8e/zoo",
-            "/home/me/game/.claude/worktrees/fix/zoo",
             "/home/me/.cache/agent/zoo",
             "/Users/me/Library/Caches/agent/zoo",
         ] {
@@ -156,6 +152,9 @@ mod tests {
         for lasting in [
             "/home/me/.local/share/mygame/hero",
             "/Users/me/dev/.worktrees/game/hero",
+            "/home/me/game/.claude/worktrees/fix/zoo",
+            "/home/me/.codex/worktrees/1a2b/game/zoo",
+            "/home/me/.cursor/worktrees/game/x1/zoo",
             "/Users/me/Games/Scratchy Cat/hero",
             "/home/me/.claude/projects-of-mine/hero",
         ] {

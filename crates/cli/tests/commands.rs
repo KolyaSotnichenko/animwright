@@ -103,3 +103,46 @@ fn numbers_that_would_hang_or_mean_nothing_are_refused() {
     let (code, said) = run(folder.path(), &["vary", ".", "wrong.toml", "tries", "--count", "5000"]);
     assert!(code == 2 && said.contains("try at most 69"), "{said}");
 }
+
+#[test]
+fn a_wrong_number_of_words_is_told_for_that_command() {
+    let folder = copy();
+    for (args, first) in [
+        (&["check", "attack.toml"][..], "error: `check` is missing <clip.toml>"),
+        (&["check"], "error: `check` is missing <character.toml> and <clip.toml>"),
+        (&["vary", ".", "attack.toml"], "error: `vary` is missing <out-folder>"),
+        (&["look", "."], "error: `look` is missing <clip.toml> and <out.png>"),
+        (&["export", "godot", "."], "error: `export` is missing <out-folder>"),
+        (&["rig", ".", "attack.toml"], "error: `rig` was given too much, starting at \"attack.toml\""),
+    ] {
+        let (code, said) = run(folder.path(), args);
+        let lines: Vec<&str> = said.lines().collect();
+        assert_eq!((code, lines.len()), (2, 2), "{args:?}: {said}");
+        assert_eq!(lines[0], first, "{args:?}");
+        assert!(lines[1].starts_with(&format!("usage: animwright {} ", args[0])), "{said}");
+    }
+    let (code, said) = run(folder.path(), &["frobnicate", "x"]);
+    assert_eq!(code, 2);
+    assert!(said.starts_with("error: unknown command `frobnicate`"), "{said}");
+}
+
+#[test]
+fn long_work_says_how_far_it_is() {
+    let folder = copy();
+    // The knight's cape makes this many tries take well over the two seconds that stay quiet.
+    let (code, said) = run(folder.path(), &["vary", ".", "attack.toml", "tries", "--count", "200"]);
+    assert_eq!(code, 0, "{said}");
+    assert!(said.lines().any(|l| l.starts_with("vary: ") && l.ends_with(" of 200 tries")), "{said}");
+}
+
+#[test]
+fn an_export_with_nothing_accepted_says_how_to_accept() {
+    let folder = copy();
+    let (code, said) = run(folder.path(), &["export", "glb", ".", "out"]);
+    assert_eq!(code, 2, "{said}");
+    for part in ["attack: not accepted yet", "Accept button", "--drafts", "drafts = true"] {
+        assert!(said.contains(part), "{part}: {said}");
+    }
+    let (code, said) = run(folder.path(), &["export", "glb", ".", "out", "--drafts"]);
+    assert_eq!(code, 0, "{said}");
+}

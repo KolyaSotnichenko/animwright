@@ -217,7 +217,11 @@ pub fn bring_model(from: &Path, folder: &Path) -> Result<()> {
 
 fn write(folder: &Path, character: &Character) -> Result<()> {
     let path = folder.join(CHARACTER);
-    std::fs::write(&path, character.to_toml()?).with_context(|| format!("cannot write {}", path.display()))
+    // In one step, because the window may be reading it.
+    let temporary = path.with_extension(format!("new{}", std::process::id()));
+    std::fs::write(&temporary, character.to_toml()?)
+        .and_then(|()| std::fs::rename(&temporary, &path))
+        .with_context(|| format!("cannot write {}", path.display()))
 }
 
 #[cfg(test)]

@@ -271,3 +271,29 @@ fn a_folder_stands_for_its_character() {
     }
     assert_eq!(Project::open(folder.path()).unwrap().history("attack.toml").unwrap().versions.len(), 1);
 }
+
+#[test]
+fn an_agent_that_asks_is_told_how_far_the_variants_are() {
+    let folder = copy();
+    let (mut agent, _) = Agent::connect_in(folder.path());
+    agent.id += 1;
+    let arguments = json!({"character": "character.toml", "clip": "attack.toml", "out": "tries", "count": 200});
+    agent.send(&json!({"jsonrpc": "2.0", "id": agent.id, "method": "tools/call",
+        "params": {"name": "vary", "arguments": arguments, "_meta": {"progressToken": "t"}}}));
+    let mut told = 0;
+    loop {
+        let mut line = String::new();
+        assert!(agent.output.read_line(&mut line).unwrap() > 0, "the server closed the connection");
+        let answer: Value = serde_json::from_str(&line).unwrap();
+        if answer["method"] == "notifications/progress" {
+            assert_eq!(answer["params"]["progressToken"], "t");
+            assert_eq!(answer["params"]["total"], 200.0);
+            told += 1;
+        }
+        if answer["id"] == agent.id {
+            assert_ne!(answer["result"]["isError"], true, "{answer}");
+            break;
+        }
+    }
+    assert!(told > 0, "no progress was told");
+}

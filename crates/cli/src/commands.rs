@@ -2,6 +2,8 @@
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 
 use animwright_agents::{Computer, Kind};
 use animwright_autorig::Sight;
@@ -14,6 +16,7 @@ use anyhow::{Context, Result, bail};
 use serde_json::json;
 
 use crate::carry::carry_set;
+use crate::progress::{Watch, heartbeat, say};
 use crate::work::{Figure, load_rig};
 use crate::{body, mcp, window, work};
 
@@ -54,15 +57,89 @@ animwright: check game animations written as text
                                                    found on this computer, or only the one named
   animwright disconnect <agent>                        undo that
   animwright mcp                                       serve the same to an agent over MCP
+  animwright version                                   print the version
   animwright solve <character.toml> <clip.toml>        print bone positions as JSON
 
 `sprites` and `align` write a PNG and a JSON. Add --sheet <out.png> to see them with numbers and the ground.
 Add --json to `check` for machine-readable output, with every measured value.
-`vary` writes sheet.png with one row per variant, and each variant as a clip.
-`unreal` and `export` take every accepted clip if none is named. --drafts also takes clips that are not accepted,
---no-root-motion keeps the travel of the body in the hips.
+`vary` writes sheet.png with one row per variant, and each variant as a clip. It tries each variant in full, so
+large --count takes minutes; how far it is goes to standard error. Other slow work says there that it goes on.
+`unreal` and `export` take every accepted clip if none is named. Only the person accepts a clip, with the Accept
+button in the window. --drafts also takes clips that are not accepted, as they are now, for when the person asked
+for that. --no-root-motion keeps the travel of the body in the hips.
 Wherever <character.toml> is asked for, the folder that holds it does as well.
 `check` exits with 1 when any clip has a problem, 2 when a file cannot be used.";
+
+/// A command, what it must be given, how many more it may be given (None: any number), and its usage.
+type Usage = (&'static str, &'static [&'static str], Option<usize>, &'static str);
+
+const USAGE: [Usage; 22] = [
+    ("align", &["<job.toml>"], Some(1), "align <job.toml> [<out-folder>]"),
+    ("bind", &["<model.rig.toml>", "<out.png>"], Some(0), "bind <model.rig.toml> <out.png>"),
+    (
+        "carry",
+        &["<character.toml>", "<other/character.toml>"],
+        Some(0),
+        "carry <character.toml> <other/character.toml>",
+    ),
+    ("check", &["<character.toml>", "<clip.toml>"], None, "check <character.toml> <clip.toml>... [--json]"),
+    ("connect", &[], Some(1), "connect [claude|codex|cursor|gemini|vscode]"),
+    ("cut", &["<character.toml>", "<out-folder>"], Some(0), "cut <character.toml> <out-folder> [--height 256]"),
+    ("disconnect", &["<agent>"], Some(0), "disconnect <agent>"),
+    (
+        "export",
+        &["<godot|unity|glb>", "<character.toml>", "<out-folder>"],
+        None,
+        "export <godot|unity|glb> <character.toml> <out-folder> [<clip.toml>...] [--drafts] [--no-root-motion]",
+    ),
+    ("export-sprites", &["<godot|unity>", "<folder>"], Some(0), "export-sprites <godot|unity> <folder>"),
+    ("guide", &[], Some(1), "guide [<topic>]"),
+    ("imported", &["<out-folder>"], Some(0), "imported <out-folder>"),
+    (
+        "joints",
+        &["<model.glb | model.rig.toml>", "<out.png>"],
+        Some(0),
+        "joints <model.glb | model.rig.toml> <out.png> [--kind creature] [--guess] [--near hand_l] [--from back,left] [--cut 40] [--plain]",
+    ),
+    (
+        "look",
+        &["<character.toml>", "<clip.toml>", "<out.png>"],
+        Some(0),
+        "look <character.toml> <clip.toml> <out.png> [--before <old-clip.toml>] [--side left|back|top] [--frames 7,12] [--zoom <part>]",
+    ),
+    ("mcp", &[], Some(0), "mcp"),
+    ("rig", &["<character.toml>"], Some(0), "rig <character.toml>"),
+    ("show", &["<character.toml>"], Some(1), "show <character.toml> [<clip.toml>]"),
+    ("solve", &["<character.toml>", "<clip.toml>"], Some(0), "solve <character.toml> <clip.toml>"),
+    ("sprites", &["<character.toml>", "<clip.toml>"], Some(1), "sprites <character.toml> <clip.toml> [<out-folder>]"),
+    (
+        "unreal",
+        &["<character.toml>", "<out-folder>"],
+        None,
+        "unreal <character.toml> <out-folder> [<clip.toml>...] [--to /Game/Folder] [--skeleton /Game/Path] [--drafts] [--no-root-motion]",
+    ),
+    ("unreal-sprites", &["<folder>"], Some(0), "unreal-sprites <folder> [--to /Game/Folder]"),
+    (
+        "vary",
+        &["<character.toml>", "<clip.toml>", "<out-folder>"],
+        Some(0),
+        "vary <character.toml> <clip.toml> <out-folder> [--count 300] [--keep 6] [--seed 1]",
+    ),
+    ("version", &[], Some(0), "version"),
+];
+
+/// Says what is wrong with the number of things that a command was given.
+fn counted(command: &str, given: &[PathBuf]) -> Result<()> {
+    let Some((name, needed, more, usage)) = USAGE.iter().find(|u| u.0 == command) else { return Ok(()) };
+    let usage = format!("usage: animwright {usage}");
+    if given.len() < needed.len() {
+        bail!("`{name}` is missing {}\n{usage}", needed[given.len()..].join(" and "));
+    }
+    if let Some(extra) = more.and_then(|more| given.get(needed.len() + more)) {
+        bail!("`{name}` was given too much, starting at \"{}\"\n{usage}", extra.display());
+    }
+    Ok(())
+}
 
 /// Every word that starts a command. Anything else that the window's program is given is a folder to open.
 const COMMANDS: [&str; 25] = [
@@ -177,7 +254,14 @@ fn run(mut args: Vec<String>) -> Result<bool> {
             *path = character_file(path);
         }
     }
-    match (args.first().map(String::as_str), paths.as_slice()) {
+    let command = args.first().map(String::as_str);
+    if let Some(command) = command {
+        counted(command, &paths)?;
+    }
+    // These two count their steps, and the others that only answer or wait for an agent need no word.
+    let silent = ["vary", "bind", "mcp", "guide", "help", "--help", "-h", "version"];
+    let _beat = command.filter(|c| !silent.contains(c)).map(|c| heartbeat(c.to_owned()));
+    match (command, paths.as_slice()) {
         (None | Some("help" | "--help" | "-h"), _) => println!("{HELP}"),
         (Some("guide"), []) => println!("{}", work::guide(None)?),
         (Some("guide"), [topic]) => println!("{}", work::guide(topic.to_str())?),
@@ -218,7 +302,7 @@ fn run(mut args: Vec<String>) -> Result<bool> {
             return Ok(passed);
         }
         (Some("joints"), [model, out]) => show_body(body::joints(model, kind, guess, &sight)?, out)?,
-        (Some("bind"), [model, out]) => show_body(body::bind(model)?, out)?,
+        (Some("bind"), [model, out]) => show_body(bind(model)?, out)?,
         (Some("sprites"), [character, clip, out @ ..]) if out.len() < 2 => {
             show(&work::sprites(character, clip, out.first().map(PathBuf::as_path))?, &sheet)?;
         }
@@ -228,9 +312,17 @@ fn run(mut args: Vec<String>) -> Result<bool> {
         (Some("cut"), [character, out]) => println!("{}", work::cut_parts(character, out, height as u32)?),
         (Some("carry"), [from, to]) => return carry(from, to),
         (Some("solve"), [character, clip]) => print_motion(&load_rig(character)?, clip)?,
-        _ => bail!("cannot understand the command\n\n{HELP}"),
+        _ => bail!("unknown command `{}`. `animwright help` lists them", command.unwrap_or_default()),
     }
     Ok(true)
+}
+
+/// Binding tells how far it is, which is a percent here.
+fn bind(model: &Path) -> Result<body::Picture> {
+    let done = Arc::new(AtomicU32::new(0));
+    let seen = done.clone();
+    let _watch = Watch::new(move |_| say(&format!("bind: {}%", seen.load(Ordering::Relaxed))));
+    body::bind(model, &|part| done.store((part * 100.0) as u32, Ordering::Relaxed))
 }
 
 fn computer() -> Result<Computer> {
@@ -335,7 +427,13 @@ fn show(look: &work::Look, sheet: &Option<PathBuf>) -> Result<()> {
 }
 
 fn vary(figure: &Figure, clip: &Path, out: &Path, count: usize, keep: usize, seed: u64) -> Result<bool> {
-    let varied = work::vary(figure, clip, out, count, keep, seed)?;
+    let tried = Arc::new(AtomicUsize::new(0));
+    let seen = tried.clone();
+    let watch = Watch::new(move |_| say(&format!("vary: {} of {count} tries", seen.load(Ordering::Relaxed))));
+    let varied = work::vary(figure, clip, out, count, keep, seed, &|| {
+        tried.fetch_add(1, Ordering::Relaxed);
+    })?;
+    drop(watch);
     println!("{}", varied.summary);
     let Some(sheet) = varied.sheet else { return Ok(false) };
     let path = out.join("sheet.png");
@@ -383,6 +481,21 @@ fn print_motion(rig: &Rig, path: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_usage_is_that_of_the_help() {
+        for (name, needed, _, usage) in USAGE {
+            assert!(COMMANDS.contains(&name), "{name}");
+            assert!(HELP.contains(&format!("animwright {name}")), "{name}");
+            for word in needed {
+                assert!(usage.contains(word), "{name}: {word}");
+            }
+        }
+        let help = HELP.lines().filter_map(|line| line.trim_start().strip_prefix("animwright ")?.split(' ').next());
+        for name in help.filter(|name| !name.ends_with(':')) {
+            assert!(USAGE.iter().any(|u| u.0 == name), "{name}");
+        }
+    }
 
     #[test]
     fn values_that_begin_with_a_minus_are_read() {

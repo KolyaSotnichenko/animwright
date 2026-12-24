@@ -24,6 +24,10 @@ Try variants. The clip's `[[vary]]` sections say what may change and how much. B
 cargo run --release -- vary examples/knight/character.toml examples/knight/attack.toml variants
 ```
 
+It takes the character, the clip and a folder for the variants. `--count` says how many to try (300, at most 5000), `--keep` how many to show (6, at most 9) and `--seed` gives other ones. Every try is solved and checked in full, cloth included: with the knight, whose cape is simulated, 100 tries take about 5 seconds on 4 cores. When it takes longer than a couple of seconds, the count of tries goes to standard error, and `bind` tells its percent there. Other slow commands say every five seconds that they are still working. Over MCP, `vary` and `bind` send progress notifications to a client that gave a progress token.
+
+A command that is given too few or too many arguments says which, with its usage line, and exits with 2.
+
 ## A model without a skeleton
 
 ```
@@ -70,6 +74,10 @@ cargo run --release -- align walk.align.toml
 ```
 
 `animwright guide` explains the settings of all three.
+
+## Accepted clips
+
+Only the person accepts a clip: in the window, with the clip chosen, the Accept button. An agent cannot do it; it opens the window with `show` and asks. `unreal`, `export` and their MCP tools take the accepted version of each clip and skip the others, and fail when no clip is accepted. To send clips as they are now without that, when the person asked for it, use `--drafts` on the command line, `drafts = true` over MCP, or "Also clips that are not accepted" on the Export screen of the window.
 
 ## Unreal Engine 5.8
 

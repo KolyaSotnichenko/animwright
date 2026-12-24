@@ -290,6 +290,8 @@ export const uk = {
   'Lower back': 'Поперек',
   'Face': 'Обличчя',
   'Cloth': 'Тканина',
+  '{name}, left': '{name}, зліва',
+  '{name}, right': '{name}, справа',
   'bends': 'гнеться',
   'Hit': 'Влучання',
   'Left leg': 'Ліва нога',

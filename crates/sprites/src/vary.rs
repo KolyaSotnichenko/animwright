@@ -24,15 +24,37 @@ pub struct PuppetSearch {
     pub passed: usize,
 }
 
+/// Tells that a try is over, however it ended.
+struct Done<'a>(&'a (dyn Fn() + Sync));
+
+impl Drop for Done<'_> {
+    fn drop(&mut self) {
+        (self.0)();
+    }
+}
+
 impl Puppet {
     /// Tries `count` variants and keeps up to `keep` that pass and differ visibly.
     pub fn search(&self, clip: &PuppetClip, count: usize, keep: usize, seed: u64) -> Result<PuppetSearch> {
+        self.search_watched(clip, count, keep, seed, &|| ())
+    }
+
+    /// The same, calling `tried` after each of the `count` tries, from any thread.
+    pub fn search_watched(
+        &self,
+        clip: &PuppetClip,
+        count: usize,
+        keep: usize,
+        seed: u64,
+        tried: &(dyn Fn() + Sync),
+    ) -> Result<PuppetSearch> {
         if clip.vary.is_empty() {
             bail!("the clip has no [[vary]] section, so there is nothing to try");
         }
         let mut variants: Vec<PuppetVariant> = samples(&clip.vary, count, seed)
             .into_par_iter()
             .map(|values| {
+                let _done = Done(tried);
                 let clip = self.apply(clip, &values)?;
                 // Moving keys past each other makes an invalid clip, which is no variant.
                 if self.validate(&clip).is_err() {

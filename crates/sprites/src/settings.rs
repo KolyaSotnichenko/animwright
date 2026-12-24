@@ -97,7 +97,11 @@ impl Settings {
     pub fn save(&self, folder: &Path) -> Result<()> {
         self.validate()?;
         let path = folder.join(FILE);
-        std::fs::write(&path, toml::to_string(self)?).with_context(|| format!("cannot write {}", path.display()))
+        // In one step, so that a reader never sees half of it.
+        let temporary = path.with_extension(format!("new{}", std::process::id()));
+        std::fs::write(&temporary, toml::to_string(self)?)
+            .and_then(|()| std::fs::rename(&temporary, &path))
+            .with_context(|| format!("cannot write {}", path.display()))
     }
 
     pub fn validate(&self) -> Result<()> {
