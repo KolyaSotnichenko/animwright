@@ -10,6 +10,13 @@ const { invoke } = window.__TAURI__.core;
 
 const EMPTY = { model: '', bones: {}, hide: [], loose: [] };
 const WAYS = ['+z', '+x', '-z', '-x'];
+/** A character taller or lower than this, in metres, is more likely read in a wrong unit. */
+const TALLEST = 4;
+const LOWEST = 0.1;
+/** A scale is only offered when it gives a height that is common, well within those. */
+const COMMON = [0.3, 3];
+/** Scales that a file in another unit needs, the likeliest first. The last is for a file that was made much too small. */
+const UNITS = [[1, t('metres, as in the file')], [0.01, t('centimetres')], [0.001, t('millimetres')], [0.0254, t('inches')], [100, t('a hundred times larger')]];
 const PROBLEMS = [
   ['has no mesh', t('This file holds only motion, without a model. Choose the file with the character.')],
   ['cannot read the model', t('The file is damaged, or it is not a GLB.')],
@@ -216,6 +223,21 @@ function pieces(found) {
     p.held === 'r' && h('button', { type: 'button', cls: `o ${c.weapon === p.name ? 'lit' : ''}`, 'aria-pressed': c.weapon === p.name, 'data-tip': t('The character strikes with it'), onclick: () => arm(p.name) }, t('Weapon'))));
 }
 
+/**
+ * A word about a height that hardly anyone means, with the scale that would make it a usual one.
+ * Nothing is forbidden: a dragon may well be that tall.
+ */
+function unusual(height, scale) {
+  const tall = height * scale;
+  if (!(tall > TALLEST || tall < LOWEST)) return null;
+  const fits = ([to]) => to !== scale && height * to >= COMMON[0] && height * to <= COMMON[1];
+  const [to, unit] = UNITS.find(fits) ?? [];
+  const words = tall > TALLEST ? t('Very tall. Is the file in another unit?') : t('Very small. Is the file in another unit?');
+  return h('div', { id: 'unusual' }, h('p', { cls: 'warn' }, to ? words : tall > TALLEST ? t('Very tall. If it should not be, type a smaller scale.') : t('Very small. If it should not be, type a larger scale.')),
+    to && h('button', { type: 'button', cls: 'o', 'data-tip': t('Sets the scale to {scale}', { scale: to }), onclick: () => change((c) => { c.scale = to === 1 ? null : to; }) },
+      t('Use {unit}: {n} m', { unit, n: (height * to).toLocaleString(lang, { maximumFractionDigits: 2 }) })));
+}
+
 /** Draws the screen. Nothing is shown when no model is chosen. */
 export function draw() {
   const place = $('model');
@@ -284,12 +306,13 @@ export function draw() {
           ? h('details', { id: 'all-pieces', open: $('all-pieces')?.open }, h('summary', {}, t('What to show')), pieces(found))
           : [h('h2', {}, t('What to show')), pieces(found)],
         h('h2', {}, t('Height')),
-        h('div', { cls: 'r' }, h('span', { cls: `grow ${tall > 10 || tall < 0.1 ? 'warn' : ''}` }, t('{n} m', { n: metres })),
+        h('div', { cls: 'r' }, h('span', { cls: `grow ${tall > TALLEST || tall < LOWEST ? 'warn' : ''}` }, t('{n} m', { n: metres })),
           h('label', { for: 'model-scale', cls: 'm' }, t('scale')),
           h('input', { id: 'model-scale', cls: 'f', style: { width: '90px' }, value: String(character.scale ?? 1), onchange: (e) => {
             const scale = Number(e.target.value.replace(',', '.'));
             if (scale > 0) change((c) => { c.scale = scale === 1 ? null : scale; });
           } })),
+        unusual(found.height, character.scale ?? 1),
       ],
       h('div', { cls: 'buttons end' },
         h('button', { type: 'button', cls: 'b', onclick: leave }, t('Cancel')),

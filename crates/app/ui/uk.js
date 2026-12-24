@@ -513,6 +513,17 @@ export const uk = {
   'Save or cancel the character first, then change the language.': 'Спочатку збережи чи скасуй персонажа, тоді зміни мову.',
   'The asked character could not be shown': 'Не вдалося показати персонажа, якого просили',
   'The window could not start': 'Вікно не змогло запуститися',
+  'metres, as in the file': 'метри, як у файлі',
+  'centimetres': 'сантиметри',
+  'millimetres': 'міліметри',
+  'inches': 'дюйми',
+  'a hundred times larger': 'у сто разів більше',
+  'Very tall. Is the file in another unit?': 'Дуже високий. Може, файл в інших одиницях?',
+  'Very small. Is the file in another unit?': 'Дуже маленький. Може, файл в інших одиницях?',
+  'Very tall. If it should not be, type a smaller scale.': 'Дуже високий. Якщо так не задумано, впиши менший масштаб.',
+  'Very small. If it should not be, type a larger scale.': 'Дуже маленький. Якщо так не задумано, впиши більший масштаб.',
+  'Sets the scale to {scale}': 'Встановить масштаб {scale}',
+  'Use {unit}: {n} m': 'Взяти {unit}: {n} м',
 };
 
 // Parts of creatures agree in gender with what stands beside them.
