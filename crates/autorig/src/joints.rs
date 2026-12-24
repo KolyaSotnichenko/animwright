@@ -180,7 +180,7 @@ pub fn marks(file: &RigFile, model: &Model, volume: &Volume) -> Result<Vec<Mark>
 }
 
 /// The longest solid stretch through a place: the body rather than a strap or a cape.
-fn thickest(volume: &Volume, at: Vec3, axis: usize) -> Option<(f32, f32)> {
+pub(crate) fn thickest(volume: &Volume, at: Vec3, axis: usize) -> Option<(f32, f32)> {
     volume.runs(at, axis).into_iter().max_by(|a, b| (a.1 - a.0).total_cmp(&(b.1 - b.0)))
 }
 
@@ -357,35 +357,40 @@ fn tip(name: &str, at: Vec3, parent: Option<Vec3>, model: &Model, volume: &Volum
 }
 
 /// A first guess for a two-legged body. It is meant to be looked at and corrected, not trusted.
+///
+/// The body is read slice by slice and limb by limb. A second look, which follows the legs from the
+/// soles up, only corrects what is visibly wrong with that, so an ordinary body is left as it is.
 pub fn guess(model: &Model, volume: &Volume) -> BTreeMap<String, Joint> {
     let h = model.height;
     let depth = limbs::depth(volume);
     let limbs = limbs::limbs(volume, &depth);
     let shape = Slices::new(volume, &depth, h);
-    let arms = arms(&limbs, &shape);
-    let found = arms.iter().flatten().count() > 0;
+    let (arms, wrong) = believable(arms(&limbs, &shape), h);
     let shoulders: Vec<f32> = arms.iter().flatten().map(|a| a[0].y).collect();
     let shoulder = match shoulders.as_slice() {
-        [] => h * USUAL_SHOULDER,
+        [] => h * 0.79,
         list => list.iter().sum::<f32>() / list.len() as f32,
     };
     let crotch = shape.crotch(shoulder);
+    let depths: Vec<f32> = arms.iter().flatten().map(|a| a[0].z).collect();
+    let middle = (!depths.is_empty()).then(|| depths.iter().sum::<f32>() / depths.len() as f32);
     // A big head on a short body also has short legs.
     let stout = ((0.72 - shoulder / h) / 0.27).clamp(0.0, 1.0);
     let usual = shoulder * (0.6 - 0.27 * stout);
     let hidden = crotch.is_none_or(|c| c < usual - shoulder * 0.12);
     let crotch = crotch.filter(|_| !hidden).unwrap_or(usual);
     let hip = crotch + shoulder * (0.06 + 0.07 * stout);
-    let legs = legs::legs(volume, &depth, h, crotch * 0.93);
-    // The middle of the trunk from front to back: where the arms begin, or else above the legs.
-    let thighs: Vec<f32> = legs.iter().flatten().filter_map(|l| Some(l.at(crotch * 0.9, h * 0.02)?.z)).collect();
-    let depths: Vec<f32> = arms.iter().flatten().map(|a| a[0].z).collect();
-    let mean = |list: &[f32]| (!list.is_empty()).then(|| list.iter().sum::<f32>() / list.len() as f32);
-    let middle = mean(&depths);
-    let trunk = middle.or_else(|| mean(&thighs));
     let neck = shape.neck(shoulder, middle);
     let head = neck.map_or(shoulder + (h - shoulder) * 0.35, |n| n.y + h * 0.015);
-    let head = Vec3::new(0.0, head.max(shoulder + (h - shoulder) * 0.1), neck.unwrap_or_default().z);
+    let mut head = Vec3::new(0.0, head.max(shoulder + (h - shoulder) * 0.1), neck.unwrap_or_default().z);
+    // A body that leans to one side takes its head along.
+    let outside = match neck {
+        Some(_) => !volume.is_solid(head),
+        None => volume.runs(head, 2).is_empty(),
+    };
+    if let Some(neck) = neck.filter(|n| outside && n.x.abs() > h * 0.02) {
+        head.x = neck.x;
+    }
     let hips = hip + shoulder * 0.035;
 
     let mut out: BTreeMap<String, Joint> = BTreeMap::new();
@@ -395,99 +400,116 @@ pub fn guess(model: &Model, volume: &Volume) -> BTreeMap<String, Joint> {
         let doubt = doubt.map(String::from);
         out.insert(name, Joint { left: round(at.x), up: round(at.y), forward, doubt, ..Joint::default() });
     };
-    let covered = hidden.then_some("the legs are hidden here, so this is only where they usually are");
-    put("hips".into(), Vec3::Y * hips, false, covered);
+    let legs = hidden.then_some("the legs are hidden here, so this is only where they usually are");
+    put("hips".into(), Vec3::Y * hips, false, legs);
     let chest = shoulder - (shoulder - hips) * 0.3;
     put("chest".into(), Vec3::Y * chest, false, None);
     let unsure = neck.is_none().then_some("no neck was found, so this is only where it usually is");
     put("head".into(), head, neck.is_some(), unsure);
-    for (suffix, side, arm, leg) in [("l", 1.0f32, arms[0], 0), ("r", -1.0, arms[1], 1)] {
-        let leg = legs.as_ref().map(|l| &l[leg]);
+    let mut both = [1.0f32, -1.0].map(|side| {
         let ankle = (shape.ankle(side, hip) + h * 0.01).clamp(hip * (0.085 + 0.18 * stout), hip * (0.2 + 0.1 * stout));
         let knee = ankle + (hip - ankle) * 0.51;
-        let on_leg = |y: f32| leg.and_then(|l| l.at(y, h * 0.015));
-        // Without a leg to follow, the thickest thing on this side stands for it.
-        let seen = |y: f32| shape.leg(y, side);
-        let ankle_x = on_leg(ankle * 1.3).map(|p| p.x).or_else(|| seen(ankle * 1.4)).unwrap_or(side * h * 0.06);
-        let thigh = on_leg(crotch * 0.9).filter(|_| !hidden);
-        let hip_x = thigh.map(|p| p.x).or_else(|| seen(crotch * 0.93)).unwrap_or(ankle_x) * 0.95;
-        let shin = on_leg(knee).filter(|_| !hidden);
-        let knee_x = match shin {
-            Some(p) => p.x,
-            None if hidden => (hip_x + ankle_x) / 2.0,
-            None => seen(knee).unwrap_or(ankle_x),
-        };
-        let hip_at = Vec3::new(hip_x, hip, thigh.map_or(0.0, |p| p.z));
-        put(format!("upper_leg_{suffix}"), hip_at, thigh.is_some(), covered);
-        let knee_at = Vec3::new(knee_x, knee, shin.map_or(0.0, |p| p.z));
-        put(format!("lower_leg_{suffix}"), knee_at, shin.is_some(), covered);
+        let ankle_x = shape.leg(ankle * 1.4, side).unwrap_or(side * h * 0.06);
+        let hip_x = shape.leg(crotch * 0.93, side).unwrap_or(ankle_x) * 0.95;
+        let knee_x = if hidden { (hip_x + ankle_x) / 2.0 } else { shape.leg(knee, side).unwrap_or(ankle_x) };
         // At the ankle the foot already begins, so its middle lies in front of the shin that stands on it.
-        let depth = |up: f32| {
-            let near = on_leg(up).map(|p| p.z);
-            let at = Vec3::new(ankle_x, up, 0.0);
-            let runs = volume.runs(at, 2);
-            let off = |r: &(f32, f32), z: f32| (r.0 - z).max(z - r.1).max(0.0);
-            let own = match near {
-                Some(z) => runs.into_iter().min_by(|a, b| off(a, z).total_cmp(&off(b, z))),
-                None => thickest(volume, at, 2),
-            };
-            own.map(|(back, front)| (back + front) / 2.0)
-        };
+        let depth =
+            |up: f32| thickest(volume, Vec3::new(ankle_x, up, 0.0), 2).map(|(back, front)| (back + front) / 2.0);
         let back = [ankle, ankle * 1.3, ankle * 1.6].into_iter().filter_map(depth).min_by(f32::total_cmp);
-        put(format!("foot_{suffix}"), Vec3::new(ankle_x, ankle, back.unwrap_or_default()), back.is_some(), None);
-        let (toes_x, ball) = match leg.and_then(|l| l.ball(volume.cell)) {
-            Some(ball) => (ball.x, Some(ball.y)),
-            None => {
-                let x = seen(h * 0.015).unwrap_or(ankle_x);
-                let sole = thickest(volume, Vec3::new(x, h * 0.015, 0.0), 2);
-                (x, sole.map(|(heel, toe)| heel + (toe - heel) * 0.68))
-            }
-        };
-        let toes = Vec3::new(toes_x, h * 0.015, ball.unwrap_or_default());
-        put(format!("toes_{suffix}"), toes, ball.is_some(), None);
+        let toes = Vec3::new(shape.leg(h * 0.015, side).unwrap_or(ankle_x), h * 0.015, 0.0);
+        let ball = thickest(volume, toes, 2).map(|(heel, toe)| heel + (toe - heel) * 0.68);
+        legs::Guess {
+            hip: Place::middle(hip_x, hip),
+            knee: Place::middle(knee_x, knee),
+            foot: Place::at(ankle_x, ankle, back),
+            toes: Place::at(toes.x, toes.y, ball),
+        }
+    });
+    // Under a skirt or a robe there is nothing to follow.
+    let followed = legs::legs(volume, &depth, h, crotch * 0.93).filter(|_| !hidden);
+    let bent = legs::mend(&mut both, followed.as_ref(), volume, h);
+    // The depth of the trunk, for an arm that has none of its own.
+    let thighs: Vec<f32> = followed.iter().flatten().filter_map(|l| Some(l.at(crotch * 0.9, h * 0.02)?.z)).collect();
+    let trunk = middle.or_else(|| (!thighs.is_empty()).then(|| thighs.iter().sum::<f32>() / thighs.len() as f32));
 
-        // Where the arm cannot be told, it hangs a little away from the body, the same on both sides.
-        let usual = [(0.09, 0.0), (0.16, -0.12), (0.23, -0.23)]
-            .map(|(x, y)| Vec3::new(x * h * side, shoulder + y * h, trunk.unwrap_or_default()));
-        let unsure = arm.is_none().then_some(match found {
-            true => "no arm was found on this side, so this is only a place to start from",
-            false => "the arms could not be told from what is around them, so this is only a place to start from",
-        });
+    for (i, (suffix, side)) in [("l", 1.0f32), ("r", -1.0)].into_iter().enumerate() {
+        let (arm, leg) = (arms[i], &both[i]);
+        for (name, place) in [("upper_leg", leg.hip), ("lower_leg", leg.knee), ("foot", leg.foot), ("toes", leg.toes)] {
+            let doubt = match name {
+                "lower_leg" if bent[i] => Some("off the line from the hip to the ankle"),
+                "upper_leg" | "lower_leg" => legs,
+                _ => None,
+            };
+            put(format!("{name}_{suffix}"), place.at, place.deep, doubt);
+        }
+
+        // An arm that cannot be right is not used. What takes its place hangs a little away from the
+        // body, straight from the side of it, so that it claims nothing about the front.
+        if wrong[i] {
+            let places = [(0.09, 0.0), (0.16, -0.12), (0.23, -0.23)]
+                .map(|(x, y)| Vec3::new(x * h * side, shoulder + y * h, trunk.unwrap_or_default()));
+            for (name, at) in ["upper_arm", "lower_arm", "hand"].iter().zip(places) {
+                let why = "what looked like the arm cannot be it, so this is only a place to start from";
+                put(format!("{name}_{suffix}"), at, true, Some(why));
+            }
+            continue;
+        }
+        let usual = [0.0, 0.14, 0.29].map(|x| Vec3::new((0.09 + x) * h * side, shoulder, 0.0));
+        let unsure = arm.is_none().then_some("no arm was found on this side, so this is only a place to start from");
+        let inward =
+            arm.is_some_and(|[shoulder, _, hand]| hand.z - shoulder.z > h * 0.15 && (hand.x - shoulder.x) * side < 0.0);
+        let unsure = unsure.or(inward.then_some("this arm reaches forward and across the body, see if it really does"));
         for (name, at) in ["upper_arm", "lower_arm", "hand"].iter().zip(arm.unwrap_or(usual)) {
-            put(format!("{name}_{suffix}"), at, arm.is_some() || trunk.is_some(), unsure);
+            put(format!("{name}_{suffix}"), at, arm.is_some(), unsure);
         }
     }
     out
 }
 
-/// How high the shoulders of most bodies are, in shares of the height.
-const USUAL_SHOULDER: f32 = 0.78;
-
-/// Whether a shoulder can be at this place. Above this there is only the head, and a shoulder
-/// that is hardly higher than the legs part is a lock of hair or the tip of a sleeve.
-fn can_be_a_shoulder(at: Vec3, crotch: Option<f32>, height: f32) -> bool {
-    at.y < height * 0.86 && crotch.is_none_or(|c| at.y > c * 1.3) && at.x.abs() < height * 0.22
+/// Where a joint is guessed to be.
+#[derive(Debug, Clone, Copy)]
+pub struct Place {
+    pub at: Vec3,
+    /// Whether `at.z` is known. Otherwise the joint sits in the middle of the body there.
+    pub deep: bool,
 }
 
-/// Whether two arms can belong to one body. A body may be posed, but its shoulders stay a pair.
-fn pair(left: &Arm, right: &Arm, height: f32) -> bool {
-    let (l, r) = (left[0], right[0]);
-    (l.y - r.y).abs() < height * 0.08 && (l.x + r.x).abs() < height * 0.08 && (l.z - r.z).abs() < height * 0.1
+impl Place {
+    fn middle(x: f32, y: f32) -> Self {
+        Self { at: Vec3::new(x, y, 0.0), deep: false }
+    }
+
+    fn at(x: f32, y: f32, z: Option<f32>) -> Self {
+        Self { at: Vec3::new(x, y, z.unwrap_or_default()), deep: z.is_some() }
+    }
 }
 
 /// Shoulder, elbow and wrist.
 type Arm = [Vec3; 3];
 
+/// Leaves out arms that cannot belong to this body, and says which they were. Above 86 percent of
+/// the height there is only the head, and shoulders stay a pair however a body is posed. When the
+/// two are far apart there is no telling which of them is right.
+fn believable(arms: [Option<Arm>; 2], height: f32) -> ([Option<Arm>; 2], [bool; 2]) {
+    let high = arms.map(|a| a.is_some_and(|a| a[0].y > height * 0.86));
+    let unlike = matches!(arms, [Some(l), Some(r)] if (l[0].y - r[0].y).abs() > height * 0.1);
+    if unlike || high[0] || high[1] {
+        let wrong = arms.map(|a| a.is_some());
+        return ([None, None], wrong);
+    }
+    (arms, [false, false])
+}
+
 /// The two limbs that are most like arms, and like each other.
 fn arms(limbs: &[Limb], shape: &Slices) -> [Option<Arm>; 2] {
     let h = shape.height;
     let across = Vec3::new(-1.0, 1.0, 1.0);
-    let crotch = shape.crotch(h * USUAL_SHOULDER);
+    // Nobody has shoulders this far above the legs, but a hat has a rim there.
+    let highest = shape.crotch(h).map_or(h, |c| c / 0.27);
     let mut found: Vec<(f32, Arm, f32)> = Vec::new();
     for side in [1.0, -1.0] {
         let own = (0..limbs.len()).flat_map(|i| arm(limbs, i, side, h));
-        let own = own.filter(|(_, arm)| can_be_a_shoulder(arm[0], crotch, h));
-        found.extend(own.map(|(score, arm)| (score, arm, side)));
+        found.extend(own.map(|(score, arm)| (if arm[0].y > highest { score * 0.2 } else { score }, arm, side)));
     }
     let unlike = |a: &Arm, b: &Arm| (0..3).map(|i| a[i].distance(b[i] * across)).sum::<f32>() / h;
     let mut best: Option<(f32, Arm, Arm)> = None;
@@ -498,9 +520,7 @@ fn arms(limbs: &[Limb], shape: &Slices) -> [Option<Arm>; 2] {
     };
     for (score, arm, side) in &found {
         for (other_score, other, _) in found.iter().filter(|f| *side > 0.0 && f.2 < 0.0) {
-            if pair(arm, other, h) {
-                offer((score + other_score) / (1.0 + 30.0 * unlike(arm, other)), *arm, *other);
-            }
+            offer((score + other_score) / (1.0 + 30.0 * unlike(arm, other)), *arm, *other);
         }
         // Something may hide the other arm. It is there if the body is.
         let other = arm.map(|p| p * across);
@@ -511,17 +531,10 @@ fn arms(limbs: &[Limb], shape: &Slices) -> [Option<Arm>; 2] {
     }
     match best {
         Some((_, left, right)) => [Some(left), Some(right)],
-        // Two arms that do not fit together are not to be trusted, one alone may well be one.
-        None => {
-            let [left, right] = [1.0, -1.0].map(|side| {
-                let own = found.iter().filter(|f| f.2 == side);
-                own.max_by(|a, b| a.0.total_cmp(&b.0)).map(|f| f.1)
-            });
-            match (left, right) {
-                (Some(_), Some(_)) => [None, None],
-                one => one.into(),
-            }
-        }
+        None => [1.0, -1.0].map(|side| {
+            let own = found.iter().filter(|f| f.2 == side);
+            own.max_by(|a, b| a.0.total_cmp(&b.0)).map(|f| f.1)
+        }),
     }
 }
 

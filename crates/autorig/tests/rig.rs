@@ -759,3 +759,254 @@ fn a_wide_sleeve_and_a_lock_of_hair_are_not_taken_for_arms() {
     }
     assert!((place("upper_arm_l")[2] - place("upper_arm_r")[2]).abs() < 8.0);
 }
+
+/// A bell of cloth around the legs, from the waist down to `hem`, that widens to `wide` on each
+/// side. It is solid, as a closed skirt is after the body has been cut into cubes.
+fn skirt(p: DVec3, waist: f64, hem: f64, wide: f64) -> bool {
+    let down = ((waist - p.y) / (waist - hem)).clamp(0.0, 1.0);
+    p.y > hem && p.y < waist && (p.x / (12.0 + (wide - 12.0) * down)).hypot(p.z / (9.0 + 9.0 * down)) < 1.0
+}
+
+fn standing(p: DVec3) -> bool {
+    leg(p, 9.0, [10.0, 0.0], 12.0) || leg(p, -9.0, [-10.0, 0.0], 12.0)
+}
+
+/// A child: a large head, a short trunk and short legs under a skirt.
+fn child(p: DVec3) -> bool {
+    within(p, [-9.0, 34.0, -6.0], [9.0, 62.0, 6.0])
+        || within(p, [-17.0, 62.0, -14.0], [17.0, 100.0, 14.0])
+        || within(p, [-32.0, 52.0, -3.0], [32.0, 58.0, 3.0])
+        || skirt(p, 42.0, 18.0, 26.0)
+        || (p.y < 36.0 && standing(p))
+}
+
+/// Left, up and forward of every joint: hips, chest and head, then the left side and the right one.
+type Old = [(f64, f64, Option<f64>); 17];
+
+// What the guess said before the legs were followed, measured with the code of commit a91dde0 on
+// these very bodies. An ordinary body must still get exactly this.
+const KNIGHT_OLD: Old = [
+    (0.0, 22.4, None),
+    (0.0, 38.9, None),
+    (0.0, 51.4, Some(-6.0)),
+    (12.5, 46.0, Some(-3.5)),
+    (22.0, 44.9, Some(-3.5)),
+    (32.2, 44.9, Some(-3.5)),
+    (6.6, 20.8, None),
+    (7.0, 13.3, None),
+    (6.7, 5.4, Some(-2.8)),
+    (6.7, 1.5, Some(3.2)),
+    (-12.5, 46.0, Some(-3.5)),
+    (-22.0, 44.9, Some(-3.5)),
+    (-32.2, 44.9, Some(-3.5)),
+    (-6.6, 20.8, None),
+    (-7.0, 13.3, None),
+    (-6.7, 5.4, Some(-2.8)),
+    (-6.7, 1.5, Some(3.2)),
+];
+const HUMAN_OLD: Old = [
+    (0.0, 54.2, None),
+    (0.0, 70.8, None),
+    (0.0, 89.4, Some(-20.6)),
+    (11.2, 77.9, Some(-22.4)),
+    (21.2, 69.1, Some(-20.9)),
+    (28.9, 61.4, Some(-11.2)),
+    (7.0, 51.4, None),
+    (9.4, 28.9, None),
+    (11.8, 5.4, Some(-22.4)),
+    (11.8, 1.5, Some(-14.8)),
+    (-11.2, 77.9, Some(-22.4)),
+    (-21.2, 69.1, Some(-20.9)),
+    (-28.8, 61.5, Some(-11.2)),
+    (-6.7, 51.4, None),
+    (-8.9, 28.9, None),
+    (-11.2, 5.4, Some(-22.4)),
+    (-11.5, 1.5, Some(-14.8)),
+];
+const WIDE_SKIRT_OLD: Old = [
+    (0.0, 51.3, None),
+    (0.0, 67.1, None),
+    (0.0, 84.7, Some(0.5)),
+    (10.1, 73.8, Some(-0.1)),
+    (23.0, 73.8, Some(-0.1)),
+    (36.6, 73.8, Some(-0.1)),
+    (9.2, 48.7, None),
+    (9.3, 28.4, None),
+    (9.4, 7.2, Some(-0.1)),
+    (9.4, 1.5, Some(6.2)),
+    (-10.1, 73.8, Some(-0.1)),
+    (-23.0, 73.8, Some(-0.1)),
+    (-36.6, 73.8, Some(-0.1)),
+    (-10.1, 48.7, None),
+    (-10.3, 28.4, None),
+    (-10.6, 7.2, Some(-0.1)),
+    (-10.6, 1.5, Some(6.2)),
+];
+const LONG_ROBE_OLD: Old = [
+    (0.0, 51.3, None),
+    (0.0, 67.1, None),
+    (0.0, 84.7, Some(0.5)),
+    (10.1, 73.8, Some(-0.1)),
+    (23.0, 73.8, Some(-0.1)),
+    (36.6, 73.8, Some(-0.1)),
+    (6.4, 48.7, None),
+    (7.9, 26.9, None),
+    (9.4, 4.1, Some(-0.1)),
+    (9.4, 1.5, Some(6.2)),
+    (-10.1, 73.8, Some(-0.1)),
+    (-23.0, 73.8, Some(-0.1)),
+    (-36.6, 73.8, Some(-0.1)),
+    (-7.0, 48.7, None),
+    (-8.8, 26.9, None),
+    (-10.6, 4.1, Some(-0.1)),
+    (-10.6, 1.5, Some(6.2)),
+];
+const FLOOR_ROBE_OLD: Old = [
+    (0.0, 51.3, None),
+    (0.0, 67.1, None),
+    (0.0, 84.7, Some(0.5)),
+    (10.1, 73.8, Some(-0.1)),
+    (23.0, 73.8, Some(-0.1)),
+    (36.6, 73.8, Some(-0.1)),
+    (6.4, 48.7, None),
+    (8.1, 26.9, None),
+    (9.7, 4.1, Some(-0.1)),
+    (10.9, 1.5, Some(5.8)),
+    (-10.1, 73.8, Some(-0.1)),
+    (-23.0, 73.8, Some(-0.1)),
+    (-36.6, 73.8, Some(-0.1)),
+    (-7.0, 48.7, None),
+    (-8.8, 26.9, None),
+    (-10.6, 4.1, Some(-0.1)),
+    (-11.5, 1.5, Some(5.8)),
+];
+const CHILD_SKIRT_OLD: Old = [
+    (0.0, 32.5, None),
+    (0.0, 49.1, None),
+    (0.0, 63.0, Some(-0.1)),
+    (7.2, 56.2, Some(-0.1)),
+    (15.4, 56.2, Some(-0.1)),
+    (24.9, 56.2, Some(-0.1)),
+    (9.5, 30.5, None),
+    (9.6, 19.1, None),
+    (9.7, 7.2, Some(-0.1)),
+    (9.7, 1.5, Some(6.2)),
+    (-7.2, 56.2, Some(-0.1)),
+    (-15.4, 56.2, Some(-0.1)),
+    (-24.9, 56.2, Some(-0.1)),
+    (-9.8, 30.5, None),
+    (-10.0, 19.1, None),
+    (-10.3, 7.2, Some(-0.1)),
+    (-10.3, 1.5, Some(6.2)),
+];
+const THIN_HAT_OLD: Old = [
+    (0.0, 45.0, None),
+    (0.0, 48.6, None),
+    (0.0, 55.9, Some(0.1)),
+    (14.7, 50.2, Some(-0.5)),
+    (28.6, 50.2, Some(-0.5)),
+    (29.3, 35.0, Some(-0.5)),
+    (7.5, 43.2, None),
+    (7.9, 26.9, None),
+    (10.6, 10.0, Some(-0.2)),
+    (7.6, 1.5, Some(0.7)),
+    (-14.9, 50.2, Some(-0.5)),
+    (-28.8, 50.2, Some(-0.5)),
+    (-29.5, 35.0, Some(-0.5)),
+    (-7.8, 43.2, None),
+    (-8.2, 26.9, None),
+    (-11.2, 10.0, Some(-0.2)),
+    (-8.2, 1.5, Some(0.7)),
+];
+
+/// The guess is, joint for joint, what it was before the legs were followed.
+fn assert_unchanged(rig: &AutoRig, old: &Old) {
+    const SIDE: [&str; 7] = ["upper_arm", "lower_arm", "hand", "upper_leg", "lower_leg", "foot", "toes"];
+    let sides = ["l", "r"].iter().flat_map(|side| SIDE.iter().map(move |joint| format!("{joint}_{side}")));
+    let names = ["hips", "chest", "head"].map(String::from).into_iter().chain(sides);
+    for (name, (left, up, forward)) in names.zip(old) {
+        let joint = &rig.file.joints[&name];
+        assert_eq!((joint.left, joint.up, joint.forward), (*left, *up, *forward), "{name} of {:?}", rig.file.model);
+    }
+}
+
+#[test]
+fn the_examples_are_guessed_as_before() {
+    let (_folder, rig) = knight();
+    assert_unchanged(&rig, &KNIGHT_OLD);
+    let folder = tempfile::tempdir().unwrap();
+    let model = folder.path().join("human.glb");
+    std::fs::copy(Path::new(KNIGHT).join("../human/human.glb"), &model).unwrap();
+    let mut file = RigFile::new(&model).unwrap();
+    file.replace_skeleton = true;
+    file.save(&RigFile::beside(&model)).unwrap();
+    let mut rig = AutoRig::open(&RigFile::beside(&model), Kind::Biped).unwrap();
+    rig.guess().unwrap();
+    assert_unchanged(&rig, &HUMAN_OLD);
+}
+
+/// The knees, ankles and toes are each inside the leg of their own side.
+fn feet_are_in_the_legs(rig: &AutoRig) {
+    let marks = rig.marks().unwrap();
+    for (side, sign) in [("l", 1.0), ("r", -1.0)] {
+        for joint in ["lower_leg", "foot", "toes"] {
+            let name = format!("{joint}_{side}");
+            let [left, _, _] = rig.model.percent(marks.iter().find(|m| m.name == name).unwrap().at);
+            assert!((left * sign - 9.5).abs() < 5.0, "{name} is {left} to the left");
+        }
+    }
+}
+
+#[test]
+fn legs_under_skirts_and_robes_are_guessed_as_before() {
+    let robed =
+        |hem: f64, wide: f64| move |p: DVec3| upright(p) || arms_out(p) || skirt(p, 56.0, hem, wide) || standing(p);
+    for (name, hem, wide, old) in [
+        ("wide_skirt", 28.0, 30.0, &WIDE_SKIRT_OLD),
+        ("long_robe", 8.0, 24.0, &LONG_ROBE_OLD),
+        ("floor_robe", 0.0, 24.0, &FLOOR_ROBE_OLD),
+    ] {
+        let (_folder, rig) = person(name, robed(hem, wide));
+        feet_are_in_the_legs(&rig);
+        assert_unchanged(&rig, old);
+    }
+    let (_folder, rig) = person("child_skirt", child);
+    feet_are_in_the_legs(&rig);
+    assert_unchanged(&rig, &CHILD_SKIRT_OLD);
+}
+
+/// Thin bones, a wide hat and two panels of a coat. A stricter look at the shoulders once threw
+/// away the right arms here and took the brim of the hat for them.
+#[test]
+fn thin_arms_under_a_wide_hat_are_guessed_as_before() {
+    let (_folder, rig) = person("thin_hat", |p| {
+        let (crotch, shoulder) = (22.0, 52.0);
+        let bone = |x: f64| {
+            (p.x - x).hypot(p.z) < 3.0 && p.y < crotch || within(p, [x - 4.0, 0.0, -4.0], [x + 4.0, 4.0, 10.0])
+        };
+        let coat = [1.0, -1.0].iter().any(|s| {
+            (p.x - s * 11.0).abs() < 6.0 && p.z.abs() < 8.0 && p.y > 12.0 && p.y < 48.0
+                || (p.x - s * 32.0).abs() < 5.0 && p.z.abs() < 3.0 && p.y > 24.0 && p.y < shoulder
+        });
+        bone(8.0)
+            || bone(-8.0)
+            || coat
+            || within(p, [-9.0, crotch - 2.0, -5.0], [9.0, shoulder + 2.0, 5.0])
+            || within(p, [-40.0, shoulder - 4.0, -3.0], [40.0, shoulder + 1.0, 3.0])
+            || within(p, [-10.0, shoulder + 2.0, -9.0], [10.0, shoulder + 22.0, 9.0])
+            || (p.y > shoulder + 18.0 && p.y < shoulder + 24.0 && p.x.hypot(p.z) < 30.0)
+            || (p.y > shoulder + 22.0 && p.y < 100.0 && p.x.hypot(p.z) < (102.0 - p.y) * 0.5)
+    });
+    assert_unchanged(&rig, &THIN_HAT_OLD);
+}
+
+#[test]
+fn a_knee_is_not_taken_into_a_sleeve_that_hangs_beside_it() {
+    let (_folder, rig) = person("hanging", |p| {
+        // Thicker than the leg, and at the height of the knee only.
+        let sleeve =
+            within(p, [17.0, 16.0, -8.0], [31.0, 40.0, 8.0]) || within(p, [27.0, 38.0, -2.0], [31.0, 76.0, 2.0]);
+        upright(p) || arms_out(p) || sleeve || standing(p)
+    });
+    feet_are_in_the_legs(&rig);
+}
