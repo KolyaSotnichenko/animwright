@@ -1,6 +1,8 @@
-**New in 0.5.0:** your agent can rig a sculpted model that is one piece with its hair, sleeves and skirt. It marks the parts on pictures of the model, and Animwright gives them bones, shares out the skin and lets them swing with the motion. Raised arms no longer twist, two cloths that share skin no longer crash the app, and cloth on very large models loads much faster.
+**New in 0.5.1:** long hair and sleeves of models made in one piece swing wider and slower, also in clips you already have. Skin tears less where many bones meet, once the model is bound again. Your agent can look closely at any joint, and is told when a knee stays bent, when the hips lean in the model, and how far hair swings.
 
-Known limits: the skin of such models stretches in extreme poses (arms straight up, a deep squat), the marked parts cannot be edited in the window, and these models have not been tried in a game engine yet. Characters made with these new parts do not open in 0.4.0 or older.
+**New in 0.5.0:** your agent can rig a sculpted model that is one piece with its hair, sleeves and skirt. It marks the parts on pictures of the model, and Animwright gives them bones, shares out the skin and lets them swing with the motion.
+
+Known limits: the skin of such models stretches in extreme poses (arms straight up, a deep squat) and has rough edges where sculpted parts are fused, the marked parts cannot be edited in the window, and these models have not been tried in a game engine yet. Characters made with these parts do not open in 0.4.0 or older.
 
 **Mac:** download `Animwright-Mac.dmg`, drag Animwright to Applications and open it. Apple has not checked this build, so macOS refuses the first time: open System Settings, Privacy & Security, and press "Open Anyway" at the bottom.
 
