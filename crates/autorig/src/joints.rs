@@ -383,12 +383,14 @@ pub fn guess(model: &Model, volume: &Volume) -> BTreeMap<String, Joint> {
     let neck = shape.neck(shoulder, middle);
     let head = neck.map_or(shoulder + (h - shoulder) * 0.35, |n| n.y + h * 0.015);
     let mut head = Vec3::new(0.0, head.max(shoulder + (h - shoulder) * 0.1), neck.unwrap_or_default().z);
-    // A body that leans to one side takes its head along.
+    // A body that leans to one side takes its head along. One that is alike on both sides does not
+    // lean, and what looks like its neck beside the middle is hair.
+    let leans = volume.mirrors(0) < 0.8;
     let outside = match neck {
         Some(_) => !volume.is_solid(head),
         None => volume.runs(head, 2).is_empty(),
     };
-    if let Some(neck) = neck.filter(|n| outside && n.x.abs() > h * 0.02) {
+    if let Some(neck) = neck.filter(|n| leans && outside && n.x.abs() > h * 0.02) {
         head.x = neck.x;
     }
     let hips = hip + shoulder * 0.035;
