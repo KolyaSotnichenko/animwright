@@ -143,10 +143,16 @@ fn frames(pose: &TestPose, sides: &[[Vec3; 3]]) -> Vec<Frame> {
     sides.iter().map(|axes| Frame { axes: *axes, center: (low + high) / 2.0, size }).collect()
 }
 
-/// In a picture of one place the rest of the body must not stand in front of it.
-fn style<'a>(pose: &TestPose, cut: &'a Cut, frame: &Frame) -> Style<'a> {
-    let limit = if pose.views.is_empty() { f64::INFINITY } else { f64::from(frame.size) * 0.6 };
-    Style { regions: None, limit, cut }
+/// The triangles that a picture of a pose leaves out.
+fn left_out(pose: &TestPose, cut: &Cut) -> Cut {
+    if pose.hidden.is_empty() {
+        return cut.clone();
+    }
+    let both = |(p, hidden): (usize, &Vec<bool>)| {
+        let cut = |t: usize| cut.get(p).is_some_and(|c| c[t]);
+        hidden.iter().enumerate().map(|(t, hidden)| *hidden || cut(t)).collect()
+    };
+    pose.hidden.iter().enumerate().map(both).collect()
 }
 
 /// One picture among several: a square, of which only a band in the middle is kept.
@@ -401,7 +407,9 @@ impl<'a> Painter<'a> {
     /// One test pose from the front, from the side and from between them.
     pub fn pose(&self, pose: &TestPose, cut: &Cut, pixels: u32) -> Vec<RgbImage> {
         let sides = [Side::Front.axes(), Side::Right.axes(), three_quarter()];
-        let draw = |frame: &Frame| self.solid(&pose.points, frame, pixels, DARK, &style(pose, cut, frame));
+        let cut = &left_out(pose, cut);
+        let style = Style { cut, ..Style::default() };
+        let draw = |frame: &Frame| self.solid(&pose.points, frame, pixels, DARK, &style);
         frames(pose, &sides).par_iter().map(draw).collect()
     }
 
@@ -414,7 +422,9 @@ impl<'a> Painter<'a> {
         let mut sheet = RgbImage::from_pixel(width, GAP + poses.len() as u32 * (CELL + label), Rgb(PAPER));
         for (row, pose) in poses.iter().enumerate() {
             let frames = frames(pose, &views);
-            let draw = |frame: &Frame| self.solid(&pose.points, frame, CELL, LIGHT, &style(pose, cut, frame));
+            let cut = &left_out(pose, cut);
+            let style = Style { cut, ..Style::default() };
+            let draw = |frame: &Frame| self.solid(&pose.points, frame, CELL, LIGHT, &style);
             let cells: Vec<RgbImage> = frames.par_iter().map(draw).collect();
             let y = GAP + row as u32 * (CELL + label);
             let worst: Vec<String> = pose.torn.iter().take(4).map(|t| format!("{} x{:.1}", t.bone, t.worst)).collect();

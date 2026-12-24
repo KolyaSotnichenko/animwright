@@ -11,8 +11,8 @@ use glam::Vec3;
 use rayon::prelude::*;
 
 use crate::file::{Kind, RigFile};
-use crate::fingers::{self, Finger};
-use crate::joints::{Bone, Mark};
+use crate::fingers::{self, Hands};
+use crate::joints::Bone;
 use crate::model::Model;
 use crate::region::{Regions, soften};
 use crate::volume::Volume;
@@ -43,7 +43,7 @@ pub fn bind(
     volume: &Volume,
     bones: &[Bone],
     regions: Option<&Regions>,
-    (marks, fingers): (&[Mark], &[Vec<Finger>; 2]),
+    hands: &Hands,
     progress: &(dyn Fn(f32) + Sync),
 ) -> Result<Binding> {
     let points: Vec<Vec3> = model.parts.iter().flat_map(|p| p.points.iter().copied()).collect();
@@ -70,7 +70,7 @@ pub fn bind(
         regions.hang(file, bones, &points, &mut by_bone);
         knit(regions, model.height, &skin, &points, &mut by_bone);
     }
-    fingers::share(file, model, marks, fingers, bones, &points, &mut by_bone);
+    fingers::share(hands, bones, &points, &mut by_bone);
     soften(file, model, regions, bones, &points, &mut by_bone)?;
     let mut weights: Vec<Weights> = (0..points.len())
         .into_par_iter()

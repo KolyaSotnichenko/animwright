@@ -35,6 +35,9 @@ pinky_r = []                      # leave this one out
 
 - The names are `thumb`, `index`, `middle`, `ring` and `pinky`, and `fingers` for a mitten. Both sides need their own line.
 - Fingers that touch are sometimes found as one. In the pictures from `top` and `front` read off where the missing one is and write all of them down.
+- Look at `fists` even when nothing is reported. Where a finger is torn, thin or stays behind, open that hand with `near = "hand_l"`: a white line that does not lie in a finger is the reason. Write the right places for that finger, or `[]` if it is none, and `bind` again.
+- `bind` may say that the found fingers tore the skin and that this hand moves as a whole. The hand is usable then, but cannot close. If it should hold or grip something, write all its fingers in `[fingers]`: what you write is always used, even if it tears.
+- On a model in one piece, paint sleeves and things beside the hand as regions first. What belongs to a region with chains is never taken for a finger.
 - A closed fist, a stump or a hand of one block has no fingers to find. That is no mistake: it moves as a whole.
 
 **A creature** starts with a draft: `pelvis`, `spine_1` and on, `leg_1_l_1` and on for what stands on the ground, the foremost pair first, `neck`, `tail`, and `limb` for everything else, such as arms, wings, fins and jaws. It knows where limbs are, not what they are, so go through it:

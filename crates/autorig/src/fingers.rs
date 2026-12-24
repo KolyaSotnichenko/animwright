@@ -6,7 +6,7 @@ use anyhow::{Result, bail};
 use glam::Vec3;
 use rayon::prelude::*;
 
-use crate::bind::{self, Gate, line_distance};
+use crate::bind::{self, Gate, Weights, line_distance};
 use crate::file::{Kind, RigFile};
 use crate::joints::{Bone, Mark};
 use crate::limbs::{self, Limb};
@@ -25,6 +25,12 @@ const HIDDEN: f32 = 0.3;
 /// The shortest finger and the usual one, in shares of the longest.
 const SHORTEST: f32 = 0.6;
 const USUAL: f32 = 0.85;
+/// What leaves the palm before this share of the way to the farthest knuckle is no finger.
+const HEEL: f32 = 0.4;
+/// A finger ends where what is around it is this many times wider.
+const WIDER: f32 = 1.8;
+/// The longest nail, in shares of how far the hand may reach.
+const NAIL: f32 = 0.12;
 /// How far the borders between the bones of a finger are evened out, in shares of its length.
 const BLUR: f32 = 0.05;
 
@@ -49,9 +55,18 @@ impl Finger {
     }
 }
 
-/// The fingers of the left and of the right hand: those that the file marks, and the others as they
-/// are found in the model.
-pub fn all(file: &RigFile, model: &Model, marks: &[Mark]) -> Result<[Vec<Finger>; 2]> {
+/// The fingers of the left and of the right hand, and the hands that they were looked for in.
+#[derive(Default)]
+pub struct Hands {
+    pub fingers: [Vec<Finger>; 2],
+    hands: [Option<Hand>; 2],
+    /// Whether the file marks a finger of this hand. Whoever did that has seen it.
+    pub given: [bool; 2],
+}
+
+/// Those that the file marks, and the others as they are found in the model. `loose` tells which
+/// points of the model hang on chains of their own, such as a sleeve, and are nothing of a hand.
+pub fn all(file: &RigFile, model: &Model, marks: &[Mark], loose: &(dyn Fn(usize) -> bool + Sync)) -> Result<Hands> {
     let mut given: [Vec<Finger>; 2] = Default::default();
     let mut left_out: [Vec<usize>; 2] = Default::default();
     let mut stiff = [false; 2];
@@ -75,7 +90,7 @@ pub fn all(file: &RigFile, model: &Model, marks: &[Mark]) -> Result<[Vec<Finger>
         if !file.fingers.is_empty() {
             bail!("only a two-legged body has [fingers]. Mark those of a creature as joints");
         }
-        return Ok(given);
+        return Ok(Hands::default());
     }
     let of = |name: String| marks.iter().find(|m| m.name == name).map(|m| m.at);
     let found = |side: usize| {
@@ -83,7 +98,7 @@ pub fn all(file: &RigFile, model: &Model, marks: &[Mark]) -> Result<[Vec<Finger>
         let ends = of(format!("lower_arm_{suffix}")).zip(of(format!("hand_{suffix}")));
         let hand = ends
             .filter(|_| !stiff[side])
-            .and_then(|(elbow, wrist)| Hand::new(model, |name| file.rigid.contains_key(name), elbow, wrist));
+            .and_then(|(elbow, wrist)| Hand::new(model, |name| file.rigid.contains_key(name), loose, elbow, wrist));
         let fingers = hand.as_ref().map(Hand::fingers).unwrap_or_default();
         (hand, fingers)
     };
@@ -97,13 +112,14 @@ pub fn all(file: &RigFile, model: &Model, marks: &[Mark]) -> Result<[Vec<Finger>
             out[side] = mirrored;
         }
     }
+    let by_hand = [!given[0].is_empty(), !given[1].is_empty()];
     for (side, out) in out.iter_mut().enumerate() {
         let own = |f: &Finger| left_out[side].contains(&f.digit) || given[side].iter().any(|g| g.digit == f.digit);
         out.retain(|f| !own(f));
         out.append(&mut given[side]);
         out.sort_by_key(|f| f.digit);
     }
-    Ok(out)
+    Ok(Hands { fingers: out, hands: [left.0, right.0], given: by_hand })
 }
 
 /// Adds the bones of the fingers. They come last, and `share` gives them their skin.
@@ -121,22 +137,13 @@ pub fn bones(fingers: &[Vec<Finger>; 2], bones: &mut Vec<Bone>) {
 }
 
 /// Shares out the skin that a hand moves among the hand and its fingers.
-pub fn share(
-    file: &RigFile,
-    model: &Model,
-    marks: &[Mark],
-    fingers: &[Vec<Finger>; 2],
-    bones: &[Bone],
-    points: &[Vec3],
-    weights: &mut [Vec<f32>],
-) {
-    for (side, fingers) in ["l", "r"].iter().zip(fingers).filter(|(_, f)| !f.is_empty()) {
-        let of = |name: &str| marks.iter().find(|m| m.name == format!("{name}_{side}")).map(|m| m.at);
+pub fn share(hands: &Hands, bones: &[Bone], points: &[Vec3], weights: &mut [Vec<f32>]) {
+    for ((side, fingers), hand) in ["l", "r"].iter().zip(&hands.fingers).zip(&hands.hands) {
         let own = |name: &str| bones.iter().position(|b| b.name == name);
-        let (Some((elbow, wrist)), Some(palm)) = (of("lower_arm").zip(of("hand")), own(&format!("hand_{side}"))) else {
+        let (Some(hand), Some(palm)) = (hand, own(&format!("hand_{side}"))) else { continue };
+        if fingers.is_empty() {
             continue;
-        };
-        let Some(hand) = Hand::new(model, |name| file.rigid.contains_key(name), elbow, wrist) else { continue };
+        }
         let moved: Vec<usize> = (0..points.len()).filter(|i| weights[palm][*i] > 0.0).collect();
         let near: Vec<Vec3> = moved.iter().map(|i| points[*i]).collect();
         let shares = hand.shares(fingers, &near);
@@ -149,28 +156,74 @@ pub fn share(
     }
 }
 
+/// Whether a bone is one of the fingers of a side, `l` or `r`.
+pub fn is_finger(name: &str, side: &str) -> bool {
+    let mut words = name.split('_');
+    DIGITS.contains(&words.next().unwrap_or_default()) && words.nth(1) == Some(side) && words.next().is_none()
+}
+
+/// Gives the skin of the fingers of one side back to their hand and forgets their bones.
+pub fn fold<'a>(side: &str, bones: &mut Vec<Bone>, weights: impl Iterator<Item = &'a mut Weights>) {
+    let Some(hand) = bones.iter().position(|b| b.name == format!("hand_{side}")) else { return };
+    let mut now = Vec::new();
+    let mut kept: Vec<Bone> = Vec::new();
+    for bone in bones.drain(..) {
+        if is_finger(&bone.name, side) {
+            now.push(hand as u16);
+        } else {
+            now.push(kept.len() as u16);
+            // A bone comes after its parent, and nothing hangs from a finger but the finger.
+            kept.push(Bone { parent: bone.parent.map(|p| now[p] as usize), ..bone });
+        }
+    }
+    *bones = kept;
+    for weights in weights {
+        let mut sums: Vec<(u16, f32)> = Vec::new();
+        for (bone, weight) in weights.iter().map(|(b, w)| (now[*b as usize], *w)).filter(|w| w.1 > 0.0) {
+            match sums.iter_mut().find(|s| s.0 == bone) {
+                Some(sum) => sum.1 += weight,
+                None => sums.push((bone, weight)),
+            }
+        }
+        *weights = std::array::from_fn(|i| sums.get(i).copied().unwrap_or((0, 0.0)));
+    }
+}
+
 /// The surface around one hand, in small cubes.
-pub struct Hand {
-    pub wrist: Vec3,
+struct Hand {
+    wrist: Vec3,
     /// From the elbow to the wrist.
-    pub ahead: Vec3,
-    pub volume: Volume,
+    ahead: Vec3,
+    volume: Volume,
     /// How far from the wrist the hand may reach.
     reach: f32,
 }
 
 impl Hand {
-    pub fn new(model: &Model, skip: impl Fn(&str) -> bool, elbow: Vec3, wrist: Vec3) -> Option<Self> {
+    fn new(
+        model: &Model,
+        skip: impl Fn(&str) -> bool,
+        loose: &dyn Fn(usize) -> bool,
+        elbow: Vec3,
+        wrist: Vec3,
+    ) -> Option<Self> {
         let ahead = (wrist - elbow).normalize_or_zero();
-        let reach = wrist.distance(elbow).clamp(model.height * 0.1, model.height * 0.2);
+        let reach = (wrist.distance(elbow) * 1.2).clamp(model.height * 0.1, model.height * 0.22);
         let own = |p: Vec3| p.distance(wrist) < reach && (p - wrist).dot(ahead) > -reach * 0.15;
-        let near = |part: &&Surface| !skip(&part.name);
+        let mut base = 0;
+        let starts = model.parts.iter().map(|part| {
+            base += part.points.len();
+            base - part.points.len()
+        });
         let parts: Vec<Surface> = model
             .parts
             .iter()
-            .filter(near)
-            .map(|part| {
-                let inside = |t: &&[u32; 3]| t.iter().any(|i| own(part.points[*i as usize]));
+            .zip(starts)
+            .filter(|(part, _)| !skip(&part.name))
+            .map(|(part, base)| {
+                let inside = |t: &&[u32; 3]| {
+                    t.iter().any(|i| own(part.points[*i as usize])) && !t.iter().any(|i| loose(base + *i as usize))
+                };
                 part.piece(part.triangles.iter().filter(inside))
             })
             .filter(|part| !part.triangles.is_empty())
@@ -190,17 +243,13 @@ impl Hand {
             return Some(rough);
         }
         // A thigh beside the hand would only make the cubes larger.
-        let volume = &rough.volume;
-        let cubes = |p: Vec3| {
-            (-1..=1).any(|x| {
-                (-1..=1).any(|y| {
-                    (-1..=1).any(|z| volume.is_solid(p + Vec3::new(x as f32, y as f32, z as f32) * volume.cell))
-                })
-            })
-        };
         let parts: Vec<Surface> = parts
             .iter()
-            .map(|part| part.piece(part.triangles.iter().filter(|t| t.iter().any(|i| cubes(part.points[*i as usize])))))
+            .map(|part| {
+                part.piece(
+                    part.triangles.iter().filter(|t| t.iter().any(|i| beside(&rough.volume, part.points[*i as usize]))),
+                )
+            })
             .filter(|part| !part.triangles.is_empty())
             .collect();
         if parts.is_empty() {
@@ -224,10 +273,12 @@ impl Hand {
         let mut kept = vec![false; volume.solid.len()];
         kept[start] = true;
         let mut open = VecDeque::from([start]);
+        // A volume has an empty margin, so the walk never leaves it. If it ever had none, there would be
+        // nothing beyond its border.
         while let Some(i) = open.pop_front() {
             for stride in volume.strides() {
-                for n in [i - stride, i + stride] {
-                    if volume.solid[n] && !kept[n] {
+                for n in [i.wrapping_sub(stride), i + stride] {
+                    if volume.solid.get(n) == Some(&true) && !kept[n] {
                         kept[n] = true;
                         open.push_back(n);
                     }
@@ -269,7 +320,11 @@ impl Hand {
         let (names, heat) = bind::warm(&self.volume, &bones, long * BLUR, points, &gate, &|| ());
         let mut out = vec![vec![0.0; points.len()]; bones.len()];
         names.iter().zip(heat).for_each(|(b, h)| out[*b as usize] = h);
-        for i in 0..points.len() {
+        for (i, p) in points.iter().enumerate() {
+            // What only floats beside the hand follows it as one thing.
+            if !beside(&self.volume, *p) {
+                out.iter_mut().for_each(|w| w[i] = 0.0);
+            }
             let sum: f32 = out.iter().map(|w| w[i]).sum();
             if sum > 1e-3 {
                 out.iter_mut().for_each(|w| w[i] /= sum);
@@ -280,20 +335,36 @@ impl Hand {
         out
     }
 
-    pub fn fingers(&self) -> Vec<Finger> {
+    fn fingers(&self) -> Vec<Finger> {
         let solid = self.volume.core.iter().zip(&self.volume.solid).map(|(core, solid)| *core && *solid).collect();
         let lean = Self { volume: Volume { solid, core: Vec::new(), ..self.volume }, ..*self };
-        let (lean, full) = rayon::join(|| lean.find(), || self.find());
+        let (lean, full) = rayon::join(|| lean.find(self), || self.find(self));
         let reach = |all: &[Finger]| all.iter().map(|f| (f.at[3] - f.at[0]).dot(self.ahead)).sum::<f32>();
         // As many fingers as there are, and among equals those that point away from the arm.
         if (lean.len(), reach(&lean)) > (full.len(), reach(&full)) { lean } else { full }
     }
 
-    fn find(&self) -> Vec<Finger> {
+    /// `whole` is the same hand with its skin.
+    fn find(&self, whole: &Self) -> Vec<Finger> {
         let depth = limbs::depth(&self.volume);
         let limbs = limbs::limbs(&self.volume, &depth);
-        let found: Vec<Stick> = (0..limbs.len()).filter_map(|i| self.stick(&limbs, i)).collect();
+        let mut found: Vec<Stick> =
+            (0..limbs.len()).filter_map(|i| self.stick(&limbs, i)).filter(|s| whole.has(s)).collect();
+        // Even a thumb leaves the palm well beyond the heel of the hand.
+        let far = |s: &Stick| s.web().distance(self.wrist);
+        let farthest = found.iter().map(far).fold(0.0, f32::max);
+        found.retain(|s| far(s) > farthest * HEEL);
         self.name(found)
+    }
+
+    /// Whether a stick grows out of the palm. Only flesh lies between a knuckle and the wrist, but air
+    /// between the wrist and the hem of a sleeve or a thing in the hand. At the wrist itself a hand may
+    /// be open, inside its sleeve.
+    fn has(&self, stick: &Stick) -> bool {
+        const STEPS: usize = 40;
+        let (web, palm) = (stick.web(), self.wrist + self.ahead * self.volume.cell);
+        let inside = |i: &usize| beside(&self.volume, web.lerp(palm, *i as f32 / STEPS as f32 * 0.6));
+        (0..=STEPS).filter(inside).count() * 5 >= STEPS * 4
     }
 
     /// The part of a limb that is as thin as its tip.
@@ -312,22 +383,27 @@ impl Hand {
             let mut sorted = sizes.clone();
             sorted.sort_by(f32::total_cmp);
             let usual = sorted.get(sorted.len() / 2).copied().unwrap_or(size);
-            if sizes.len() > 8 && size > usual * 1.8 {
-                break;
+            if sizes.len() > 8 && size > usual * WIDER {
+                let round = std::f32::consts::PI * (way[i].1 / cell).powi(2);
+                if size > round * WIDER || arc[i] > self.reach * NAIL {
+                    break;
+                }
+                // It is still one finger, only thicker than its nail.
+                sizes.clear();
             }
             sizes.push(size);
             web = i;
         }
-        let long = arc[web];
-        let place = |a: f32| way[arc.iter().position(|v| *v >= a).unwrap_or(arc.len() - 1)].0;
         let mut thick: Vec<f32> = way[..=web].iter().map(|w| w.1).collect();
         thick.sort_by(f32::total_cmp);
         let thick = thick[thick.len() / 2];
+        let long = arc[web];
         let out = (way[0].0 - way[web].0).dot(self.ahead);
         if (way[0].0 - self.wrist).dot(self.ahead) < 0.0 || out < long * 0.15 || long < thick * 2.5 {
             return None;
         }
-        Some(Stick { tip: way[0].0, web: way[web].0, middle: place(long * 0.5), high: place(long * 0.75), long, thick })
+        let way = way.into_iter().map(|w| w.0).zip(arc).collect();
+        Some(Stick { way, long, thick })
     }
 
     /// How much is solid around a place, in the plane across a direction.
@@ -358,7 +434,8 @@ impl Hand {
         found.sort_by(|a, b| b.long.total_cmp(&a.long));
         found.truncate(5);
         let along = |p: Vec3| (p - self.wrist).dot(self.ahead);
-        let Some(thumb) = (0..found.len()).min_by(|a, b| along(found[*a].web).total_cmp(&along(found[*b].web))) else {
+        let Some(thumb) = (0..found.len()).min_by(|a, b| along(found[*a].web()).total_cmp(&along(found[*b].web())))
+        else {
             return Vec::new();
         };
         // One stick alone could be anything.
@@ -369,52 +446,91 @@ impl Hand {
         if let [mitten] = found.as_slice() {
             return vec![thumb.finger(0), mitten.finger(MITTEN)];
         }
-        let mean = found.iter().map(|f| f.web).sum::<Vec3>() / found.len().max(1) as f32;
+        let mean = found.iter().map(|f| f.web()).sum::<Vec3>() / found.len() as f32;
         let ahead = (mean - self.wrist).normalize_or(self.ahead);
         // From the thumb to the little finger.
-        let across = found.iter().max_by(|a, b| a.web.distance(thumb.web).total_cmp(&b.web.distance(thumb.web)));
-        let across = across.map_or(Vec3::Y, |far| far.web - thumb.web);
+        let across =
+            found.iter().max_by(|a, b| a.web().distance(thumb.web()).total_cmp(&b.web().distance(thumb.web())));
+        let across = across.map_or(Vec3::Y, |far| far.web() - thumb.web());
         let across = (across - ahead * across.dot(ahead)).normalize_or_zero();
-        found.sort_by(|a, b| a.web.dot(across).total_cmp(&b.web.dot(across)));
+        found.sort_by(|a, b| a.web().dot(across).total_cmp(&b.web().dot(across)));
         self.lengthen(&mut found);
         let mut out = vec![thumb.finger(0)];
         out.extend(found.iter().enumerate().map(|(i, f)| f.finger(i + 1)));
         out
     }
 
-    /// Fingers that touch each other look short, because only their ends stand free.
+    /// Fingers that touch each other look short, because only their ends stand free, and so does one
+    /// with a long nail.
     fn lengthen(&self, found: &mut [Stick]) {
-        let Some(longest) = found.iter().max_by(|a, b| a.long.total_cmp(&b.long)).cloned() else { return };
-        let inwards = (longest.web - longest.tip).normalize_or_zero();
-        for stick in found.iter_mut().filter(|s| s.long < longest.long * SHORTEST) {
-            let missing = longest.long * USUAL - stick.long;
-            stick.web += inwards * missing;
-            stick.long = longest.long * USUAL;
-            stick.middle = stick.web.lerp(stick.tip, 0.5);
-            stick.high = stick.web.lerp(stick.tip, 0.25);
+        let longest = found.iter().map(|s| s.long).fold(0.0, f32::max);
+        for stick in found.iter_mut().filter(|s| s.long < longest * SHORTEST) {
+            stick.long = longest * USUAL;
         }
     }
+}
+
+/// Whether a place is in a solid cube or right beside one.
+fn beside(volume: &Volume, p: Vec3) -> bool {
+    let near = [-1.0, 0.0, 1.0];
+    let solid = |x, y, z| volume.is_solid(p + Vec3::new(x, y, z) * volume.cell);
+    near.iter().any(|x| near.iter().any(|y| near.iter().any(|z| solid(*x, *y, *z))))
 }
 
 /// What sticks out of a palm.
 #[derive(Debug, Clone)]
 struct Stick {
-    tip: Vec3,
-    web: Vec3,
-    middle: Vec3,
-    high: Vec3,
+    /// Its middle line from the tip through the palm, and how far each place is from the tip.
+    way: Vec<(Vec3, f32)>,
+    /// From the tip to where it leaves the palm.
     long: f32,
     thick: f32,
 }
 
 impl Stick {
+    fn place(&self, far: f32) -> Vec3 {
+        self.way.iter().find(|w| w.1 >= far).unwrap_or(&self.way[self.way.len() - 1]).0
+    }
+
+    fn web(&self) -> Vec3 {
+        self.place(self.long)
+    }
+
     fn finger(&self, digit: usize) -> Finger {
-        let into = (self.web - self.middle).normalize_or_zero();
-        let knuckle = self.web + into * self.long * HIDDEN;
-        let line = [knuckle, self.web, self.high, self.middle, self.tip];
-        let line = [line[0], line[1], line[3], line[4]];
-        let limb = Limb { parent: None, line: line.to_vec(), radius: vec![self.thick; 4] };
+        let (tip, middle, web) = (self.way[0].0, self.place(self.long * 0.5), self.web());
+        let knuckle = web + (web - middle).normalize_or_zero() * self.long * HIDDEN;
+        let limb = Limb { parent: None, line: vec![knuckle, web, middle, tip], radius: vec![self.thick; 4] };
         let bends = if digit == 0 { THUMB_BENDS } else { BENDS };
-        Finger { digit, at: [knuckle, limb.along(bends[0]), limb.along(bends[1]), self.tip] }
+        Finger { digit, at: [knuckle, limb.along(bends[0]), limb.along(bends[1]), tip] }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_folded_hand_gets_the_skin_of_its_fingers() {
+        let bone = |name: &str, parent| Bone { name: name.into(), parent, at: Vec3::ZERO, lines: Vec::new() };
+        let mut bones = vec![
+            bone("lowerarm_l", None),
+            bone("hand_l", Some(0)),
+            bone("thumb_01_l", Some(1)),
+            bone("thumb_02_l", Some(2)),
+            bone("hand_r", None),
+            bone("thumb_01_r", Some(4)),
+        ];
+        let mut weights: Vec<Weights> = vec![
+            [(2, 0.5), (3, 0.25), (1, 0.25), (0, 0.0)],
+            [(0, 0.5), (3, 0.5), (0, 0.0), (0, 0.0)],
+            [(5, 0.75), (4, 0.25), (0, 0.0), (0, 0.0)],
+        ];
+        fold("l", &mut bones, weights.iter_mut());
+        let names: Vec<(&str, Option<usize>)> = bones.iter().map(|b| (b.name.as_str(), b.parent)).collect();
+        assert_eq!(names, [("lowerarm_l", None), ("hand_l", Some(0)), ("hand_r", None), ("thumb_01_r", Some(2))]);
+        let none = (0, 0.0);
+        assert_eq!(weights[0], [(1, 1.0), none, none, none]);
+        assert_eq!(weights[1], [(0, 0.5), (1, 0.5), none, none]);
+        assert_eq!(weights[2], [(3, 0.75), (2, 0.25), none, none]);
     }
 }

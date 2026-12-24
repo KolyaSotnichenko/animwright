@@ -128,6 +128,94 @@ fn fingers_are_found_and_close_without_tearing() {
     assert_eq!(count, 30);
 }
 
+/// The example with hands in one piece with what `more` builds around the wrist, given the place of the
+/// wrist, the way ahead and two ways across, in percent of the height. A piece is a closed block, its
+/// corners in the order of `boxes`.
+fn dressed(more: impl Fn(DVec3, [DVec3; 3]) -> Vec<[DVec3; 8]>) -> (tempfile::TempDir, AutoRig) {
+    let (_folder, bare) = human(|_| ());
+    let (mut points, mut index) = (Vec::<DVec3>::new(), Vec::<u32>::new());
+    for part in bare.model.parts.iter().filter(|p| p.name != "Sword") {
+        let start = points.len() as u32;
+        points.extend(part.points.iter().map(|p| DVec3::from_array(bare.model.percent(*p).map(f64::from))));
+        index.extend(part.triangles.iter().flatten().map(|i| start + i));
+    }
+    let marks = bare.marks().unwrap();
+    for side in ["l", "r"] {
+        let at = |name: &str| {
+            let mark = marks.iter().find(|m| m.name == format!("{name}_{side}")).unwrap();
+            DVec3::from_array(bare.model.percent(mark.at).map(f64::from))
+        };
+        let ahead = (at("hand") - at("lower_arm")).normalize();
+        let (u, v) = ahead.any_orthonormal_pair();
+        for piece in more(at("hand"), [ahead, u, v]) {
+            let start = points.len() as u32;
+            points.extend(piece);
+            index.extend(BLOCK.iter().flat_map(|f| [f[0], f[1], f[2], f[0], f[2], f[3]]).map(|i| start + i));
+        }
+    }
+    let folder = tempfile::tempdir().unwrap();
+    let model = folder.path().join("dressed.glb");
+    // Left, forward and up to what a GLB calls x, z and y.
+    let flat: Vec<f32> = points.iter().flat_map(|p| [p.x, p.z, p.y].map(|v| (v * 0.017) as f32)).collect();
+    write_glb(&model, &flat, &index);
+    let mut rig = AutoRig::open(&model, Kind::Biped).unwrap();
+    // The sleeves move the middle of the model, from which its joints are measured.
+    let middle = rig.model.percent(rig.model.parts[0].points[0]).map(f64::from);
+    let off = DVec3::from_array(middle) - points[0];
+    rig.file.joints = bare.file.joints.clone();
+    for joint in rig.file.joints.values_mut() {
+        (joint.left, joint.forward, joint.up) =
+            (joint.left + off.x, joint.forward.map(|f| f + off.y), joint.up + off.z);
+    }
+    (folder, rig)
+}
+
+/// Four thick walls around a line, open at both ends.
+fn sleeve(from: DVec3, to: DVec3, [u, v]: [DVec3; 2], [narrow, wide]: [f64; 2]) -> Vec<[DVec3; 8]> {
+    let corners = [u - v, u + v, v - u, -u - v];
+    let place =
+        |i: usize, far: f64, thick: f64| from.lerp(to, far) + corners[i % 4] * (narrow + (wide - narrow) * far + thick);
+    // Out through the wall, on to the next corner and along the line.
+    let wall = |i| std::array::from_fn(|k| place(i + (k >> 1 & 1), (k >> 2) as f64, (k & 1) as f64 * 0.8));
+    (0..4).map(wall).collect()
+}
+
+fn rod(from: DVec3, to: DVec3, [u, v]: [DVec3; 2], thick: f64) -> [DVec3; 8] {
+    let across = |on: usize| if on == 1 { thick } else { -thick };
+    std::array::from_fn(|k| (if k >> 2 == 1 { to } else { from }) + u * across(k & 1) + v * across(k >> 1 & 1))
+}
+
+#[test]
+fn a_wide_sleeve_and_a_thing_beside_the_hand_are_not_taken_for_fingers() {
+    // Each model has its own middle, so the wrist is what both are measured from.
+    let tips = |rig: &AutoRig| {
+        let marks = rig.marks().unwrap();
+        let wrist = ["hand_l", "hand_r"].map(|name| marks.iter().find(|m| m.name == name).unwrap().at);
+        let hands = rig.fingers().unwrap().into_iter().zip(wrist);
+        let tip = |f: &animwright_autorig::Finger, wrist| (f.digit, (f.at[3] - wrist) / rig.model.height * 100.0);
+        hands.flat_map(|(all, wrist)| all.iter().map(|f| tip(f, wrist)).collect::<Vec<_>>()).collect::<Vec<_>>()
+    };
+    let (_folder, bare) = human(|_| ());
+    let (_folder, rig) = dressed(|wrist, [ahead, u, v]| {
+        let mut all = sleeve(wrist - ahead * 2.0, wrist + ahead * 7.0, [u, v], [1.0, 7.0]);
+        // Thin things that hang from the sleeve and are as long as a finger, and one that touches nothing.
+        for (across, on) in [(u * 5.4, 4.0), (-v * 5.4, 4.0), (v * 4.5, 9.0)] {
+            let from = wrist + across + ahead * on;
+            all.push(rod(from, from + ahead * 8.0, [u, v], 0.5));
+        }
+        all
+    });
+    let (found, bare) = (tips(&rig), tips(&bare));
+    assert_eq!(found.len(), 10, "{found:?}");
+    for ((digit, at), (bare_digit, bare_at)) in found.iter().zip(&bare) {
+        assert_eq!(digit, bare_digit);
+        let off = at.distance(*bare_at);
+        assert!(off < 1.0, "the tip of finger {digit} is off by {off:.1}% of the height: {at} not {bare_at}");
+    }
+    let bound = rig.bind(&|_| ()).unwrap();
+    assert!(!bound.regions.iter().any(|r| r.contains("moves as a whole")), "{:?}", bound.regions);
+}
+
 #[test]
 fn a_finger_in_the_file_replaces_the_one_that_was_found() {
     let names = |rig: &AutoRig| {
@@ -195,6 +283,9 @@ fn mistakes_in_the_file_are_explained() {
     assert!(fails(&|f| drop(f.rigid.insert("1H_Sword".into(), "paw".into()))).contains("not a joint"));
 }
 
+/// The sides of a block, whose corners count up along its first, its second and its third edge.
+const BLOCK: [[u32; 4]; 6] = [[0, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]];
+
 /// A GLB of closed boxes, each from one corner to the opposite one.
 fn boxes(path: &Path, list: &[[DVec3; 2]]) {
     let (mut points, mut index) = (Vec::<f32>::new(), Vec::<u32>::new());
@@ -205,7 +296,7 @@ fn boxes(path: &Path, list: &[[DVec3; 2]]) {
                 points.push(if corner >> axis & 1 == 1 { high[axis] } else { low[axis] } as f32);
             }
         }
-        for face in [[0, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]] {
+        for face in BLOCK {
             index.extend([face[0], face[1], face[2], face[0], face[2], face[3]].map(|i| start + i));
         }
     }
