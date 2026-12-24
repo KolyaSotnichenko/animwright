@@ -425,18 +425,41 @@ pub fn own_pose(rig: &Rig) -> Vec<(String, Vec<f64>)> {
     out
 }
 
-/// The channels with which the feet stand straight under the hip sockets, and how far the hips
-/// can then go up from their rest place before a leg is straight.
-pub fn upright(rig: &Rig) -> (Vec<(String, Vec<f64>)>, f64) {
-    let mut feet = Vec::new();
-    let mut highest = f64::INFINITY;
-    for side in Side::BOTH {
+/// How a character stands straight, whatever stance the model was made in.
+pub struct Upright {
+    /// The channels that bring the feet under the hip sockets.
+    pub feet: Vec<(String, Vec<f64>)>,
+    /// How far the hips can then go from their rest place before a leg is straight.
+    pub highest: f64,
+    /// How far they have to roll to the left for both legs to be straight at that height. A model that
+    /// was made with its weight on one leg has leaning hips, and with them one leg stays bent.
+    pub roll: f64,
+}
+
+pub fn upright(rig: &Rig) -> Upright {
+    let rest = |bone: Bone| rig.joints[&bone];
+    let hips = rest(Bone::Hips);
+    let socket = |side: Side, roll: f64| hips + turn(&[0.0, 0.0, roll]) * (rest(Bone::UpperLeg(side)) - hips);
+    let highest = |side: Side, roll: f64| {
         let (upper, lower, foot) = (Bone::UpperLeg(side), Bone::LowerLeg(side), Bone::Foot(side));
-        let off = rig.joints[&upper] - rig.joints[&foot];
-        feet.push((format!("foot_{}", side.suffix()), vec![off.x, -off.y, 0.0]));
-        highest = highest.min(rig.length(upper, lower) + rig.length(lower, foot) - off.z);
+        rig.length(upper, lower) + rig.length(lower, foot) - (socket(side, roll) - rest(foot)).z
+    };
+    // Rolling to the left lifts the right socket, so the right leg needs to go up less and less.
+    let (mut low, mut high) = (-15.0, 15.0);
+    for _ in 0..30 {
+        let middle = (low + high) / 2.0;
+        if highest(Side::Right, middle) > highest(Side::Left, middle) { low = middle } else { high = middle }
     }
-    (feet, highest)
+    let roll = if low.abs() < 1.0 { 0.0 } else { low };
+    let foot = |side: Side| {
+        let off = socket(side, roll) - rest(Bone::Foot(side));
+        (format!("foot_{}", side.suffix()), vec![off.x, -off.y, 0.0])
+    };
+    Upright {
+        feet: Side::BOTH.map(foot).to_vec(),
+        highest: highest(Side::Left, roll).min(highest(Side::Right, roll)),
+        roll,
+    }
 }
 
 /// Where an arm that hangs points, for which the elbow channels are written.

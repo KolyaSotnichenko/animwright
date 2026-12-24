@@ -242,9 +242,23 @@ pub fn describe_rig(rig: &Rig) -> String {
         };
         channels.into_iter().map(one).collect::<Vec<_>>().join("  ")
     };
-    let (feet, highest) = upright(rig);
+    let straight = upright(rig);
     let _ = write!(out, "\narms as made {}", line(own_pose(rig)));
-    let _ = write!(out, "\nupright      {}  and then the legs are straight at hips = [0, 0, {highest:.3}]", line(feet));
+    let _ = write!(
+        out,
+        "\nupright      {}  and then the legs are straight at hips = [0, 0, {:.3}]",
+        line(straight.feet),
+        straight.highest
+    );
+    if straight.roll != 0.0 {
+        let roll = straight.roll;
+        let _ = write!(
+            out,
+            "\n             The model was made with leaning hips. For this, add {roll:.1} to the roll of hips_turn and \
+             {:.1} to that of spine in every key, or one knee stays bent more than the other",
+            -roll
+        );
+    }
     for (row, title) in [("hand_r", "right hand"), ("hand_l", "left hand"), ("face", "face"), ("cloth", "cloth")] {
         let of_row = || rig.channels.iter().filter(|c| c.row.as_deref() == Some(row));
         let known: Vec<String> = of_row()
@@ -322,6 +336,11 @@ pub fn describe_report(clip: &Clip, rig: &Rig, report: &Report) -> String {
         if let Some((least, most)) = knee {
             let _ = write!(out, "\n     {} stands with the knee bent {least:.0} to {most:.0} degrees", foot.name);
         }
+    }
+    if !report.swings.is_empty() {
+        let one = |(name, far, long): &(String, f64, f64)| format!("{name} {far:.2} of {long:.2}");
+        let all: Vec<String> = report.swings.iter().map(one).collect();
+        let _ = write!(out, "\n     tips swing, of the length: {}", all.join(", "));
     }
     for i in report.issues() {
         let (from, to) = (i.frames.start(), i.frames.end());
