@@ -166,7 +166,7 @@ pub(crate) fn prepare(model: &[u8], character: &Character) -> Result<Option<Vec<
         }
     }
     let gltf::Gltf { document, blob } = gltf::Gltf::from_slice(model)?;
-    let mut blob = blob.ok_or_else(|| Error::Invalid("the model must be a single .glb file".into()))?;
+    let mut blob = crate::binary(&document, blob)?;
     let mut json: Value = serde_json::from_slice(&gltf::Glb::from_slice(model)?.json)
         .map_err(|e| Error::Invalid(format!("cannot copy the model: {e}")))?;
 
@@ -345,7 +345,7 @@ pub fn candidates(model: &[u8], character: &Character) -> Result<Vec<Candidate>>
     };
     let prepared = prepare(model, &bare)?;
     let gltf::Gltf { document, blob } = gltf::Gltf::from_slice(prepared.as_deref().unwrap_or(model))?;
-    let blob = blob.ok_or_else(|| Error::Invalid("the model must be a single .glb file".into()))?;
+    let blob = crate::binary(&document, blob)?;
     let Some(build) = Skeleton::read(&document, &blob, &bare)?.object else { return Ok(vec![]) };
     let rig = Rig::from_glb(model, &bare)?;
     let Some(plan) = &rig.object else { return Ok(vec![]) };

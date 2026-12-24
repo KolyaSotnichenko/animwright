@@ -4,6 +4,8 @@ use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 
 pub const FILE: &str = "sprites.toml";
+/// Pixels from the ground point that a frame can still hold.
+const FARTHEST: f64 = 4096.0;
 
 /// Where the character faces on the screen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
@@ -129,13 +131,19 @@ impl Settings {
 
     /// Side of a frame that holds what reaches this many pixels to the left, right, up and down of
     /// the pivot, and the pivot in it.
-    pub(crate) fn cell(&self, reach: [f64; 4]) -> (u32, [u32; 2]) {
+    pub(crate) fn cell(&self, reach: [f64; 4]) -> Result<(u32, [u32; 2])> {
+        // A wrong number in a pose would ask for more memory than there is.
+        if !reach.iter().all(|r| *r <= FARTHEST) {
+            bail!(
+                "the motion reaches more than {FARTHEST} pixels from the ground point: look for a wrong number in the clip, or set a smaller height in {FILE}"
+            );
+        }
         // An empty pixel around, so that neighbours in the atlas never show at the edge.
         let [left, right, up, down] = reach.map(|r| r.ceil() as u32 + 1);
         let need = (2 * left.max(right)).max(up + down);
         let cell = if need <= self.size { self.size } else { need.next_multiple_of(8) };
         let usual = cell - cell / 5;
-        (cell, [cell / 2, usual.clamp(up, cell - down)])
+        Ok((cell, [cell / 2, usual.clamp(up, cell - down)]))
     }
 }
 
@@ -203,8 +211,9 @@ mod tests {
     #[test]
     fn a_large_motion_gets_a_larger_cell_with_the_pivot_inside() {
         let settings = Settings::default();
-        assert_eq!(settings.cell([20.0, 30.0, 50.0, 8.0]), (96, [48, 77]));
-        let (cell, pivot) = settings.cell([20.0, 70.0, 50.0, 40.0]);
+        assert_eq!(settings.cell([20.0, 30.0, 50.0, 8.0]).unwrap(), (96, [48, 77]));
+        assert!(settings.cell([1e12, 0.0, 0.0, 0.0]).is_err());
+        let (cell, pivot) = settings.cell([20.0, 70.0, 50.0, 40.0]).unwrap();
         assert_eq!((cell, pivot[0]), (144, 72));
         assert!(pivot[1] >= 51 && cell - pivot[1] >= 41);
     }

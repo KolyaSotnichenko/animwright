@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use animwright_autorig::Sight;
 use animwright_engines::Engine as Game;
-use animwright_project::{Author, CHARACTER, Project, Variants, shelf};
+use animwright_project::{Author, Project, VariantFile, Variants, character_file, shelf};
 use animwright_unreal::Options;
 use anyhow::{Context, Result, bail};
 use base64::Engine;
@@ -241,8 +241,9 @@ impl Server {
     )]
     async fn rig(&self, Parameters(input): Parameters<RigInput>) -> CallToolResult {
         run(move || {
-            let mut text = work::describe(&input.character)?;
-            if let Some(project) = Project::of_character(&input.character) {
+            let character = character_file(&input.character);
+            let mut text = work::describe(&character)?;
+            if let Some(project) = Project::of_character(&character) {
                 text.push_str(&window::advice(&project));
             }
             Ok(vec![ContentBlock::text(text)])
@@ -288,9 +289,10 @@ impl Server {
         let agent = agent(&context);
         run(move || {
             let note = input.note.unwrap_or_default();
-            let place = place(&input.character, &input.clip);
+            let character = character_file(&input.character);
+            let place = place(&character, &input.clip);
             let look = work::look_at(
-                &input.character,
+                &character,
                 &input.clip,
                 input.before.as_deref(),
                 work::side(input.side.as_deref())?,
@@ -299,18 +301,8 @@ impl Server {
             )?;
             let mut text = look.report;
             if let Some((project, clip)) = place {
-                let number = project.record(&clip, Author::Agent, &note)?;
-                project.report_activity(&agent, "look", Some(clip.clone()), &note)?;
-                // Only a convenience for the launch screen.
-                let _ = shelf::note(project.root(), &agent, Some(&clip));
-                text.push_str(&format!(
-                    "\nkept as version {number}: {}",
-                    project.version_path(&clip, number)?.display()
-                ));
-                if number > 1 {
-                    text.push_str(&format!("\nthe one before: {}", project.version_path(&clip, number - 1)?.display()));
-                }
-                text.push_str(&reminder(&project, &clip)?);
+                text.push_str(&kept(keep_look(&project, &clip, &agent, &note)));
+                text.push_str(&reminder(&project, &clip));
             }
             Ok(vec![picture(&look.sheet)?, ContentBlock::text(text)])
         })
@@ -328,7 +320,7 @@ impl Server {
     ) -> CallToolResult {
         let agent = agent(&context);
         run(move || {
-            let file = if input.character.is_dir() { input.character.join(CHARACTER) } else { input.character };
+            let file = character_file(&input.character);
             let project = project(&file)?;
             let last = || project.activity().ok()?.clip.and_then(|clip| project.clip_path(&clip).ok());
             let clip = input.clip.or_else(|| last().filter(|path| path.is_file()));
@@ -345,7 +337,7 @@ impl Server {
     )]
     async fn check(&self, Parameters(input): Parameters<CheckInput>) -> CallToolResult {
         run(move || {
-            let figure = work::Figure::load(&input.character)?;
+            let figure = work::Figure::load(&character_file(&input.character))?;
             let reports = input.clips.iter().map(|path| Ok(figure.check(path)?.text)).collect::<Result<Vec<_>>>()?;
             Ok(vec![ContentBlock::text(reports.join("\n"))])
         })
@@ -363,27 +355,27 @@ impl Server {
     ) -> CallToolResult {
         let agent = agent(&context);
         run(move || {
-            let figure = work::Figure::load(&input.character)?;
-            let count = input.count.unwrap_or(300).clamp(1, 5000);
-            let keep = input.keep.unwrap_or(6).clamp(1, 9);
-            let place = place(&input.character, &input.clip);
+            let character = character_file(&input.character);
+            let figure = work::Figure::load(&character)?;
+            let count = input.count.unwrap_or(300).clamp(1, work::MOST_TRIES);
+            let keep = input.keep.unwrap_or(6).clamp(1, work::MOST_KEPT);
+            let place = place(&character, &input.clip);
+            let mut lost = None;
             if let Some((project, clip)) = &place {
-                project.report_activity(&agent, "vary", Some(clip.clone()), "")?;
+                lost = project.report_activity(&agent, "vary", Some(clip.clone()), "").err();
             }
             let varied = work::vary(&figure, &input.clip, &input.out, count, keep, input.seed.unwrap_or(1))?;
             let mut text = varied.summary;
             if let Some((project, clip)) = place {
                 if !varied.items.is_empty() {
-                    let from = Some(project.record(&clip, Author::Agent, "")?);
-                    let mut items = varied.items;
-                    for item in &mut items {
-                        item.file = item.file.canonicalize()?;
-                    }
                     let (tried, passed) = (varied.tried, varied.passed);
-                    project.set_variants(&Variants { clip: clip.clone(), from, tried, passed, items })?;
-                    project.report_activity(&agent, "varied", Some(clip.clone()), "")?;
+                    let offered = offer(&project, &clip, &agent, varied.items, tried, passed);
+                    lost = lost.or(offered.err());
                 }
-                text.push_str(&reminder(&project, &clip)?);
+                if let Some(error) = lost {
+                    text.push_str(&kept(Err(error)));
+                }
+                text.push_str(&reminder(&project, &clip));
             }
             let mut content = Vec::new();
             if let Some(sheet) = &varied.sheet {
@@ -408,7 +400,8 @@ impl Server {
                 drafts: input.drafts.unwrap_or(false),
             };
             let clips = input.clips.unwrap_or_default();
-            let exported = animwright_unreal::export(&input.character, &clips, &input.out, &options)?;
+            let character = character_file(&input.character);
+            let exported = animwright_unreal::export(&character, &clips, &input.out, &options)?;
             Ok(vec![ContentBlock::text(exported.summary())])
         })
         .await
@@ -434,7 +427,8 @@ impl Server {
             };
             let clips = input.clips.unwrap_or_default();
             let engine = Game::named(&input.engine)?;
-            let exported = animwright_engines::export(engine, &input.character, &clips, &input.out, &options)?;
+            let character = character_file(&input.character);
+            let exported = animwright_engines::export(engine, &character, &clips, &input.out, &options)?;
             Ok(vec![ContentBlock::text(exported.summary())])
         })
         .await
@@ -485,9 +479,13 @@ impl Server {
         run(move || {
             let project = project(&input.character)?;
             let mark = project.answer_mark(input.id, &input.answer)?;
-            project.report_activity(&agent, "close_mark", Some(mark.clip), &input.answer)?;
+            let told = project.report_activity(&agent, "close_mark", Some(mark.clip), &input.answer);
             let left = project.marks()?.iter().filter(|m| m.answer.is_none()).count();
-            Ok(vec![ContentBlock::text(format!("closed, {left} left"))])
+            let mut text = format!("closed, {left} left");
+            if let Err(error) = told {
+                text.push_str(&format!("\nthe window could not be told about it: {error:#}"));
+            }
+            Ok(vec![ContentBlock::text(text)])
         })
         .await
     }
@@ -503,11 +501,14 @@ impl Server {
     ) -> CallToolResult {
         let agent = agent(&context);
         run(move || {
-            let made = work::sprites(&input.character, &input.clip, input.out.as_deref())?;
+            let character = character_file(&input.character);
+            let made = work::sprites(&character, &input.clip, input.out.as_deref())?;
             let mut text = made.report;
-            if let Some((project, clip)) = place(&input.character, &input.clip) {
-                project.report_activity(&agent, "sprites", Some(clip.clone()), "")?;
-                text.push_str(&reminder(&project, &clip)?);
+            if let Some((project, clip)) = place(&character, &input.clip) {
+                if let Err(error) = project.report_activity(&agent, "sprites", Some(clip.clone()), "") {
+                    text.push_str(&format!("\nthe window could not be told about it: {error:#}"));
+                }
+                text.push_str(&reminder(&project, &clip));
             }
             Ok(vec![picture(&made.sheet)?, ContentBlock::text(text)])
         })
@@ -532,7 +533,7 @@ impl Server {
     )]
     async fn cut(&self, Parameters(input): Parameters<CutInput>) -> CallToolResult {
         run(move || {
-            let made = work::cut_parts(&input.character, &input.out, input.height.unwrap_or(256))?;
+            let made = work::cut_parts(&character_file(&input.character), &input.out, input.height.unwrap_or(256))?;
             Ok(vec![ContentBlock::text(made)])
         })
         .await
@@ -555,7 +556,7 @@ fn agent(context: &RequestContext<RoleServer>) -> String {
 }
 
 fn project(character: &Path) -> Result<Project> {
-    match Project::of_character(character) {
+    match Project::of_character(&character_file(character)) {
         Some(project) => Ok(project),
         None => bail!("{} is not a file named {}", character.display(), animwright_project::CHARACTER),
     }
@@ -568,18 +569,61 @@ fn place(character: &Path, clip: &Path) -> Option<(Project, String)> {
     Some((project, clip))
 }
 
+/// Keeps the clip as a version and tells the window. Says where the versions are.
+fn keep_look(project: &Project, clip: &str, agent: &str, note: &str) -> Result<String> {
+    let number = project.record(clip, Author::Agent, note)?;
+    project.report_activity(agent, "look", Some(clip.to_owned()), note)?;
+    // Only a convenience for the launch screen.
+    let _ = shelf::note(project.root(), agent, Some(clip));
+    let mut text = format!("\nkept as version {number}: {}", project.version_path(clip, number)?.display());
+    if number > 1 {
+        text.push_str(&format!("\nthe one before: {}", project.version_path(clip, number - 1)?.display()));
+    }
+    Ok(text)
+}
+
+/// Offers the variants to the person, in the window.
+fn offer(
+    project: &Project,
+    clip: &str,
+    agent: &str,
+    mut items: Vec<VariantFile>,
+    tried: usize,
+    passed: usize,
+) -> Result<()> {
+    let from = Some(project.record(clip, Author::Agent, "")?);
+    for item in &mut items {
+        item.file = item.file.canonicalize()?;
+    }
+    project.set_variants(&Variants { clip: clip.to_owned(), from, tried, passed, items })?;
+    project.report_activity(agent, "varied", Some(clip.to_owned()), "")
+}
+
+/// The pictures and the report are worth having even when nothing can be written beside the character.
+fn kept(result: Result<String>) -> String {
+    result.unwrap_or_else(|error| {
+        format!("\nversions could not be kept, so the person does not see this in the window: {error:#}")
+    })
+}
+
 /// What the agent should not miss while it works on something else.
-fn reminder(project: &Project, clip: &str) -> Result<String> {
+fn reminder(project: &Project, clip: &str) -> String {
     let mut text = String::new();
-    let open = project.marks()?.iter().filter(|m| m.clip == clip && m.answer.is_none()).count();
-    if open > 0 {
-        text.push_str(&format!("\nthe person has {open} open mark(s) on this clip, read them with `feedback`"));
+    match project.marks() {
+        Ok(marks) => {
+            let open = marks.iter().filter(|m| m.clip == clip && m.answer.is_none()).count();
+            if open > 0 {
+                text.push_str(&format!("\nthe person has {open} open mark(s) on this clip, read them with `feedback`"));
+            }
+        }
+        // A missing folder was said already, a damaged file of marks must not go unnoticed.
+        Err(error) => text.push_str(&format!("\nthe marks of the person could not be read: {error:#}")),
     }
     text.push_str(&window::advice(project));
     if project.on_hold() {
         text.push_str("\nTHE PERSON ASKED YOU TO STOP HERE: change nothing more, say where you are and wait for them");
     }
-    Ok(text)
+    text
 }
 
 fn feedback(project: &Project) -> Result<String> {

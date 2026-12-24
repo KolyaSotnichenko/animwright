@@ -10,6 +10,8 @@ use image::{Rgba, RgbaImage, imageops};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
+use animwright_core::clip::MOST_FPS;
+
 use crate::atlas::{Atlas, Strip};
 use crate::picture::{Paper, VISIBLE, bounds, reduce_colors};
 use crate::settings::Direction;
@@ -80,6 +82,9 @@ pub enum Down {
     Keep,
 }
 
+/// Frames of one job. More of them is a wrong number, not an animation.
+const MOST_PICTURES: usize = 1024;
+
 fn default_fps() -> f64 {
     12.0
 }
@@ -109,7 +114,15 @@ pub struct Aligned {
 impl Job {
     pub fn load(path: &Path) -> Result<Self> {
         let text = std::fs::read_to_string(path).with_context(|| format!("cannot read {}", path.display()))?;
-        toml::from_str(&text).with_context(|| format!("cannot use {}", path.display()))
+        toml::from_str(&text)
+            .map_err(|e| {
+                let mut error = e.to_string();
+                if error.contains("missing field") {
+                    error = format!("{}\na job needs `name`, and `images` or `sheet`", error.trim_end());
+                }
+                anyhow::anyhow!(error)
+            })
+            .with_context(|| format!("cannot use {}", path.display()))
     }
 
     /// The frames in the source, all of one size.
@@ -123,6 +136,9 @@ impl Job {
             }
             Ok::<_, anyhow::Error>(image)
         };
+        if self.images.len() > MOST_PICTURES {
+            bail!("a job takes at most {MOST_PICTURES} frames");
+        }
         let mut frames = match (&self.sheet, self.images.as_slice()) {
             (Some(sheet), []) => {
                 let sheet = open(sheet)?;
@@ -134,6 +150,9 @@ impl Job {
             (None, [_, ..]) => self.images.par_iter().map(open).collect::<Result<_>>()?,
             _ => bail!("give either images, one per frame, or a sheet"),
         };
+        if frames.len() > MOST_PICTURES {
+            bail!("a job takes at most {MOST_PICTURES} frames, and there are {}", frames.len());
+        }
         if let Some(count) = self.count {
             if count == 0 || count > frames.len() {
                 bail!("count is {count}, but there are {} frames", frames.len());
@@ -164,8 +183,11 @@ impl Job {
 
 /// `folder` is where the paths of the job start.
 pub fn align(job: &Job, folder: &Path) -> Result<Aligned> {
-    if !(job.fps.is_finite() && job.fps > 0.0) {
-        bail!("fps must be above 0");
+    if !(job.fps > 0.0 && job.fps <= MOST_FPS) {
+        bail!("fps must be above 0 and at most {MOST_FPS}, not {}", job.fps);
+    }
+    if job.height.is_some_and(|h| !(h.is_finite() && h > 0.0)) {
+        bail!("height must be a number of pixels above 0");
     }
     if job.colors.is_some_and(|c| !(2..=256).contains(&c)) {
         bail!("colors must be from 2 to 256");
@@ -498,6 +520,10 @@ fn clear_background(image: &mut RgbaImage) {
 
 fn split(sheet: &RgbaImage, [columns, rows]: [u32; 2]) -> Result<Vec<RgbaImage>> {
     let (w, h) = sheet.dimensions();
+    // Checked before cutting: a huge grid would fill the memory with tiny frames.
+    if u64::from(columns) * u64::from(rows) > MOST_PICTURES as u64 {
+        bail!("grid may have at most {MOST_PICTURES} cells");
+    }
     if columns == 0 || rows == 0 || w % columns != 0 || h % rows != 0 {
         bail!("a sheet of {w} by {h} pixels cannot be cut into {columns} columns and {rows} rows of equal frames");
     }

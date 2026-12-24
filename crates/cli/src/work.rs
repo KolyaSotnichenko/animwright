@@ -487,8 +487,33 @@ pub struct Varied {
     pub summary: String,
 }
 
+/// How many variants may be tried and shown, for the command and the agent alike.
+pub const MOST_TRIES: usize = 5000;
+pub const MOST_KEPT: usize = 9;
+/// Every variant stays in memory with all its frames until the best are picked.
+const MOST_FRAMES_HELD: usize = 500_000;
+
+fn check_vary(count: usize, keep: usize) -> Result<()> {
+    if !(1..=MOST_TRIES).contains(&count) {
+        bail!("count must be from 1 to {MOST_TRIES}, not {count}");
+    }
+    if !(1..=MOST_KEPT).contains(&keep) {
+        bail!("keep must be from 1 to {MOST_KEPT}, not {keep}");
+    }
+    Ok(())
+}
+
+fn check_memory(count: usize, frames: usize) -> Result<()> {
+    if count.saturating_mul(frames + 1) > MOST_FRAMES_HELD {
+        let most = MOST_FRAMES_HELD / (frames + 1);
+        bail!("this clip is too long for {count} variants: try at most {most}");
+    }
+    Ok(())
+}
+
 /// Writes the kept variants as `1.toml`, `2.toml`... in `out`.
 pub fn vary(figure: &Figure, path: &Path, out: &Path, count: usize, keep: usize, seed: u64) -> Result<Varied> {
+    check_vary(count, keep)?;
     // The names in [[vary]], and each kept variant as its values and its clip.
     let names: Vec<String>;
     let best: Vec<(Vec<f64>, String)>;
@@ -497,6 +522,7 @@ pub fn vary(figure: &Figure, path: &Path, out: &Path, count: usize, keep: usize,
     match figure {
         Figure::Solid(rig) => {
             let clip = Clip::load(path, rig)?;
+            check_memory(count, clip.frames)?;
             let found = search(&clip, rig, count, keep, seed)?;
             (tried, passed, discarded) = (found.tried, found.passed, found.discarded);
             names = clip.vary.iter().map(|v| v.name.clone()).collect();
@@ -506,6 +532,7 @@ pub fn vary(figure: &Figure, path: &Path, out: &Path, count: usize, keep: usize,
         }
         Figure::Flat(puppet) => {
             let clip = puppet.clip(path)?;
+            check_memory(count, clip.frames)?;
             let found = puppet.search(&clip, count, keep, seed)?;
             (tried, passed, discarded) = (found.tried, found.passed, found.discarded);
             names = clip.vary.iter().map(|v| v.name.clone()).collect();

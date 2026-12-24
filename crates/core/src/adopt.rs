@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use crate::anatomy::PartKind;
 use crate::rig::{Bone, Character, Kind, Side};
 use crate::skeleton::Skeleton;
-use crate::{Error, Result, biped, object};
+use crate::{Result, biped, object};
 
 /// What is inside a model file.
 pub struct Found {
@@ -57,7 +57,7 @@ impl Found {
 pub fn inspect(model: &[u8], character: &Character) -> Result<Found> {
     let prepared = object::prepare(model, character)?;
     let gltf::Gltf { document, blob } = gltf::Gltf::from_slice(prepared.as_deref().unwrap_or(model))?;
-    let blob = blob.ok_or_else(|| Error::Invalid("the model must be a single .glb file".into()))?;
+    let blob = crate::binary(&document, blob)?;
     let bare = Character { scale: None, ..character.clone() };
     let skeleton = Skeleton::read(&document, &blob, &bare)?;
     let nodes: Vec<_> = document.nodes().collect();

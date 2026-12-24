@@ -1,5 +1,6 @@
 // Giving a skeleton to a model that has none: joints over the model, and how the body bends with them.
-import { h, icon, tool } from './dom.js';
+import { h, icon, tool, working } from './dom.js';
+import { failed } from './errors.js';
 import { part } from './words.js';
 import { t } from './language.js';
 
@@ -31,6 +32,7 @@ export class Rig {
     try {
       await job();
     } catch (error) {
+      failed(error);
       this.error = String(error);
     }
     this.busy = '';
@@ -68,6 +70,7 @@ export class Rig {
       this.view.joints = await invoke('rig_move', { name, left, forward, up });
       this.error = '';
     } catch (error) {
+      failed(error);
       this.error = String(error);
     }
     this.changed();
@@ -80,7 +83,7 @@ export class Rig {
       const pose = this.poses[this.pose];
       return h('div', { cls: 'figures' }, pose.pictures.map((src) => h('img', { src, alt: POSES[pose.name] ?? pose.name })));
     }
-    if (!this.view) return h('p', { cls: 'm' }, this.busy);
+    if (!this.view) return this.busy ? working(this.busy) : null;
     this.dots = [];
     return h('div', { cls: 'figures' }, VIEWS.map(([side, across, label]) => this.figure(side, across, label)));
   }

@@ -59,7 +59,7 @@ impl Exporter {
         let prepared = object::prepare(model, character)?;
         let model = prepared.as_deref().unwrap_or(model);
         let gltf::Gltf { document, blob } = gltf::Gltf::from_slice(model)?;
-        let mut blob = blob.ok_or_else(|| Error::Invalid("the model must be a single .glb file".into()))?;
+        let mut blob = crate::binary(&document, blob)?;
         let mut skeleton = Skeleton::read(&document, &blob, character)?;
         // The text itself, because the reader forgets extensions it does not know.
         let mut json: Value = serde_json::from_slice(&gltf::Glb::from_slice(model)?.json)

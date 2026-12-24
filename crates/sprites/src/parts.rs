@@ -6,7 +6,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
-use animwright_core::clip::Vary;
+use animwright_core::clip::{Vary, check_length, explain};
 use animwright_core::math::Curve;
 use anyhow::{Context, Result, bail};
 use glam::{DAffine2, DMat2, DVec2};
@@ -47,6 +47,24 @@ pub struct Drawing {
     pub parts: Vec<Part>,
     #[serde(default, rename = "limb", skip_serializing_if = "Vec::is_empty")]
     pub limbs: Vec<Limb>,
+}
+
+/// Farther than any drawing goes, in pixels.
+const FARTHEST: f64 = 100_000.0;
+
+impl Drawing {
+    fn check_numbers(&self) -> Result<()> {
+        let good = |point: &[f64; 2]| point.iter().all(|v| v.abs() <= FARTHEST);
+        let points = self.ground.iter().map(|p| ("ground".to_owned(), p));
+        let parts = self.parts.iter().flat_map(|p| {
+            [(format!("part \"{}\": at", p.name), &p.at), (format!("part \"{}\": pivot", p.name), &p.pivot)]
+        });
+        let tips = self.limbs.iter().map(|l| (format!("limb \"{}\": tip", l.name), &l.tip));
+        if let Some((what, _)) = points.chain(parts).chain(tips).find(|(_, point)| !good(point)) {
+            bail!("{what} needs two numbers from -{FARTHEST} to {FARTHEST}");
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -264,7 +282,18 @@ impl Puppet {
     pub fn load(character: &Path) -> Result<Self> {
         let shown = character.display();
         let text = std::fs::read_to_string(character).with_context(|| format!("cannot read {shown}"))?;
-        let drawing: Drawing = toml::from_str(&text).with_context(|| format!("cannot use {shown}"))?;
+        let drawing: Drawing = toml::from_str(&text)
+            .map_err(|e| {
+                let mut error = e.to_string();
+                if error.contains("missing field") {
+                    error = format!(
+                        "{}\na character of parts needs kind = \"parts\" and [[part]] sections with `name`, `image` and `pivot`",
+                        error.trim_end()
+                    );
+                }
+                anyhow::anyhow!(error)
+            })
+            .with_context(|| format!("cannot use {shown}"))?;
         let folder = character.parent().unwrap_or(Path::new(""));
         Self::build(drawing, |path| {
             let path = folder.join(path);
@@ -277,6 +306,7 @@ impl Puppet {
         if drawing.kind != KIND {
             bail!("kind is not \"{KIND}\"");
         }
+        drawing.check_numbers()?;
         let index = |name: &str| drawing.parts.iter().position(|p| p.name == name);
         let mut names: Vec<&str> = vec!["root"];
         for name in drawing.parts.iter().map(|p| &p.name).chain(drawing.limbs.iter().map(|l| &l.name)) {
@@ -404,14 +434,22 @@ impl Puppet {
     }
 
     pub fn parse(&self, text: &str) -> Result<PuppetClip> {
-        let clip: PuppetClip = toml::from_str(text)?;
+        let clip: PuppetClip = toml::from_str(text).map_err(|e| anyhow::anyhow!(explain(&e)))?;
         self.validate(&clip)?;
         Ok(clip)
     }
 
     pub(crate) fn validate(&self, clip: &PuppetClip) -> Result<()> {
-        if clip.frames == 0 || !(clip.fps.is_finite() && clip.fps > 0.0) {
-            bail!("frames must be at least 1 and fps above 0");
+        check_length(clip.frames, clip.fps).map_err(anyhow::Error::msg)?;
+        let require = &clip.require;
+        let limits = [
+            ("max_slide", require.max_slide),
+            ("max_reach_miss", require.max_reach_miss),
+            ("max_below_ground", require.max_below_ground),
+            ("max_turn", require.max_turn),
+        ];
+        if let Some((name, _)) = limits.iter().find(|(_, v)| v.is_some_and(|v| !(v.is_finite() && v >= 0.0))) {
+            bail!("require: {name} must be a number, 0 or more");
         }
         if clip.keys.is_empty() {
             bail!("the clip has no [[key]]");
@@ -780,10 +818,10 @@ impl Puppet {
     }
 
     /// The scale, the cell and the pivot in which all these frames fit.
-    pub(crate) fn fit(&self, frames: &[&PuppetFrame], settings: &Settings) -> (f64, u32, [u32; 2]) {
+    pub(crate) fn fit(&self, frames: &[&PuppetFrame], settings: &Settings) -> Result<(f64, u32, [u32; 2])> {
         let scale = settings.height() / self.height;
-        let (cell, pivot) = settings.cell(self.reach_of(frames).map(|r| r * scale));
-        (scale, cell, pivot)
+        let (cell, pivot) = settings.cell(self.reach_of(frames).map(|r| r * scale))?;
+        Ok((scale, cell, pivot))
     }
 
     /// Draws a clip as sprites. They have the one direction in which the figure is drawn.
@@ -794,7 +832,7 @@ impl Puppet {
         let important: Vec<usize> = clip.require.hit_frame.into_iter().chain(phases).collect();
         let kept = thin(clip.frames, clip.looped, settings.frames, &important);
         let frames: Vec<&PuppetFrame> = kept.iter().map(|k| &motion[k.0]).collect();
-        let (scale, cell, pivot) = self.fit(&frames, settings);
+        let (scale, cell, pivot) = self.fit(&frames, settings)?;
         let at = DVec2::new(f64::from(pivot[0]), f64::from(pivot[1]));
         let drawn = frames.par_iter().map(|f| self.draw(f, cell, at, scale, settings.pixel)).collect();
         let limbs = self.drawing.limbs.iter().enumerate().filter(|(_, limb)| limb.stands);

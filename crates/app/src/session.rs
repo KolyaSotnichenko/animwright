@@ -1,5 +1,6 @@
 //! An opened project and everything the window shows about it.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
@@ -26,8 +27,21 @@ pub struct Session {
     figure: Figure,
     /// Plays the animations that the model came with.
     player: Option<Player>,
-    character: SystemTime,
+    /// Of `character.toml` and of the model, as they were when they were read.
+    sources: [Option<Stamp>; 2],
+    // Every change of a file asks for the whole list again, and solving every clip takes seconds.
+    /// Name and checks of each clip file.
+    measured: RefCell<HashMap<PathBuf, (Stamp, Value)>>,
+    /// Which version each clip file holds.
+    current: RefCell<HashMap<PathBuf, Found>>,
 }
+
+/// Time of the last change and length of a file.
+type Stamp = (SystemTime, u64);
+/// Number and time of the versions of a clip, which say whether the history is the same.
+type Known = Vec<(u32, u64)>;
+/// The version that was found, and what the file and the history were then.
+type Found = (Stamp, Known, Option<u32>);
 
 /// Clips with such names are animations of the model file.
 const OWN: &str = "own:";
@@ -42,18 +56,20 @@ impl Session {
     pub fn open(root: &Path) -> Result<Self> {
         let project = Project::open(root)?;
         let figure = Figure::load(&project.character())?;
-        let character = changed(&project.character());
+        let sources = sources(&project);
         let player = player(&project);
-        Ok(Self { project, figure, player, character })
+        Ok(Self { project, figure, player, sources, measured: RefCell::default(), current: RefCell::default() })
     }
 
-    /// Reads the model again if `character.toml` changed. Returns whether it did.
+    /// Reads the model again if it or `character.toml` changed. Returns whether it did.
     pub fn refresh(&mut self) -> Result<bool> {
-        let now = changed(&self.project.character());
-        if now == self.character {
+        let now = sources(&self.project);
+        if now == self.sources {
             return Ok(false);
         }
-        self.character = now;
+        self.sources = now;
+        // What was measured belongs to the character as it was.
+        self.measured.borrow_mut().clear();
         self.figure = Figure::load(&self.project.character())?;
         self.player = player(&self.project);
         Ok(true)
@@ -72,13 +88,10 @@ impl Session {
                 "versions": history.versions,
                 "accepted": history.accepted,
                 "current": current,
-                "stamp": format!("{:?}", changed(&project.clip_path(&id)?)),
+                "stamp": format!("{:?}", stamp(&project.clip_path(&id)?).map(|s| s.0)),
                 "variants": project.variants(&id)?,
             });
-            let extra = self
-                .measured(&project.clip_path(&id)?)
-                .unwrap_or_else(|error| json!({ "name": id.trim_end_matches(".toml"), "error": format!("{error:#}") }));
-            merge(&mut item, extra);
+            merge(&mut item, self.measured(&id, &project.clip_path(&id)?));
             clips.push(item);
         }
         Ok(json!({
@@ -99,8 +112,24 @@ impl Session {
         }))
     }
 
-    /// Name of a clip and its checks.
-    fn measured(&self, path: &Path) -> Result<Value> {
+    /// Name of a clip and its checks, or what is wrong with it. Solved again only after a change.
+    fn measured(&self, id: &str, path: &Path) -> Value {
+        let now = stamp(path);
+        if let Some((then, value)) = self.measured.borrow().get(path)
+            && now == Some(*then)
+        {
+            return value.clone();
+        }
+        let value = self
+            .measure(path)
+            .unwrap_or_else(|error| json!({ "name": id.trim_end_matches(".toml"), "error": format!("{error:#}") }));
+        if let Some(now) = now {
+            self.measured.borrow_mut().insert(path.to_owned(), (now, value.clone()));
+        }
+        value
+    }
+
+    fn measure(&self, path: &Path) -> Result<Value> {
         let (name, checks, passed) = match &self.figure {
             Figure::Solid(rig) => {
                 let clip = Clip::load(path, rig)?;
@@ -362,11 +391,22 @@ impl Session {
 
     /// The version that the file holds now. None while it has changes that nobody has looked at.
     fn current(&self, id: &str, versions: &[Version]) -> Option<u32> {
-        let now = std::fs::read(self.project.clip_path(id).ok()?).ok()?;
+        let path = self.project.clip_path(id).ok()?;
+        let at = stamp(&path)?;
+        let known: Known = versions.iter().map(|v| (v.number, v.at)).collect();
+        if let Some((then, of, found)) = self.current.borrow().get(&path)
+            && *then == at
+            && *of == known
+        {
+            return *found;
+        }
+        let now = std::fs::read(&path).ok()?;
         let same = |v: &&Version| {
             self.project.version_path(id, v.number).ok().and_then(|p| std::fs::read(p).ok()).is_some_and(|t| t == now)
         };
-        versions.iter().rev().find(same).map(|v| v.number)
+        let found = versions.iter().rev().find(same).map(|v| v.number);
+        self.current.borrow_mut().insert(path, (at, known, found));
+        found
     }
 }
 
@@ -451,8 +491,14 @@ fn merge(into: &mut Value, extra: Value) {
     }
 }
 
-fn changed(path: &Path) -> SystemTime {
-    std::fs::metadata(path).and_then(|m| m.modified()).unwrap_or(SystemTime::UNIX_EPOCH)
+fn stamp(path: &Path) -> Option<Stamp> {
+    let file = std::fs::metadata(path).ok()?;
+    Some((file.modified().ok()?, file.len()))
+}
+
+fn sources(project: &Project) -> [Option<Stamp>; 2] {
+    let model = Character::read(&project.character()).ok().map(|c| project.root().join(c.model));
+    [stamp(&project.character()), model.and_then(|m| stamp(&m))]
 }
 
 #[cfg(test)]
@@ -494,6 +540,42 @@ mod tests {
         assert_eq!(clip["passed"], true);
         assert_eq!(clip["current"], 3);
         assert_eq!(session.clip("attack.toml", None).unwrap()["motion"].as_array().unwrap().len(), 27);
+    }
+
+    /// Writes a file and leaves its time as it was, so that only the cache can hide the change.
+    fn change_unseen(path: &Path, text: &str) {
+        let time = std::fs::metadata(path).unwrap().modified().unwrap();
+        std::fs::write(path, text).unwrap();
+        std::fs::File::options().write(true).open(path).unwrap().set_modified(time).unwrap();
+    }
+
+    #[test]
+    fn a_clip_is_solved_again_only_after_a_change() {
+        let (folder, mut session) = session();
+        let path = folder.path().join("attack.toml");
+        session.project.record("attack.toml", Author::Agent, "").unwrap();
+        let first = session.overview().unwrap()["clips"][0].clone();
+        assert_eq!((&first["name"], &first["current"]), (&json!("attack"), &json!(1)));
+
+        let renamed = std::fs::read_to_string(&path).unwrap().replacen("\"attack\"", "\"attacK\"", 1);
+        change_unseen(&path, &renamed);
+        assert_eq!(session.overview().unwrap()["clips"][0], first);
+
+        std::fs::write(&path, format!("{renamed}\n")).unwrap();
+        let edited = session.overview().unwrap()["clips"][0].clone();
+        assert_eq!((&edited["name"], &edited["current"]), (&json!("attacK"), &Value::Null));
+        session.project.record("attack.toml", Author::Agent, "").unwrap();
+        assert_eq!(session.overview().unwrap()["clips"][0]["current"], 2);
+
+        // An edit of character.toml throws away what was measured, although the clip looks the same.
+        change_unseen(&path, &format!("{}\n", renamed.replacen("attacK", "attaCK", 1)));
+        assert_eq!(session.overview().unwrap()["clips"][0]["name"], "attacK");
+        let character = folder.path().join("character.toml");
+        let text = std::fs::read_to_string(&character).unwrap();
+        std::fs::write(&character, format!("{text}\n")).unwrap();
+        assert!(session.refresh().unwrap());
+        assert_eq!(session.overview().unwrap()["clips"][0]["name"], "attaCK");
+        assert!(!session.refresh().unwrap());
     }
 
     #[test]

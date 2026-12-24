@@ -20,7 +20,7 @@ export function place(frame, last, width) {
 }
 
 /** Cards of the named poses. Each one starts at its key and is as wide as the next key allows. */
-export function drawPoses({ clip, pictures, marked, now, go }) {
+export function drawPoses({ clip, pictures, drawing, marked, now, go }) {
   const width = $('track').clientWidth;
   const last = clip.frames;
   fill($('poses'), clip.keys.map((key, i) => {
@@ -37,7 +37,7 @@ export function drawPoses({ clip, pictures, marked, now, go }) {
         left: `${start}px`, width: `${wide}px`,
       },
     }, h('span', {
-      cls: 'picture',
+      cls: `picture ${drawing ? 'drawing' : ''}`,
       style: { backgroundImage: pictures ? `url(${pictures})` : '', backgroundSize: `${clip.keys.length * PICTURE}px ${PICTURE}px`, backgroundPosition: `${-i * PICTURE}px 0` },
     }), wide >= (own ? 40 : 76) && h('b', {}, name));
   }));
@@ -46,14 +46,14 @@ export function drawPoses({ clip, pictures, marked, now, go }) {
 export function drawLines({ clip, time, marks }) {
   const canvas = $('lines');
   const ratio = Math.min(window.devicePixelRatio || 1, 2);
-  const { clientWidth: w, clientHeight: tall } = canvas;
-  if (canvas.width !== Math.round(w * ratio) || canvas.height !== Math.round(tall * ratio)) {
+  const { clientWidth: w, clientHeight: high } = canvas;
+  if (canvas.width !== Math.round(w * ratio) || canvas.height !== Math.round(high * ratio)) {
     canvas.width = Math.round(w * ratio);
-    canvas.height = Math.round(tall * ratio);
+    canvas.height = Math.round(high * ratio);
   }
   const g = canvas.getContext('2d');
   g.setTransform(ratio, 0, 0, ratio, 0, 0);
-  g.clearRect(0, 0, w, tall);
+  g.clearRect(0, 0, w, high);
   const last = clip.frames;
   const x = (frame) => place(frame, last, w);
   g.font = '12px Inter, sans-serif';
@@ -104,7 +104,7 @@ export function drawLines({ clip, time, marks }) {
   }
   const now = x(time);
   g.fillStyle = '#ff6a3d';
-  g.fillRect(now - 0.5, 24, 1, tall);
+  g.fillRect(now - 0.5, 24, 1, high);
   g.fillStyle = '#ff6a3d';
   g.beginPath();
   g.roundRect(now - 14, 7, 28, 20, 4);

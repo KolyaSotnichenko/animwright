@@ -1,4 +1,5 @@
-import { $, fill, h, icon, sign, tool } from './dom.js';
+import { $, fill, h, icon, sign, tool, working } from './dom.js';
+import { alreadyTold, failed, toast } from './errors.js';
 import * as agents from './agents.js';
 import * as character from './character.js';
 import * as exporting from './export.js';
@@ -9,7 +10,7 @@ import { tips } from './tip.js';
 import { change, count, lang, other, page, t } from './language.js';
 import { watch } from './updates.js';
 import { drawLines, drawPoses, tall } from './timeline.js';
-import { CHECKS, PARTS, about, ago, measured, part, wanted } from './words.js';
+import { CHECKS, about, ago, measured, part, wanted } from './words.js';
 
 const { invoke } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
@@ -26,6 +27,8 @@ const S = {
   time: 0, playing: false, speed: 1, tool: 'look', side: 'over', follow: true, compare: false,
   grid: false, cells: [], picked: null, rejecting: false, query: '', pending: null, cell: null,
   mode: 'main', made: null, spriteError: '',
+  baking: false, drawing: false, reading: false, // slow work that the screen says it is doing
+  picturesOf: '', cellsOf: '',
   home: false, recent: [], recentText: '', // the launch screen, also while a character is open
 };
 const partName = (name) => part(name, S.data?.flat);
@@ -44,7 +47,7 @@ const title = (id) => [...S.data.clips, ...S.data.own].find((c) => c.id === id)?
 const openMarks = (id) => S.data.marks.filter((m) => m.clip === id && !m.answer);
 const frame = () => Math.round(S.time);
 const shownVersion = () => S.version ?? item()?.current ?? null;
-const working = () => !!S.data && Date.now() - skew - S.data.activity.at < WORKING;
+const busy = () => !!S.data && Date.now() - skew - S.data.activity.at < WORKING;
 
 // ---- Loading ----
 
@@ -52,8 +55,9 @@ async function ask(command, input) {
   try {
     return await invoke(command, input);
   } catch (error) {
+    console.error(command, error);
     toast(String(error), true);
-    throw error;
+    throw alreadyTold(String(error));
   }
 }
 
@@ -89,20 +93,27 @@ async function readAll() {
   const data = await ask('overview');
   if (turn !== latest) return refreshing;
   const before = S.data;
-  const other = before?.root !== data.root;
+  const moved = before?.root !== data.root;
   skew = Date.now() - data.now;
   S.data = data;
-  if (other || data.reloaded || !stage.model) {
+  if (moved || data.reloaded || !stage.model) {
     kept.clear();
-    await loadModel();
+    // The old clip does not fit the new body.
+    if (moved) Object.assign(S, { clip: null, shownId: null });
+    try {
+      await loadModel();
+    } catch (error) {
+      stage.model = null; // so that the next look tries again
+      throw error;
+    }
     opening(null);
     if (turn !== latest) return refreshing;
   }
-  if ((other && before) || !item()) {
+  if ((moved && before) || !item()) {
     Object.assign(S, { id: (data.clips[0] ?? data.own[0])?.id ?? null, version: null, clip: null, before: null, grid: false, time: 0, made: null });
   }
   const news = data.activity;
-  if (before && !other && news.at !== before.activity.at && news.clip && S.follow && data.clips.some((c) => c.id === news.clip)) {
+  if (before && !moved && news.at !== before.activity.at && news.clip && S.follow && data.clips.some((c) => c.id === news.clip)) {
     if (news.clip !== S.id) Object.assign(S, { id: news.clip, time: 0, grid: false, picked: null });
     Object.assign(S, { tab: 'clip', mode: 'main', side: 'agent', version: null });
     if (news.tool === 'varied') await openGrid();
@@ -125,14 +136,19 @@ async function show() {
       if (!same) stage.framed = false;
     } catch (error) {
       if (S.id !== id) return;
+      failed(error);
       S.error = String(error);
       // While the agent is in the middle of an edit the last good motion stays on the screen.
       if (S.shownId !== id) S.clip = null;
     }
     await compareWith();
+    // The variants that are on the screen may have been made again, or be gone.
+    if (S.grid && cellsOf() !== S.cellsOf) await openGrid();
   } else {
+    S.grid = false;
     // A new character has no clips yet, and stands as it was made.
-    Object.assign(S, { clip: await invoke('rest').catch(() => null), shownId: null, error: '', before: null, beforeVersion: null });
+    const still = await invoke('rest').catch((error) => { failed(error, t('The model cannot be shown')); return null; });
+    Object.assign(S, { clip: still, shownId: null, error: '', before: null, beforeVersion: null });
     stage.framed = false;
   }
   render();
@@ -140,29 +156,55 @@ async function show() {
   makeSprites();
 }
 
-/** Bakes the atlas again when the clip or the settings changed. */
+/** Bakes the atlas again when the clip or the settings changed. Only the latest bake ends the waiting. */
 async function makeSprites() {
   const { id, clip, version } = S;
-  if (S.mode !== 'sprites' || !clip || !id) return;
+  if (S.mode !== 'sprites' || !clip || !id) return waiting({ baking: false });
   const settings = S.data.sprites;
-  if (settings.error) { Object.assign(S, { made: null, spriteError: settings.error }); return side(); }
+  const turn = ++bakes;
+  if (settings.error) { Object.assign(S, { made: null, spriteError: settings.error, baking: false }); return side(); }
+  S.spriteError = '';
+  waiting({ baking: true });
   try {
     const made = await sprites.open(await remember('sprites', { id, version, settings }));
-    if (S.id !== id || S.version !== version || S.data.sprites !== settings) return;
-    Object.assign(S, { made: { ...made, crisp: settings.pixel }, spriteError: '' });
+    if (S.id === id && S.version === version && S.data.sprites === settings) S.made = { ...made, crisp: settings.pixel };
   } catch (error) {
-    if (S.id !== id) return;
-    S.spriteError = String(error);
+    failed(error);
+    if (turn === bakes && S.id === id) Object.assign(S, { made: null, spriteError: String(error) });
   }
-  side();
+  if (turn === bakes) waiting({ baking: false });
+}
+let bakes = 0;
+
+/** Draws again what tells of slow work. */
+function waiting(state) {
+  Object.assign(S, state);
+  if (S.data && S.mode === 'sprites' && S.tab === 'clip') side();
+  busyNote();
   dirty = true;
+}
+
+/** The word over the view while there is nothing to see yet. */
+function busyNote() {
+  const text = S.mode === 'sprites' ? S.baking && t('Making the sprites…') : S.reading && t('Reading the variants…');
+  const place = $('working');
+  place.hidden = !text;
+  // The same words stay as they are, so that the turning mark does not start over.
+  if (text && place.textContent !== text) fill(place, working(text));
+  if (!text) fill(place);
 }
 
 async function changeSprites(settings) {
   S.data.sprites = settings;
-  side();
-  await ask('set_sprites', { settings });
-  makeSprites();
+  // Saving the settings waits for a bake that is under way.
+  waiting({ baking: true });
+  try {
+    await ask('set_sprites', { settings });
+  } catch (error) {
+    waiting({ baking: false });
+    throw error;
+  }
+  await makeSprites();
 }
 
 async function saveSprites() {
@@ -175,25 +217,46 @@ async function compareWith() {
   const earlier = versions.filter((v) => shown === null || v.number < shown).at(-1);
   S.beforeVersion = earlier?.number ?? null;
   S.before = null;
-  if (S.compare && earlier) S.before = await remember('clip', { id: S.id, version: earlier.number }).catch(() => null);
-}
-
-async function pictures() {
-  const { id, clip } = S;
-  if (!clip || !id) return;
-  const version = shownVersion();
-  const frames = clip.keys.map((k) => Math.round(k.frame));
-  const strip = await remember('strip', { id, version, frames, size: 112 }).catch(() => null);
-  // A file that cannot be read keeps the pictures of its last good state.
-  if (strip && S.id === id && S.clip === clip) {
-    S.pictures = strip;
-    poses();
+  if (!S.compare || !earlier) return;
+  try {
+    S.before = await remember('clip', { id: S.id, version: earlier.number });
+  } catch (error) {
+    S.compare = false;
+    failed(error, t('v{n} cannot be read', { n: earlier.number }));
   }
 }
 
+/** The pictures on the pose cards. Those of another clip or version do not stay while the new ones are drawn. */
+async function pictures() {
+  const { id, clip } = S;
+  const turn = ++strips;
+  if (!clip || !id) { S.drawing = false; return; }
+  const version = shownVersion();
+  // By what was chosen: a file that was just edited has no version number yet, and is still the same clip.
+  const key = `${id} ${S.version}`;
+  if (S.picturesOf !== key) Object.assign(S, { pictures: '', picturesOf: key });
+  const frames = clip.keys.map((k) => Math.round(k.frame));
+  S.drawing = !S.pictures;
+  controls();
+  poses();
+  try {
+    const strip = await remember('strip', { id, version, frames, size: 112 });
+    if (S.id === id && S.clip === clip) S.pictures = strip;
+  } catch (error) {
+    // A file that cannot be read keeps the pictures of its last good state, and the bar says why.
+    failed(error, S.error ? undefined : t('The pose pictures could not be drawn'));
+  }
+  if (turn !== strips) return;
+  S.drawing = false;
+  controls();
+  poses();
+}
+let strips = 0;
+
 /** Puts a small picture on an element when it is ready. */
 function painted(element, id, version, frames, size) {
-  remember('strip', { id, version, frames, size }).then((url) => { element.style.backgroundImage = `url(${url})`; }, () => {});
+  remember('strip', { id, version, frames, size }).then((url) => { element.style.backgroundImage = `url(${url})`; },
+    (error) => failed(error, t('A picture could not be drawn')));
   return element;
 }
 
@@ -205,7 +268,7 @@ const thumb = (c) => c.error ? h('span', { cls: 'thumb' }) : painted(h('span', {
 function select(id) {
   Object.assign(S, { tab: 'clip', id, tool: 'look', made: null, version: null, time: 0, grid: false, picked: null, rejecting: false, pictures: '' });
   closeNote();
-  show();
+  return show();
 }
 
 function seek(to) {
@@ -224,11 +287,28 @@ function play(on = !S.playing) {
   poses();
 }
 
+/** Which files the variants on the screen came from. */
+const cellsOf = () => JSON.stringify([S.id, item()?.variants?.items.map((one) => one.file)]);
+
 async function openGrid() {
+  const { id } = S;
   const all = item()?.variants?.items ?? [];
-  S.cells = (await Promise.all(all.map((_, index) => invoke('variant', { id: S.id, index }).catch(() => null))));
-  S.grid = S.cells.some(Boolean);
-  S.picked = null;
+  const of = cellsOf();
+  S.reading = true;
+  busyNote();
+  const read = await Promise.allSettled(all.map((_, index) => invoke('variant', { id, index })));
+  S.reading = false;
+  busyNote();
+  if (S.id !== id) return;
+  S.cells = read.map((one) => one.value ?? null);
+  Object.assign(S, { grid: S.cells.some(Boolean), cellsOf: of, picked: null });
+  const bad = read.flatMap((one, i) => (one.status === 'rejected' ? [{ number: i + 1, why: one.reason }] : []));
+  if (bad.length) {
+    console.error('variant', bad);
+    toast(S.grid
+      ? t('Variants that could not be read: {numbers}. {text}', { numbers: bad.map((one) => one.number).join(', '), text: String(bad[0].why) })
+      : t('The variants cannot be shown: {text}', { text: String(bad[0].why) }), true);
+  }
   if (S.grid && !calm.matches) S.playing = true;
 }
 
@@ -241,18 +321,13 @@ async function accept() {
 }
 
 async function copy(text) {
-  await navigator.clipboard.writeText(text);
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch (error) {
+    console.error(error);
+    return toast(t('It could not be copied. Copy it by hand: {text}', { text }), true);
+  }
   toast(t('Copied: {text}', { text }));
-}
-
-let toastTimer;
-function toast(text, bad = false) {
-  const place = $('toast');
-  place.textContent = text;
-  place.classList.toggle('bad', bad);
-  place.hidden = false;
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { place.hidden = true; }, bad ? 9000 : 4000);
 }
 
 function phaseAt(at) {
@@ -260,9 +335,9 @@ function phaseAt(at) {
   return key ? key.phase ?? key.pose : null;
 }
 
-function openNote(part, x, y) {
+function openNote(hit, x, y) {
   S.playing = false;
-  S.pending = { part, frame: frame(), phase: phaseAt(frame()) };
+  S.pending = { part: hit, frame: frame(), phase: phaseAt(frame()) };
   const view = $('view');
   const note = $('note');
   const { part: name, phase } = S.pending;
@@ -300,7 +375,7 @@ async function addModel(carry = false, file = null) {
   try {
     await character.pick(leaveModel, () => { S.tab = 'model'; render(); }, S.data && !S.home && !S.data.flat && { name: S.data.name, count: S.data.clips.length, kind: S.data.kind }, carry, file);
   } catch (error) {
-    toast(String(error), true);
+    failed(error, t('The model could not be opened'));
   } finally {
     picking = false;
   }
@@ -311,7 +386,12 @@ async function leaveModel(fresh, carried, left = []) {
   S.tab = carried ? 'tests' : 'clip';
   if (fresh === null) return render();
   S.home = false;
-  await refresh();
+  try {
+    await refresh();
+  } catch (error) {
+    render();
+    throw error;
+  }
   if (carried) {
     const good = S.data.clips.filter((c) => c.passed).length;
     toast([t('Clips brought over: {all}, passed the tests: {good}.', { all: S.data.clips.length, good }), left.length > 0 && t('These do not suit this body: {names}.', { names: left.join(', ') })].filter(Boolean).join(' '), left.length > 0);
@@ -324,6 +404,15 @@ async function leaveModel(fresh, carried, left = []) {
 
 const update = $('update');
 
+/** One panel that cannot be drawn does not keep the others from the screen. */
+function attempt(draw) {
+  try {
+    draw();
+  } catch (error) {
+    failed(error);
+  }
+}
+
 function render() {
   const open = !!S.data && !S.home;
   $('first').hidden = open || S.tab === 'model';
@@ -332,37 +421,42 @@ function render() {
   $('export').hidden = !open || S.tab !== 'export';
   $('model').hidden = S.tab !== 'model';
   document.querySelector('header').hidden = document.querySelector('footer').hidden = !open && S.tab !== 'model';
-  header();
+  attempt(header);
   // The launch screen has no header, so the offer of a new version moves there and back.
   if (open || S.tab === 'model') $('add').before(update);
-  if (S.tab === 'model') return character.draw();
-  if (!open) return first();
-  if (S.tab === 'tests') tests();
-  else if (S.tab === 'export') exporting.screen(S.data);
-  else {
-    toolbar();
-    clips();
-    grid();
-    bar();
-    controls();
-    poses();
-    side();
-  }
-  footer();
+  if (S.tab === 'model') return attempt(character.draw);
+  if (!open) return attempt(first);
+  if (S.tab === 'tests') attempt(tests);
+  else if (S.tab === 'export') attempt(() => exporting.screen(S.data));
+  else [toolbar, clips, grid, bar, controls, poses, side, busyNote].forEach(attempt);
+  attempt(footer);
   dirty = true;
+}
+
+/** The screen of the open character: its model, bones, weapon and height. */
+async function editCharacter() {
+  S.tab = 'model';
+  const edit = character.edit(leaveModel, S.data.clips.length > 0 && (() => addModel(true)));
+  render();
+  try {
+    await edit;
+  } catch (error) {
+    failed(error, t('The character could not be read'));
+    S.tab = 'clip';
+    render();
+  }
 }
 
 function header() {
   const tab = (id, name, label, tip, go, more) => h('button', { type: 'button', 'aria-label': label, 'data-tip': tip, 'aria-current': S.tab === id, onclick: go }, icon(name), S.tab === id && label, more);
   const open = (id) => () => { S.tab = id; render(); };
-  const own = () => { open('model')(); character.edit(leaveModel, S.data.clips.length > 0 && (() => addModel(true))).catch((e) => toast(String(e), true)); };
   const all = S.data?.clips.flatMap((c) => c.checks ?? []) ?? [];
   const good = all.filter((k) => k.passed).length;
   const sound = good === all.length && !S.data?.clips.some((c) => c.error);
   fill($('tabs'), S.data ? [
     tab('clip', 'clips', t('Clips'), t('Every motion of the character'), open('clip')),
     tab('tests', 'tests', t('Tests'), sound ? t('The whole set of clips passed') : t('Some clips need fixing'), open('tests'), all.length > 0 && h('span', { cls: `num ${sound ? '' : 'warn'}` }, `${good}/${all.length}`)),
-    !S.data.flat && tab('model', 'char', t('Character'), t('Model, bones, weapon and height'), own),
+    !S.data.flat && tab('model', 'char', t('Character'), t('Model, bones, weapon and height'), editCharacter),
     S.data.clips.length > 0 && tab('export', 'export', t('Export'), t('Take the clips to a game engine'), open('export')),
   ] : []);
   $('title').textContent = S.data?.name ?? '';
@@ -370,9 +464,9 @@ function header() {
   // An agent speaks only while it works, so a quiet one is still connected. It is also the same in every folder.
   const { agent, at } = S.data?.activity ?? {};
   const known = agent || S.agents.join(', ');
-  const state = at ? working() ? known || t('Agent') : `${known || t('Agent')}, ${ago(Date.now() - skew - at)}` : known || t('Connect an agent');
-  $('agent').dataset.tip = working() ? t('The agent is working') : at ? t('The agent waits for your request. The time shows its last step.') : known ? t('The agent has not worked with this character yet') : t('Shows how to connect one');
-  fill($('agent'), h('span', { cls: `dot${working() ? ' live' : known ? ' idle' : ''}` }), state);
+  const state = at ? busy() ? known || t('Agent') : `${known || t('Agent')}, ${ago(Date.now() - skew - at)}` : known || t('Connect an agent');
+  $('agent').dataset.tip = busy() ? t('The agent is working') : at ? t('The agent waits for your request. The time shows its last step.') : known ? t('The agent has not worked with this character yet') : t('Shows how to connect one');
+  fill($('agent'), h('span', { cls: `dot${busy() ? ' live' : known ? ' idle' : ''}` }), state);
 }
 
 function toolbar() {
@@ -387,10 +481,10 @@ function toolbar() {
   const own = c?.own;
   const viewing = S.version !== null && S.version !== c?.current;
   const bring = async () => {
-    const back = S.version;
-    await ask('restore', { id: S.id, version: back });
+    const number = S.version;
+    await ask('restore', { id: S.id, version: number });
     S.version = null;
-    toast(t('v{n} is back. The state before it is kept too.', { n: back }));
+    toast(t('v{n} is back. The state before it is kept too.', { n: number }));
     await show();
   };
   fill($('toolbar'),
@@ -402,7 +496,7 @@ function toolbar() {
       flatly ? face('main', 'parts', t('Made of parts'), t('A flat character with every part moving')) : face('main', 'cube', '3D', t('The model with its skeleton')),
       face('sprites', 'sprites', t('Sprites'), t('Frames for a 2D game, as they will look in it'))),
     h('span', { cls: 'grow' }),
-    main && many > 0 && tool('variants', count(many, 'variant|variants'), t('Compare them and choose another one'), async () => { if (S.grid) S.grid = false; else await openGrid(); render(); }, { on: S.grid, more: h('span', { cls: 'num' }, many) }),
+    main && many > 0 && tool('variants', count(many, 'variant|variants'), t('Compare them and choose another one'), async () => { if (S.reading) return; if (S.grid) S.grid = false; else await openGrid(); render(); }, { on: S.grid, more: h('span', { cls: 'num' }, many) }),
     main && S.beforeVersion && !S.grid && tool('compare', t('Compare with v{n}', { n: S.beforeVersion }), t('The old version in blue over the new one'), async () => { S.compare = !S.compare; await compareWith(); render(); }, { on: S.compare }),
     own ? null : viewing
       ? tool('undo', t('Bring back v{n}', { n: S.version }), t('The present state is kept too'), bring, { cls: 'b p wide' })
@@ -414,17 +508,17 @@ function toolbar() {
 /** Icon, words, colour and explanation of a clip's state. */
 function status(c) {
   if (c.error) return ['bad', t('The file cannot be read'), 'warn', c.error];
-  if (working() && S.data.activity.clip === c.id) return ['agent', S.data.hold ? t('The agent is stopping') : t('The agent is working'), ''];
-  const failed = c.checks.filter((k) => !k.passed);
-  if (failed.length) return ['bad', t('Failed: {n}', { n: failed.length }), 'warn', failed.map((k) => CHECKS[k.kind][0]).join(', ')];
+  if (busy() && S.data.activity.clip === c.id) return ['agent', S.data.hold ? t('The agent is stopping') : t('The agent is working'), ''];
+  const bad = c.checks.filter((k) => !k.passed);
+  if (bad.length) return ['bad', t('Failed: {n}', { n: bad.length }), 'warn', bad.map((k) => CHECKS[k.kind][0]).join(', ')];
   if (c.accepted !== null && c.accepted === c.current) return ['ok', t('Accepted'), 'good'];
   const marks = openMarks(c.id).length;
   return marks ? ['mark', count(marks, 'mark|marks'), 'warn', t('The agent has not fixed it yet')] : ['wait', t('Waits for you'), 'm', t('Look at it, then accept it or mark what to change')];
 }
 
 function clips() {
-  const wanted_ = S.query.trim().toLowerCase();
-  const found = (c) => c.name.toLowerCase().includes(wanted_);
+  const sought = S.query.trim().toLowerCase();
+  const found = (c) => c.name.toLowerCase().includes(sought);
   const list = S.data.clips.filter(found);
   const own = S.data.own.filter(found);
   fill($('clips'),
@@ -446,21 +540,21 @@ function grid() {
   const v = item().variants;
   const rows = Math.ceil(v.items.length / COLUMNS);
   Object.assign($('grid').style, { gridTemplateColumns: `repeat(${COLUMNS}, 1fr)`, gridTemplateRows: `repeat(${rows}, 1fr)` });
-  fill($('grid'), v.items.map((one, i) => h('button', { type: 'button', 'aria-pressed': S.picked === i, onclick: () => { S.picked = i; S.rejecting = false; render(); } },
+  fill($('grid'), v.items.map((one, i) => h('button', { type: 'button', 'aria-pressed': S.picked === i, disabled: !S.cells[i], onclick: () => { S.picked = i; S.rejecting = false; render(); } },
     h('b', {}, t('Variant {n}', { n: i + 1 })),
-    one.rejected ? h('span', { cls: 'tag warn' }, one.rejected) : null)));
+    !S.cells[i] ? h('span', { cls: 'tag warn' }, t('Cannot be read')) : one.rejected ? h('span', { cls: 'tag warn' }, one.rejected) : null)));
 }
 
 function bar() {
   const rows = [];
   const { activity, hold } = S.data;
-  if (S.compare && S.before && !S.grid) rows.push(h('div', { style: { color: 'var(--ghost)', paddingRight: '12px' } }, t('v{n} in blue', { n: S.beforeVersion })));
+  if (S.compare && S.before && !S.grid && S.mode === 'main') rows.push(h('div', { style: { color: 'var(--ghost)', paddingRight: '12px' } }, t('v{n} in blue', { n: S.beforeVersion })));
   if (S.error) rows.push(h('div', { cls: 'live warn' }, h('span', { cls: 'grow' }, S.error)));
-  if ((working() || hold) && activity.clip && !S.grid) {
+  if ((busy() || hold) && activity.clip && !S.grid) {
     const doing = { look: t('is looking'), vary: t('is trying variants'), varied: t('is showing variants'), close_mark: t('fixed a mark') }[activity.tool] ?? t('is working');
     const text = `${activity.agent || t('Agent')} ${doing}: ${t('“{name}”', { name: title(activity.clip) })}, ${ago(Date.now() - skew - activity.at)}${activity.note ? `. ${activity.note}` : ''}`;
     rows.push(h('div', { cls: 'live' },
-      h('span', { cls: `dot${working() && !hold ? ' live' : ''}` }), h('span', { cls: 'grow' }, hold ? t('The agent will stop after this step. {text}', { text }) : text),
+      h('span', { cls: `dot${busy() && !hold ? ' live' : ''}` }), h('span', { cls: 'grow' }, hold ? t('The agent will stop after this step. {text}', { text }) : text),
       tool('follow', t('Follow'), t('Show every step of the agent'), () => { S.follow = !S.follow; bar(); }, { on: S.follow }),
       hold ? tool('resume', t('Continue'), t('The agent goes on from here'), () => ask('hold', { on: false })) : tool('stop', t('Stop'), t('After the present step'), () => ask('hold', { on: true }))));
   }
@@ -477,7 +571,7 @@ function controls() {
       tool('next', t('Next frame'), t('Right arrow'), () => seek(frame() + 1)),
       h('span', { cls: 'grow' }),
       h('button', { type: 'button', cls: 'i', 'aria-label': t('Speed'), 'data-tip': t('Normal, half or a quarter'), onclick: () => { S.speed = speeds[(speeds.indexOf(S.speed) + 1) % 3]; controls(); } }, `${S.speed.toLocaleString(lang)}×`)),
-    h('div', { cls: 'pose' }, !S.playing && phase
+    h('div', { cls: 'pose' }, S.drawing ? working(t('Drawing poses…')) : !S.playing && phase
       ? [h('span', { cls: 'grow' }, `${phase}, ${frame()}`), tool('mark', t('Mark this pose'), t('Write what to change in it'), () => openNote(null, 24, $('view').clientHeight))]
       : t('Poses')),
     (S.clip?.rows ?? []).map((r) => h('div', { cls: 'name' }, partName(r.name))));
@@ -487,7 +581,7 @@ function controls() {
 
 function poses() {
   if (!S.clip) return fill($('poses'));
-  drawPoses({ clip: S.clip, pictures: S.pictures, marked: new Set(openMarks(S.id).map((m) => m.frame)), now: S.playing ? null : frame(), go: seek });
+  drawPoses({ clip: S.clip, pictures: S.pictures, drawing: S.drawing, marked: new Set(openMarks(S.id).map((m) => m.frame)), now: S.playing ? null : frame(), go: seek });
 }
 
 function side() {
@@ -500,7 +594,7 @@ function side() {
     return fill($('side'), h('h2', {}, t('The first clip')), h('p', {}, t('Tell your agent: “{phrase}”', { phrase })), h('button', { type: 'button', cls: 'b', onclick: () => copy(phrase) }, t('Copy')));
   }
   if (S.mode === 'sprites') {
-    return fill($('side'), sprites.side({ settings: S.data.sprites.error ? {} : S.data.sprites, made: S.made, error: S.spriteError, flat: S.data.flat, change: changeSprites, save: saveSprites }));
+    return fill($('side'), sprites.side({ settings: S.data.sprites.error ? {} : S.data.sprites, made: S.made, busy: S.baking, error: S.spriteError, flat: S.data.flat, change: changeSprites, save: saveSprites }));
   }
   if (c.own) {
     const phrase = t(`Look at the model's own animation “{name}” (clip = "{id}") and make a clip of your own after it.`, { name: c.name, id: c.id });
@@ -575,10 +669,10 @@ function agentSide(c) {
 
 /** Parts from the front to the back, as layers in a drawing program. */
 function partsSide() {
-  const show = (name) => { if (!flat.hidden.delete(name)) flat.hidden.add(name); dirty = true; };
+  const toggle = (name) => { if (!flat.hidden.delete(name)) flat.hidden.add(name); dirty = true; };
   const choose = (name) => { flat.chosen = flat.chosen === name ? null : name; side(); dirty = true; };
   return flat.model.parts.map(({ name }, i) => h('div', { cls: `r ${flat.chosen === name ? 'lit' : ''}` },
-    h('input', { type: 'checkbox', id: `part-${i}`, 'aria-label': t('Show: {name}', { name: partName(name) }), checked: !flat.hidden.has(name), onchange: () => show(name) }),
+    h('input', { type: 'checkbox', id: `part-${i}`, 'aria-label': t('Show: {name}', { name: partName(name) }), checked: !flat.hidden.has(name), onchange: () => toggle(name) }),
     h('button', { type: 'button', cls: 'grow', style: { textAlign: 'left', padding: '6px 0' }, 'aria-pressed': flat.chosen === name, onclick: () => choose(name) }, partName(name))));
 }
 
@@ -597,13 +691,18 @@ function variantSide(c) {
       one.values.map(([name, value]) => h('div', { cls: 'check' }, h('span', { cls: 'm grow' }, name), h('span', { cls: 'num' }, value.toLocaleString(lang, { maximumFractionDigits: 2 })))),
       h('div', { cls: 'buttons' },
         tool('ok', t('Take this one'), t('It becomes the new version of the clip'), async () => { const n = await ask('use_variant', { id: c.id, index: S.picked }); Object.assign(S, { grid: false, version: null, side: 'over' }); toast(t('The variant is now v{n}.', { n })); await show(); }, { cls: 'b p wide grow' }),
-        tool('close', t('Turn down'), t('Say why, and the agent will remember'), () => { S.rejecting = !S.rejecting; side(); }, { cls: 'b wide', on: S.rejecting })),
+        tool('close', t('Turn down'), t('Say why, and the agent will remember'), () => {
+          S.rejecting = !S.rejecting;
+          side();
+          // In a low window the reasons would open under the edge of the panel.
+          $('why')?.form.scrollIntoView({ block: 'nearest' });
+        }, { cls: 'b wide', on: S.rejecting })),
       S.rejecting && [h('label', { for: 'why', style: { display: 'block', margin: '10px 0 6px' } }, t('What is wrong?')),
-        h('div', { cls: 'buttons' }, [t('Too sudden'), t('Lifeless'), t('Unnatural pose')].map((t) => h('button', { type: 'button', cls: 'o', onclick: why(t) }, t))),
+        h('div', { cls: 'buttons' }, [t('Too sudden'), t('Lifeless'), t('Unnatural pose')].map((reason) => h('button', { type: 'button', cls: 'o', onclick: why(reason) }, reason))),
         h('form', { cls: 'buttons', onsubmit: (e) => { e.preventDefault(); why($('why').value)(); } }, h('input', { id: 'why', cls: 'f', placeholder: t('Or in your own words') }), h('button', { cls: 'b w wide', 'aria-label': t('Turn down'), 'data-tip': '' }, icon('ok')))]);
   }
   parts.push(h('div', { cls: 'head' }, h('h2', {}, t('Your taste')), sign('info', t('Your taste'), 'm', t('The agent reads this before new work'))),
-    S.data.taste.map((t) => h('div', { cls: 'r' }, t.liked ? sign('ok', t('You like it'), 'good') : sign('close', t('You do not like it'), 'warn'), h('span', { cls: 'grow' }, t.text), tool('close', t('Forget'), '', () => ask('remove_taste', { taste: t })))),
+    S.data.taste.map((taste) => h('div', { cls: 'r' }, taste.liked ? sign('ok', t('You like it'), 'good') : sign('close', t('You do not like it'), 'warn'), h('span', { cls: 'grow' }, taste.text), tool('close', t('Forget'), '', () => ask('remove_taste', { taste })))),
     h('form', { cls: 'buttons', onsubmit: async (e) => { e.preventDefault(); const text = $('like').value.trim(); $('like').value = ''; if (text) await ask('add_taste', { taste: { liked: true, text } }); } },
       h('input', { id: 'like', cls: 'f', placeholder: t('What do you like in motion?') })));
   return parts;
@@ -618,7 +717,7 @@ function tests() {
   const cell = (c, kind) => {
     const check = c.checks?.find((k) => k.kind === kind);
     if (!check) return h('td', { cls: 'm' }, '');
-    return h('td', {}, h('button', { type: 'button', cls: `num ${check.passed ? 'yes' : 'no'}`, 'aria-label': `${CHECKS[kind][0]}: ${measured(check)}`, 'data-tip': t('Should be {wanted}', { wanted: wanted(check) }), onclick: async () => { select(c.id); S.side = 'over'; seek(check.from); } }, measured(check, true)));
+    return h('td', {}, h('button', { type: 'button', cls: `num ${check.passed ? 'yes' : 'no'}`, 'aria-label': `${CHECKS[kind][0]}: ${measured(check)}`, 'data-tip': t('Should be {wanted}', { wanted: wanted(check) }), onclick: async () => { S.side = 'over'; await select(c.id); seek(check.from); } }, measured(check, true)));
   };
   fill($('tests'),
     h('p', { cls: bad.length ? 'warn' : 'good', role: 'status' }, bad.length ? t('{n} of {all} passed. To fix: {names}.', { n: passed, all: all.length, names: bad.map((c) => c.name).join(', ') }) : t('All {n} passed.', { n: all.length })),
@@ -631,7 +730,7 @@ function tests() {
 
 /** The list of characters, with pictures of those that this window has not opened yet. */
 async function readRecent() {
-  const list = await invoke('recent_characters').catch(() => []);
+  const list = await invoke('recent_characters').catch((error) => { failed(error, t('The list of characters could not be read')); return S.recent; });
   const same = JSON.stringify(list) === S.recentText;
   Object.assign(S, { recent: list, recentText: JSON.stringify(list) });
   return !same;
@@ -644,13 +743,13 @@ async function paintRecent() {
   try {
     for (;;) {
       const news = S.recent[0]?.news && S.recent[0];
-      const wanted = [
+      const next = [
         ...(news ? [{ root: news.root, clip: news.news.clip, size: 480, at: news.news.at }] : []),
         ...S.recent.filter((r) => !r.picture).slice(0, 5).map((r) => ({ root: r.root, clip: null, size: 80, at: 0 })),
       ].find((one) => !portraits.has(paintKey(one)));
-      if (!wanted || !S.home) return;
-      // One that cannot be drawn is not tried again.
-      portraits.set(paintKey(wanted), await invoke('portrait', { root: wanted.root, clip: wanted.clip, size: wanted.size }).catch(() => ''));
+      if (!next || !S.home) return;
+      // One that cannot be drawn is not tried again. Its place stays empty.
+      portraits.set(paintKey(next), await invoke('portrait', { root: next.root, clip: next.clip, size: next.size }).catch((error) => { failed(error); return ''; }));
       if (S.home) first();
     }
   } finally {
@@ -671,18 +770,20 @@ async function goHome() {
 }
 
 /**
- * Runs a command that opens a character, on `clip` if one is given. It answers false when the person changed
- * their mind, and a number when the folder holds that many characters.
+ * Runs a command that opens a character, on `clip` if one is given. It answers false when that failed; the
+ * person has been told why by then.
  */
 async function openWith(command, input, clip = null) {
+  let switched = false;
   try {
     const got = await invoke(command, input);
-    if (got === false) return;
+    if (got === false) return true; // the person changed their mind
     if (typeof got === 'number') {
       await goHome();
       toast(t('There are several characters in this folder: {n}. Choose one on the left.', { n: got }));
-      return;
+      return true;
     }
+    switched = true;
     Object.assign(S, { home: false, tab: 'clip', mode: 'main' });
     await refresh();
     opening(null);
@@ -690,17 +791,21 @@ async function openWith(command, input, clip = null) {
       select(clip);
       play(!calm.matches);
     }
-    invoke('showing').catch(console.error);
+    invoke('showing').catch(failed);
+    return true;
   } catch (error) {
+    failed(error);
     const [, empty] = String(error).match(/^no character in (.*)$/s) ?? [];
-    toast(empty ? t('There is no character in {folder}. Choose the folder with the file character.toml, or one above it. To start from a model, drop it here.', { folder: empty }) : String(error), true);
-    throw error;
+    // Half of a character is worse than the launch screen.
+    if (switched) await goHome();
+    if (!error?.shown && !(error instanceof Error)) toast(empty ? t('There is no character in {folder}. Choose the folder with the file character.toml, or one above it. To start from a model, drop it here.', { folder: empty }) : String(error), true);
+    return false;
   } finally {
     opening(null);
   }
 }
 
-/** An agent, or a folder dropped on the app's icon, wants something on the screen. */
+/** An agent, or a folder dropped on the app's icon, wants something on the screen. False when nothing is there. */
 async function takeAsked() {
   const asked = await invoke('asked');
   if (!asked) return false;
@@ -710,8 +815,7 @@ async function takeAsked() {
     toast(t('“{name}” is ready to be seen. Finish here, then choose it on the launch screen.', { name: asked.root.split(/[\\/]/).at(-1) }));
     return true;
   }
-  await openWith('open_folder', { root: asked.root }, asked.clip);
-  return true;
+  return openWith('open_folder', { root: asked.root }, asked.clip);
 }
 
 let wait;
@@ -726,14 +830,14 @@ function opening(name) {
 
 function first() {
   const place = h('div', { cls: 'agents' });
-  agentPanel(place).catch((error) => toast(String(error.text ?? error), true));
+  agentPanel(place).catch((error) => failed(error, t('The agents could not be listed')));
   const logo = h('div', { cls: 'logo' }, 'Animwright');
   const some = S.recent.length > 0;
   // What an agent made since the person last saw that character comes before everything else.
   const news = S.recent[0]?.news ? S.recent[0] : null;
   const clip = news?.news.clip?.replace(/^clips\/|\.toml$/g, '');
   const large = news && portraits.get(paintKey({ root: news.root, size: 480, at: news.news.at }));
-  const see = (r) => openWith('open_folder', { root: r.root }, r.news?.clip).catch(() => {});
+  const see = (r) => openWith('open_folder', { root: r.root }, r.news?.clip);
   fill($('first'),
     some && h('aside', { cls: 'recent', 'aria-label': t('Your characters') }, logo, h('h2', {}, t('Your characters')), S.recent.map((r) => {
       const picture = r.picture || portraits.get(paintKey({ root: r.root, size: 80, at: 0 }));
@@ -748,17 +852,17 @@ function first() {
       h('div', { cls: 'ways' },
         news && h('button', { type: 'button', cls: 'drop', 'data-tip': news.root, onclick: () => see(news) }, icon('play'), t('Watch')),
         h('button', { type: 'button', cls: news ? '' : 'drop', onclick: () => addModel() }, !news && icon('cube'), h('span', {}, news ? t('Add a model') : t('Drop a model here'), !news && h('small', {}, t('GLB, VRM or FBX')))),
-        !news && h('button', { type: 'button', 'data-tip': t('A ready example with six clips'), onclick: () => openWith('take_knight').catch(() => {}) }, t('Take the knight')),
-        h('button', { type: 'button', 'data-tip': t('A folder with a character, or a project with several'), onclick: () => openWith('choose_folder').catch(() => {}) }, t('Open a folder'))),
+        !news && h('button', { type: 'button', 'data-tip': t('A ready example with six clips'), onclick: () => openWith('take_knight') }, t('Take the knight')),
+        h('button', { type: 'button', 'data-tip': t('A folder with a character, or a project with several'), onclick: () => openWith('choose_folder') }, t('Open a folder'))),
       h('h2', {}, t('Your agent')), place)),
-    h('div', { cls: 'corner' }, update, h('button', { type: 'button', cls: 'i language', 'aria-label': other, onclick: () => change(null) }, other)));
+    h('div', { cls: 'corner' }, update, h('button', { type: 'button', cls: 'i language', 'aria-label': other, onclick: switchLanguage }, other)));
 }
 
 /** A model or a folder of a character, dropped anywhere on the window. */
 async function dropped(path) {
   if (S.tab === 'model') return;
   if (/\.(glb|vrm|fbx)$/i.test(path)) await addModel(false, path);
-  else await openWith('open_folder', { root: path.replace(/[\\/]character\.toml$/, '') }).catch(() => {});
+  else await openWith('open_folder', { root: path.replace(/[\\/]character\.toml$/, '') });
 }
 
 const agentPanel = (place) => agents.panel(place, {
@@ -767,8 +871,7 @@ const agentPanel = (place) => agents.panel(place, {
 
 async function dialog() {
   const { agent, at } = S.data?.activity ?? {};
-  const place = h('div', { cls: 'agents' });
-  await agentPanel(place);
+  const place = h('div', { cls: 'agents' }, working(t('Looking for agents…')));
   fill($('dialog'), h('section', { role: 'dialog', 'aria-label': t('Agents'), 'aria-modal': true },
     h('h1', { style: { fontSize: '18px' } }, t('Agents')),
     at > 0 && h('p', { cls: 'm' }, t('{agent}: last step {ago}', { agent: agent || t('Agent'), ago: ago(Date.now() - skew - at) })),
@@ -776,6 +879,11 @@ async function dialog() {
     h('div', { cls: 'buttons', style: { justifyContent: 'flex-end', marginTop: '16px' } }, h('button', { type: 'button', cls: 'b', id: 'dialog-close', onclick: () => { $('dialog').hidden = true; } }, t('Done')))));
   $('dialog').hidden = false;
   $('dialog-close').focus();
+  // The window of agents is there at once, and the list comes when the computer has been looked at.
+  await agentPanel(place).catch((error) => {
+    fill(place);
+    failed(error, t('The agents could not be listed'));
+  });
 }
 
 function footer() {
@@ -833,6 +941,36 @@ function keys(event) {
   event.preventDefault();
 }
 
+/** Where the person is, to come back to after the page is loaded again. */
+function here() {
+  // The list goes along, so that the launch screen is there at once, before the program answers.
+  if (S.home || !S.data) return { home: true, recent: S.recent };
+  const places = ['id', 'version', 'side', 'tab', 'mode', 'compare', 'grid', 'picked', 'time', 'speed', 'follow', 'query', 'playing'];
+  return { ...Object.fromEntries(places.map((key) => [key, S[key]])), layers: stage.layers };
+}
+
+async function back(place) {
+  const { layers, ...state } = place;
+  const model = state.tab === 'model';
+  // The variants are read again, so they are not on the screen yet.
+  Object.assign(S, state, { grid: false, tab: model ? 'clip' : state.tab });
+  Object.assign(solid.layers, layers);
+  Object.assign(flat.layers, layers);
+  await refresh();
+  if (place.grid && item()?.variants) {
+    await openGrid();
+    S.picked = place.picked;
+    render();
+  }
+  if (model) await editCharacter();
+}
+
+function switchLanguage() {
+  // What was chosen for a model that is not saved yet would be lost.
+  if (S.tab === 'model' && character.unsaved()) return toast(t('Save or cancel the character first, then change the language.'), true);
+  change(here());
+}
+
 async function begin() {
   const changed = () => { dirty = true; };
   solid = new Stage($('stage'), $('over'), changed);
@@ -851,7 +989,7 @@ async function begin() {
   $('note-text').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) addMark(e); });
   $('note-cancel').addEventListener('click', closeNote);
   $('scrub').addEventListener('input', (e) => seek(+e.target.value));
-  $('open').addEventListener('click', () => openWith('choose_folder').catch(() => {}));
+  $('open').addEventListener('click', () => openWith('choose_folder'));
   $('home').addEventListener('click', goHome);
   $('add').addEventListener('click', () => addModel());
   $('agent').addEventListener('click', dialog);
@@ -870,11 +1008,8 @@ async function begin() {
   page();
   $('language').textContent = lang === 'uk' ? 'EN' : 'UA';
   $('language').dataset.tip = other;
-  $('language').addEventListener('click', () => {
-    const { id, version, side } = S;
-    change(S.data && !S.home && { id, version, side, tab: S.tab === 'model' ? 'clip' : S.tab });
-  });
-  agents.connected().then((names) => { S.agents = names; header(); }).catch(console.error);
+  $('language').addEventListener('click', switchLanguage);
+  agents.connected().then((names) => { S.agents = names; header(); }, (error) => failed(error, t('The agents could not be listed')));
   watch(update, (text) => toast(text, true));
   document.addEventListener('keydown', keys);
   new ResizeObserver(() => { poses(); dirty = true; }).observe($('view'));
@@ -885,21 +1020,24 @@ async function begin() {
   await listen('tauri://drag-leave', over(false));
   await listen('tauri://drag-drop', ({ payload }) => { over(false)(); if (payload.paths[0]) dropped(payload.paths[0]); });
   await listen('opening', ({ payload }) => opening(payload));
-  await listen('asked', () => takeAsked().catch(console.error));
-  await listen('changed', () => refresh().catch(() => {}));
+  await listen('asked', () => takeAsked().catch((error) => failed(error, t('The asked character could not be shown'))));
+  await listen('changed', () => refresh().catch(failed));
   requestAnimationFrame(tick);
-  // After a change of language the same character stays open, on the same clip.
+  // After a change of language the person is where they were.
   const place = JSON.parse(sessionStorage.getItem('again'));
   sessionStorage.removeItem('again');
-  const again = place && await invoke('overview').then(() => true, () => false);
-  if (again) Object.assign(S, place);
-  if (again || await invoke('started')) {
-    S.playing = !calm.matches;
-    await refresh();
-  } else {
-    S.playing = !calm.matches;
-    if (!await takeAsked().catch(() => false)) await goHome();
-  }
+  const open = await invoke('started');
+  S.playing = !calm.matches;
+  if (place?.home) {
+    Object.assign(S, { home: true, recent: place.recent });
+    render();
+    // The character that was open stays open behind the launch screen.
+    if (open) await refresh();
+    await goHome();
+  } else if (open) {
+    if (place) await back(place);
+    else await refresh();
+  } else if (!await takeAsked()) await goHome();
   setInterval(async () => {
     // An agent may finish something while the person looks at the launch screen.
     if (!S.home || document.hidden || !await readRecent() || !S.home) return;
@@ -908,4 +1046,4 @@ async function begin() {
   }, 3_000);
 }
 
-begin().catch((error) => { console.error(error); toast(String(error), true); });
+begin().catch((error) => failed(error, t('The window could not start')));

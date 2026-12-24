@@ -4,6 +4,8 @@ The commands below are written for a copy of this repository. With `animwright` 
 
 `animwright guide` prints the full guide, the one that agents read.
 
+Wherever a command or a tool asks for `character.toml`, the folder that holds it does as well.
+
 ## Check, look, vary
 
 ```
@@ -129,10 +131,10 @@ The button writes only what belongs to Animwright and leaves the rest of the age
 
 Without the window, install the command with `cargo install --path crates/cli` and run `animwright connect`, or `animwright connect codex` for only one. `animwright disconnect codex` undoes it. For any other agent, the server is started with `animwright mcp`; give it the full path of the program.
 
-The agent gets seventeen tools: `guide`, `rig`, `joints`, `bind`, `look`, `check`, `vary`, `sprites`, `align`, `cut`, `feedback`, `close_mark`, `unreal`, `unreal_sprites`, `export`, `export_sprites` and `imported`. `joints`, `bind`, `look`, `vary`, `sprites` and `align` return pictures in the answer. `skills/animwright` holds the same guide as a skill, with details in `references`; `animwright guide` and `animwright guide <topic>` print them.
+The agent gets these tools: `guide`, `rig`, `joints`, `bind`, `look`, `show`, `check`, `vary`, `sprites`, `align`, `cut`, `feedback`, `close_mark`, `unreal`, `unreal_sprites`, `export`, `export_sprites` and `imported`. `joints`, `bind`, `look`, `vary`, `sprites` and `align` return pictures in the answer, and `show` opens the window on a character for the person. `skills/animwright` holds the same guide as a skill, with details in `references`; `animwright guide` and `animwright guide <topic>` print them.
 
 ## Clip format
 
 The body, the fingers and the face are posed. Capes, skirts and hair are not: `[[cloth]]` in `character.toml` names them, the engine simulates them against the body, and the export bakes the result into bones. The face is exported as animated blend shapes.
 
-A clip is a TOML file: named poses, and keys that place them in time. A key can change some channels of its pose under `[key.set]`. Directions are `[left, forward, up]`, turns are `[pitch forward, yaw left, roll left]` in degrees. `animwright guide` explains every channel. `[require]` holds what must stay true after every edit, such as `hit_frame`.
+A clip is a TOML file: named poses, and keys that place them in time, at most 7200 `frames` and 240 `fps`. A key can change some channels of its pose under `[key.set]`. Directions are `[left, forward, up]`, turns are `[pitch forward, yaw left, roll left]` in degrees. `animwright guide` explains every channel. `[require]` holds what must stay true after every edit, such as `hit_frame`.

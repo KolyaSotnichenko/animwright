@@ -7,7 +7,7 @@ use animwright_agents::{Computer, Kind};
 use animwright_autorig::Sight;
 use animwright_core::{Clip, Rig, solve};
 use animwright_engines::Engine;
-use animwright_project::{CHARACTER, Project, shelf};
+use animwright_project::{CHARACTER, Project, character_file, shelf};
 use animwright_unreal::Options;
 use animwright_view::{View, Zoom};
 use anyhow::{Context, Result, bail};
@@ -61,6 +61,7 @@ Add --json to `check` for machine-readable output, with every measured value.
 `vary` writes sheet.png with one row per variant, and each variant as a clip.
 `unreal` and `export` take every accepted clip if none is named. --drafts also takes clips that are not accepted,
 --no-root-motion keeps the travel of the body in the hips.
+Wherever <character.toml> is asked for, the folder that holds it does as well.
 `check` exits with 1 when any clip has a problem, 2 when a file cannot be used.";
 
 /// Every word that starts a command. Anything else that the window's program is given is a folder to open.
@@ -163,7 +164,19 @@ fn run(mut args: Vec<String>) -> Result<bool> {
     if let Some(flag) = args.iter().find(|a| a.starts_with("--") && *a != "--help") {
         bail!("unknown option {flag}. `animwright help` lists them");
     }
-    let paths: Vec<PathBuf> = args.iter().skip(1).map(PathBuf::from).collect();
+    let mut paths: Vec<PathBuf> = args.iter().skip(1).map(PathBuf::from).collect();
+    // A folder with a character.toml may be named instead of the file.
+    let characters: &[usize] = match args.first().map(String::as_str) {
+        Some("rig" | "check" | "look" | "show" | "vary" | "unreal" | "sprites" | "cut" | "solve") => &[0],
+        Some("export") => &[1],
+        Some("carry") => &[0, 1],
+        _ => &[],
+    };
+    for &at in characters {
+        if let Some(path) = paths.get_mut(at) {
+            *path = character_file(path);
+        }
+    }
     match (args.first().map(String::as_str), paths.as_slice()) {
         (None | Some("help" | "--help" | "-h"), _) => println!("{HELP}"),
         (Some("guide"), []) => println!("{}", work::guide(None)?),

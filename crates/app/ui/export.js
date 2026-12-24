@@ -1,6 +1,7 @@
 // Taking the clips to a game engine: which engine, which clips, which folder.
 import { $, fill, h, icon, sign, tool } from './dom.js';
 import { count, t } from './language.js';
+import { failed } from './errors.js';
 
 const { invoke } = window.__TAURI__.core;
 
@@ -17,14 +18,22 @@ const REFUSALS = [
   ['not inside a Unity project', t('This folder is not in a Unity project. Choose the project, or a folder in its Assets.')],
   ['nothing to export', t('There is nothing to export. Accept a clip first, or take the others too.')],
 ];
-const explain = (error) => REFUSALS.find(([part]) => String(error).includes(part))?.[1] ?? String(error);
+const explain = (error) => {
+  failed(error);
+  return REFUSALS.find(([part]) => String(error).includes(part))?.[1] ?? String(error);
+};
 
 let E = null; // what the person chose for the open character
 let data = null;
 
 function choices({ root, flat }) {
   const start = { engine: 'unreal', folders: {}, travel: true, drafts: false, sprites: false };
-  try { Object.assign(start, JSON.parse(localStorage.getItem(`export:${root}`))); } catch { /* the first time */ }
+  try {
+    Object.assign(start, JSON.parse(localStorage.getItem(`export:${root}`)));
+  } catch (error) {
+    // What was kept is damaged, so the choices are the usual ones again.
+    console.error(error);
+  }
   // A character of parts has no model to give.
   return { ...start, sprites: start.sprites || flat };
 }
@@ -42,13 +51,18 @@ function change(what) {
 const goes = (c) => !c.error && (c.accepted !== null || E.drafts);
 
 async function pick() {
-  const folder = await invoke('export_place', { engine: E.engine, sprites: E.sprites });
-  if (folder) change({ folders: { ...E.folders, [place()]: folder } });
+  try {
+    const folder = await invoke('export_place', { engine: E.engine, sprites: E.sprites });
+    if (folder) change({ folders: { ...E.folders, [place()]: folder } });
+  } catch (error) {
+    E.error = explain(error);
+    screen(data);
+  }
 }
 
 async function send() {
   const mine = E;
-  Object.assign(mine, { busy: true, done: null, found: null, error: '' });
+  Object.assign(mine, { busy: true, done: null, found: null, unread: false, error: '' });
   screen(data);
   try {
     mine.done = await invoke('export_clips', { engine: mine.engine, sprites: mine.sprites, folder: mine.folders[place()] ?? null, travel: mine.travel, drafts: mine.drafts });
@@ -66,8 +80,13 @@ const reports = () => E.engine !== 'glb' && !(E.sprites && ENGINES[E.engine].sil
 export async function look() {
   const mine = E;
   const folder = mine?.done?.folder;
-  if (!folder || mine.found?.[0] || !reports()) return;
-  const found = await invoke('export_result', { folder }).catch(() => null);
+  if (!folder || mine.found?.[0] || mine.unread || !reports()) return;
+  const found = await invoke('export_result', { folder }).catch((error) => {
+    // Asked every few seconds, so it is told once and not asked again.
+    mine.unread = true;
+    failed(error, t('The answer of the engine could not be read'));
+    return null;
+  });
   if (mine !== E || mine.done?.folder !== folder || !found || String(found) === String(mine.found)) return;
   mine.found = found;
   screen(data);

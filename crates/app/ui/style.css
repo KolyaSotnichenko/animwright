@@ -67,6 +67,13 @@ input[type=checkbox] { accent-color: var(--main); }
 .o { border: 1px solid var(--edge); min-height: 28px; padding: 0 10px; }
 .r { display: flex; align-items: center; gap: 10px; min-height: 32px; border-bottom: 1px solid var(--line); }
 .grow { flex: 1; min-width: 0; }
+/* Something is being made: a turning mark and what it is. Quick work ends before it shows. */
+.working { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--soft); animation: appear .2s .15s both; }
+.working::before { content: ""; flex: none; width: 12px; height: 12px; border-radius: 50%; border: 1.5px solid var(--edge); border-top-color: var(--ink); animation: turn .8s linear infinite; }
+@keyframes appear { from { opacity: 0; } }
+@keyframes turn { to { rotate: 1turn; } }
+@keyframes breathe { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .working::before { animation: none; } }
 .num { font-variant-numeric: tabular-nums; }
 .buttons { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .segments { display: flex; background: var(--well); border-radius: 7px; padding: 2px; margin-bottom: 12px; }
@@ -156,6 +163,10 @@ aside { flex: none; background: var(--panel); overflow-y: auto; }
 #track:has(#scrub:focus-visible) { outline: 2px solid var(--ink); outline-offset: -2px; }
 #poses button { position: absolute; top: 41px; height: 56px; padding: 37px 5px 0; overflow: hidden; text-align: left; font-size: 12px; line-height: 16px; border: 1px solid transparent; background: var(--card); border-radius: 0 6px 6px 0; }
 #poses .picture { position: absolute; left: 0; top: 0; width: 38px; height: 38px; background-repeat: no-repeat; }
+#poses .picture.drawing { inset: 6px auto auto 6px; width: 26px; height: 26px; border-radius: 3px; background: var(--thumb); animation: breathe 1.2s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { #poses .picture.drawing { animation: none; } }
+#side .working { margin: 12px 0 8px; }
+#working { position: absolute; inset: 46px 0 0; display: grid; place-items: center; pointer-events: none; }
 #poses b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #poses button.now { border: 2px solid var(--ink); }
 #poses button.marked { border: 2px solid var(--hot); }
@@ -173,8 +184,10 @@ aside { flex: none; background: var(--panel); overflow-y: auto; }
 #tests .no { background: var(--hot-dim); color: var(--hot); }
 
 #model { flex: 1; min-height: 0; display: flex; gap: 1px; }
-#model main { flex: 1; min-width: 0; display: grid; place-items: center; background: radial-gradient(60% 70% at 50% 46%, var(--stage-a), var(--stage-c)); }
+#model main { position: relative; flex: 1; min-width: 0; display: grid; place-items: center; background: radial-gradient(60% 70% at 50% 46%, var(--stage-a), var(--stage-c)); }
 #model main.busy img { opacity: .5; }
+#model main.busy:has(img) .working { position: absolute; }
+#model aside .buttons.end:only-child { margin-top: auto; }
 #model img { max-width: 100%; max-height: 100%; }
 #model .figures { display: flex; gap: 8px; width: 100%; height: 100%; padding: 12px; align-items: center; justify-content: center; }
 #model .figures > * { flex: 0 1 auto; min-width: 0; border-radius: 4px; }
@@ -208,7 +221,7 @@ aside { flex: none; background: var(--panel); overflow-y: auto; }
 #first .recent button:hover { background: var(--button); }
 #first .recent .grow { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #first .start { flex: 1; min-width: 0; overflow: auto; display: grid; place-items: center; background: radial-gradient(520px 340px at 50% 34%, #2b2b2f, transparent); }
-#first .start > div { width: 500px; max-width: calc(100% - 48px); padding: 24px 0; }
+#first .start > div { width: 560px; max-width: calc(100% - 48px); padding: 24px 0; }
 /* A sheet of five by four frames, played row by row. */
 #first .hero { width: 420px; height: 354px; margin: 0 auto 6px; background: url(vendor/launch-knight.webp) 0 0 / 500% 400%; animation: across .3s steps(5) infinite, down 1.2s steps(4) infinite; }
 @keyframes across { to { background-position-x: 125%; } }
@@ -217,7 +230,7 @@ aside { flex: none; background: var(--panel); overflow-y: auto; }
 @media (max-height: 800px) { #first .hero { width: 280px; height: 236px; } }
 #first h1 { margin: 0 0 22px; font-size: 34px; line-height: 1.15; text-align: center; }
 #first .ways { display: flex; gap: 10px; margin-bottom: 34px; }
-#first .ways button { min-height: 58px; padding: 0 20px; border-radius: 8px; font-weight: 600; border: 1px solid var(--edge); }
+#first .ways button { min-height: 58px; padding: 0 20px; border-radius: 8px; font-weight: 600; border: 1px solid var(--edge); white-space: nowrap; }
 #first .ways button:hover { background: var(--button); }
 #first .ways .drop { flex: 1; display: flex; align-items: center; gap: 14px; text-align: left; background: var(--main); color: var(--on-main); border-color: var(--main); font-size: 15px; }
 #first .ways .drop:hover, #first .ways .drop.over { background: #fff; }
@@ -237,7 +250,7 @@ footer { flex: none; height: 24px; background: var(--panel); display: flex; alig
 #dialog { position: absolute; inset: 0; background: #00000080; display: grid; place-items: center; z-index: 2; }
 #dialog section { width: 560px; padding: 20px; border-radius: 8px; background: var(--float); box-shadow: 0 20px 60px #000000a0; }
 #dialog pre { margin: 0; padding: 12px; border-radius: 6px; background: var(--field); color: var(--ink); font: 13px/1.5 Consolas, ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
-#toast { position: absolute; right: 14px; bottom: 40px; max-width: 360px; padding: 12px 14px; border-radius: 6px; background: var(--float); box-shadow: 0 6px 20px #00000080; z-index: 3; overflow-wrap: anywhere; }
+#toast { position: absolute; right: 14px; bottom: 40px; max-width: 360px; padding: 12px 14px; border-radius: 6px; background: var(--float); box-shadow: 0 6px 20px #00000080; z-index: 3; overflow-wrap: anywhere; white-space: pre-line; }
 #toast.bad { color: var(--hot); }
 #tip { position: fixed; z-index: 4; max-width: 260px; padding: 7px 10px; border-radius: 7px; background: var(--tip); box-shadow: 0 6px 20px #000000a0; pointer-events: none; overflow-wrap: anywhere; }
 #tip b, #tip span { display: block; }

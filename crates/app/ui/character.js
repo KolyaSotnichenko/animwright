@@ -1,5 +1,6 @@
 // Adding a model and choosing what is what in it: bones, weapon, hidden pieces.
-import { $, fill, h, icon, sign, tool } from './dom.js';
+import { $, fill, h, icon, sign, tool, working } from './dom.js';
+import { failed } from './errors.js';
 import { lang, t } from './language.js';
 import { movement, partAt } from './object.js';
 import { Rig } from './rig.js';
@@ -18,10 +19,13 @@ const PROBLEMS = [
   ['carry each other in a circle', t('These parts carry each other in a circle. Choose what carries them again.')],
   ['single .glb file', t('The model has to be a single GLB file.')],
 ];
-const explain = (error) => PROBLEMS.find(([part]) => String(error).includes(part))?.[1] ?? String(error);
+const explain = (error) => {
+  failed(error);
+  return PROBLEMS.find(([words]) => String(error).includes(words))?.[1] ?? String(error);
+};
 
 let M = null; // the model on the screen
-let done = () => {};
+let done;
 
 /**
  * Lets the person pick a model file. `show` is called unless they changed their mind.
@@ -53,10 +57,17 @@ async function convert(path) {
   return invoke('keep_model', new Uint8Array(await fbxToGlb(bytes, M.name)));
 }
 
-/** Shows the character of the open project. */
+/** Whether leaving now would lose what the person chose. */
+export const unsaved = () => !!M && (M.fresh || !!M.changed);
+
+/** Shows the character of the open project. It says so at once, before the first answer of the program. */
 export async function edit(whenDone, swap) {
   done = whenDone;
+  const asked = M = { loading: true };
+  draw();
   const [path, character] = await invoke('character');
+  // The person may have left the screen, or started to add another model.
+  if (M !== asked) return;
   M = { fresh: false, path, name: '', folder: '', character: { ...structuredClone(EMPTY), ...character }, swap, busy: t('Reading the model…') };
   draw();
   await examine(false);
@@ -122,8 +133,8 @@ function rig(model) {
   return model.rig.open(model.path);
 }
 
-function change(edit) {
-  edit(M.character);
+function change(apply) {
+  apply(M.character);
   M.changed = true;
   M.busy = t('Checking…');
   draw();
@@ -210,6 +221,10 @@ export function draw() {
   const place = $('model');
   if (!M) return fill(place);
   const leave = () => { M = null; done(null); };
+  if (M.loading) {
+    return fill(place, h('main', {}, working(t('Reading the model…'))), h('aside', { 'aria-label': t('Model') },
+      h('div', { cls: 'buttons end' }, h('button', { type: 'button', cls: 'b', onclick: leave }, t('Cancel')))));
+  }
   if (M.rig) {
     return fill(place, h('main', { cls: M.rig.busy ? 'busy' : '' }, M.rig.main()), h('aside', { 'aria-label': t('Skeleton') }, M.rig.side(leave)));
   }
@@ -223,10 +238,11 @@ export function draw() {
   const strange = lost.length > known.length;
   const picture = found?.picture
     ? h('img', { src: found.picture, alt: t('The model from the front and the side') })
-    : h('p', { cls: 'm' }, M.busy || (lost.length && !strange ? t('The model appears as soon as every bone is found.') : ''));
-  if (M.ask && !M.error) return fill(place, h('main', { cls: M.busy ? 'busy' : '' }, picture), h('aside', { 'aria-label': t('Model') }, question(leave)));
+    : !M.busy && h('p', { cls: 'm' }, lost.length && !strange ? t('The model appears as soon as every bone is found.') : '');
+  const busy = M.busy && working(M.busy);
+  if (M.ask && !M.error) return fill(place, h('main', { cls: M.busy ? 'busy' : '' }, picture, busy), h('aside', { 'aria-label': t('Model') }, question(leave)));
   fill(place,
-    h('main', { cls: M.busy ? 'busy' : '' }, picture),
+    h('main', { cls: M.busy ? 'busy' : '' }, picture, busy),
     h('aside', { 'aria-label': t('Model') },
       M.fresh && [
         h('label', { for: 'model-name', cls: 'm' }, t('Name')),
@@ -256,7 +272,7 @@ export function draw() {
       found && character.kind === 'object' && movement({
         found, character, at: M.at,
         choose: (node) => { M.at = node; M.busy = t('Checking…'); draw(); examine(false); },
-        change: (edit) => change(edit),
+        change: (apply) => change(apply),
       }),
       found && (character.kind ?? 'biped') === 'biped' && [
         h('h2', { cls: lost.length ? 'warn' : 'good', role: 'status' }, strange ? t('This does not look like a biped') : lost.length ? t('Bones not found: {n}', { n: lost.length }) : t('All bones found')),

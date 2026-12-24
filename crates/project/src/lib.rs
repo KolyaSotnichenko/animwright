@@ -18,6 +18,11 @@ pub const DATA: &str = ".animwright";
 const OLD_DATA: &str = ".aviato";
 pub const CHARACTER: &str = "character.toml";
 
+/// The character's file, when the folder that holds it was named instead.
+pub fn character_file(path: &Path) -> PathBuf {
+    if path.is_dir() { path.join(CHARACTER) } else { path.to_owned() }
+}
+
 #[derive(Debug, Clone)]
 pub struct Project {
     root: PathBuf,

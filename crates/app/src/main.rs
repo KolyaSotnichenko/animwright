@@ -11,10 +11,12 @@ mod rigging;
 mod session;
 mod update;
 
+use std::any::Any;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::Mutex;
 use std::sync::mpsc::{Receiver, channel};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use animwright_cli::commands;
@@ -60,15 +62,31 @@ fn answer<T>(result: Result<T>) -> Answer<T> {
     result.map_err(|e| format!("{e:#}"))
 }
 
+/// Every value behind these locks is replaced as a whole, so a panic leaves nothing half made that
+/// would be a reason to refuse all that comes after it.
+fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Runs a command so that a panic in it comes back to the page as an error.
+fn unbroken<T>(work: impl FnOnce() -> Result<T>) -> Result<T> {
+    catch_unwind(AssertUnwindSafe(work)).unwrap_or_else(|panic| bail!("the window failed on this: {}", said(&*panic)))
+}
+
+fn said(panic: &(dyn Any + Send)) -> &str {
+    let text = panic.downcast_ref::<&str>().copied();
+    text.or_else(|| panic.downcast_ref::<String>().map(String::as_str)).unwrap_or("no reason was given")
+}
+
 impl App {
     fn with<T>(&self, work: impl FnOnce(&mut Session) -> Result<T>) -> Answer<T> {
-        let mut session = self.session.lock().map_err(|e| e.to_string())?;
-        answer(session.as_mut().context("no project is open").and_then(work))
+        let mut session = locked(&self.session);
+        answer(unbroken(|| session.as_mut().context("no project is open").and_then(work)))
     }
 
     fn rigging<T>(&self, work: impl FnOnce(&mut Rigging) -> Result<T>) -> Answer<T> {
-        let mut rigging = self.rigging.lock().map_err(|e| e.to_string())?;
-        answer(rigging.as_mut().context("no model is being given a skeleton").and_then(work))
+        let mut rigging = locked(&self.rigging);
+        answer(unbroken(|| rigging.as_mut().context("no model is being given a skeleton").and_then(work)))
     }
 }
 
@@ -90,8 +108,8 @@ fn open(app: &AppHandle, root: &Path) -> Result<()> {
     let handle = app.clone();
     std::thread::spawn(move || tell_changes(&receive, || handle.emit("changed", ())));
     let state = app.state::<App>();
-    *state.session.lock().unwrap() = Some(session);
-    *state.watcher.lock().unwrap() = Some(watcher);
+    *locked(&state.session) = Some(session);
+    *locked(&state.watcher) = Some(watcher);
     Ok(())
 }
 
@@ -120,7 +138,7 @@ fn recent_list(app: &AppHandle) -> Result<PathBuf> {
 
 #[tauri::command]
 async fn recent_characters(app: AppHandle) -> Answer<Vec<Value>> {
-    let open = app.state::<App>().session.lock().unwrap().as_ref().map(|s| s.project.root().to_owned());
+    let open = locked(&app.state::<App>().session).as_ref().map(|s| s.project.root().to_owned());
     answer(recent_list(&app).map(|list| recent::show(&list, &shelf::made(), open.as_deref())))
 }
 
@@ -170,7 +188,7 @@ async fn keep_character(app: AppHandle) -> Answer<PathBuf> {
 /// What the window was asked to open, once.
 #[tauri::command]
 fn asked(app: State<'_, App>) -> Option<Asked> {
-    app.asked.lock().unwrap().take()
+    locked(&app.asked).take()
 }
 
 /// The character that was asked for is on the screen now, and an agent may be waiting to hear that.
@@ -183,7 +201,7 @@ async fn showing(app: State<'_, App>) -> Answer<()> {
 /// Whether a character is open, after the page was loaded again.
 #[tauri::command]
 fn started(app: State<'_, App>) -> bool {
-    app.session.lock().unwrap().is_some()
+    locked(&app.session).is_some()
 }
 
 /// Something outside wants a character on the screen: an agent, or the system for a dropped folder.
@@ -194,7 +212,7 @@ fn ask(app: &AppHandle, asked: Option<Asked>) {
         let _ = window.set_focus();
     }
     if asked.is_some() {
-        *app.state::<App>().asked.lock().unwrap() = asked;
+        *locked(&app.state::<App>().asked) = asked;
         let _ = app.emit("asked", ());
     }
 }
@@ -284,7 +302,7 @@ async fn rig_open(app: AppHandle, model: PathBuf) -> Answer<Value> {
         let folder = app.path().app_cache_dir()?.join("rigging");
         let rigging = Rigging::open(&model, &folder)?;
         let view = rigging.view()?;
-        *app.state::<App>().rigging.lock().unwrap() = Some(rigging);
+        *locked(&app.state::<App>().rigging) = Some(rigging);
         Ok(view)
     })())
 }
@@ -511,7 +529,7 @@ fn main() -> ExitCode {
     }
     let first = App::default();
     let here = std::env::current_dir().unwrap_or_default();
-    *first.asked.lock().unwrap() = Asked::from_args(&args, &here);
+    *locked(&first.asked) = Asked::from_args(&args, &here);
     std::thread::spawn(agents::refresh);
     tauri::Builder::default()
         // The first of the plugins, so that a second window never gets far.
@@ -587,4 +605,35 @@ fn main() -> ExitCode {
             }
         });
     ExitCode::SUCCESS
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_panic_in_one_command_does_not_stop_the_next() {
+        let folder = tempfile::tempdir().unwrap();
+        let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/knight");
+        for name in ["Knight.glb", "character.toml", "attack.toml"] {
+            std::fs::copy(example.join(name), folder.path().join(name)).unwrap();
+        }
+        let app = App::default();
+        *locked(&app.session) = Some(Session::open(folder.path()).unwrap());
+        let failed = app.with(|_| -> Result<()> { panic!("frame 99 of 27") });
+        assert_eq!(failed.unwrap_err(), "the window failed on this: frame 99 of 27");
+        assert!(app.with(|s| s.overview()).is_ok());
+
+        // Even a lock that was left poisoned is taken again.
+        let _ = std::thread::scope(|scope| {
+            scope
+                .spawn(|| {
+                    let _held = locked(&app.session);
+                    panic!("while holding the lock");
+                })
+                .join()
+        });
+        assert!(app.session.is_poisoned());
+        assert!(app.with(|s| s.overview()).is_ok());
+    }
 }

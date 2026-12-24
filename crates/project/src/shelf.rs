@@ -53,18 +53,33 @@ fn note_in(list: &Path, new: Made) -> Result<()> {
     write(list, &serde_json::to_vec(&all)?)
 }
 
-/// Whether the folder goes away by itself: a system folder for temporary files, or the hidden
+/// Folders, each inside the one before, where coding agents keep the workspace of one conversation,
+/// and caches. Other dot-folders may well be a person's own lasting place.
+const PASSING: [&[&str]; 11] = [
+    &[".claude", "workspaces"],
+    &[".claude", "worktrees"],
+    &["claude", "scratch-workspaces"],
+    &["claude", "local-agent-mode-sessions"],
+    &[".codex", "worktrees"],
+    &[".codex", ".tmp"],
+    &[".cursor", "worktrees"],
+    &[".gemini", "tmp"],
+    &[".cache"],
+    &["library", "caches"],
+    &["appdata", "local", "temp"],
+];
+
+/// Whether the folder goes away by itself: a system folder for temporary files, a cache, or the
 /// workspace that an agent gets for one conversation.
 pub fn temporary(root: &Path) -> bool {
-    let system = [std::env::temp_dir(), "/tmp".into(), "/private/tmp".into(), "/private/var/folders".into()];
+    let system =
+        [std::env::temp_dir(), "/tmp".into(), "/var/tmp".into(), "/private/tmp".into(), "/private/var/folders".into()];
     let inside = |folder: &PathBuf| {
         root.starts_with(folder) || dunce::canonicalize(folder).is_ok_and(|folder| root.starts_with(folder))
     };
-    let hidden = |name: &str| {
-        let name = name.to_lowercase();
-        name.starts_with('.') || name.contains("scratch")
-    };
-    system.iter().any(inside) || root.components().any(|c| c.as_os_str().to_str().is_some_and(hidden))
+    let names: Vec<String> = root.components().filter_map(|c| c.as_os_str().to_str()).map(str::to_lowercase).collect();
+    let passing = |place: &&[&str]| names.windows(place.len()).any(|some| some.iter().eq(place.iter()));
+    system.iter().any(inside) || PASSING.iter().any(passing)
 }
 
 /// The folder for characters that have no better place.
@@ -128,6 +143,24 @@ mod tests {
         assert!(temporary(Path::new("/Users/me/Library/Application Support/Claude/scratch-workspaces/1/zoo")));
         assert!(!temporary(Path::new("/Users/me/Documents/Animwright/zoo")));
         assert!(!temporary(Path::new("/Users/me/Desktop/3d models/zoo")));
+        for passing in [
+            "/home/me/.codex/worktrees/1a2b/game/zoo",
+            "/home/me/.cursor/worktrees/game/x1/zoo",
+            "/home/me/.gemini/tmp/9f8e/zoo",
+            "/home/me/game/.claude/worktrees/fix/zoo",
+            "/home/me/.cache/agent/zoo",
+            "/Users/me/Library/Caches/agent/zoo",
+        ] {
+            assert!(temporary(Path::new(passing)), "{passing}");
+        }
+        for lasting in [
+            "/home/me/.local/share/mygame/hero",
+            "/Users/me/dev/.worktrees/game/hero",
+            "/Users/me/Games/Scratchy Cat/hero",
+            "/home/me/.claude/projects-of-mine/hero",
+        ] {
+            assert!(!temporary(Path::new(lasting)), "{lasting}");
+        }
     }
 
     #[test]

@@ -104,6 +104,9 @@ export function fill(place, ...children) {
   if (kept.start !== null && kept.start !== undefined) again.setSelectionRange(kept.start, kept.end);
 }
 
+/** Says that something is being made, until whatever takes its place. */
+export const working = (text) => h('p', { cls: 'working', role: 'status' }, text);
+
 /** An image that is ready to draw. */
 export async function load(url) {
   const image = new Image();

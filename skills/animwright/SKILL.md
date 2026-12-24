@@ -96,6 +96,8 @@ phase = "hit"
 chest = [10, 20, 4]
 ```
 
+A clip has at most 7200 `frames` (two minutes at 60 fps) and an `fps` of at most 240.
+
 A pose is the whole body: a channel that it leaves out is at rest there (arms down, feet on the ground). A key without `pose` sets only the channels under `[key.set]`; the others keep moving between their own keys. Write the keys in the order of their frames.
 
 **Between keys** a channel follows a smooth curve that never goes past a key. Where its direction turns back, and at the first and last key of a clip that does not loop, its speed is zero. So a movement is fastest in the middle between two such keys, not on a key. To be fastest at the hit, the hit pose must be passed through: key the follow-through further along the same path one to three frames later.
