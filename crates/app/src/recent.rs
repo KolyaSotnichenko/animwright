@@ -112,9 +112,11 @@ mod tests {
         let work = [made("b", later), made("c", later + 1), made("a", 1)];
         assert_eq!(names(&work, None), order(&[("c", true), ("b", true), ("a", false)]));
 
-        // The person watched it.
+        // The person watched it. The pauses keep the three times apart, which count in milliseconds.
+        let pause = || std::thread::sleep(std::time::Duration::from_millis(5));
+        pause();
         let work = [made("b", now())];
-        std::thread::sleep(std::time::Duration::from_millis(5));
+        pause();
         names(&work, Some(&place.path().join("b")));
         assert_eq!(names(&work, None)[0], ("b".to_owned(), false));
     }
