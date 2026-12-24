@@ -187,7 +187,7 @@ impl AutoRig {
             if let Ok(mut bones) = joints::skeleton(&self.file, &marks, &self.model, &self.volume) {
                 let own = bones.len();
                 region::soft_bones(&self.file, &self.model, &mut bones)?;
-                soft.extend(bones[own..].chunks_exact(2).map(|b| (b[0].at, b[1].at)));
+                soft.extend(bones[own..].as_chunks::<2>().0.iter().map(|b| (b[0].at, b[1].at)));
             }
             chains.extend(soft);
         }

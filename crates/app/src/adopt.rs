@@ -114,8 +114,8 @@ fn moves(model: &[u8], character: &Character, name: &str, step: f64) -> Result<S
     let mut all = image::RgbaImage::new((SIZE * across) as u32, (SIZE * down) as u32);
     for (row, view) in views.into_iter().enumerate() {
         let framing = renderer.framing(view, &[&motion]);
-        for column in 0..columns {
-            let cell = renderer.cutout(&framing, &motion.frames[column], SIZE as u32, false, None);
+        for (column, frame) in motion.frames.iter().take(columns).enumerate() {
+            let cell = renderer.cutout(&framing, frame, SIZE as u32, false, None);
             let (x, y) = if way.is_some() { (column, row) } else { (row, 0) };
             image::imageops::replace(&mut all, &cell, (x * SIZE) as i64, (y * SIZE) as i64);
         }

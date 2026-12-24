@@ -138,8 +138,12 @@ impl Model {
                     Some(indices) => indices.into_u32().collect(),
                     None => (0..count).collect(),
                 };
-                let triangles =
-                    indices.chunks_exact(3).map(|t| [t[0], t[1], t[2]]).filter(|t| t.iter().all(|i| *i < count));
+                let triangles = indices
+                    .as_chunks::<3>()
+                    .0
+                    .iter()
+                    .map(|t| [t[0], t[1], t[2]])
+                    .filter(|t| t.iter().all(|i| *i < count));
                 let material = primitive.material().pbr_metallic_roughness();
                 let [r, g, b, _] = material.base_color_factor();
                 let texture = material.base_color_texture().and_then(|t| {

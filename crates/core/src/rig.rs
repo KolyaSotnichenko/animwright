@@ -442,7 +442,7 @@ impl Rig {
                 };
                 let count = mesh_out.vertices.len();
                 mesh_out.triangles.extend(
-                    indices.chunks_exact(3).filter(|t| t.iter().all(|i| *i < count)).map(|t| Triangle {
+                    indices.as_chunks::<3>().0.iter().filter(|t| t.iter().all(|i| *i < count)).map(|t| Triangle {
                         vertices: [t[0], t[1], t[2]],
                         color: [r, g, b],
                         texture,
