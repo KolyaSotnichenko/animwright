@@ -177,9 +177,11 @@ async function makeSprites() {
     failed(error);
     if (turn === bakes && S.id === id) Object.assign(S, { made: null, spriteError: String(error) });
   }
-  if (turn === bakes) waiting({ baking: false });
+  if (turn === bakes && !choices) waiting({ baking: false });
 }
 let bakes = 0;
+/** Changed settings that are being saved. A bake that ends meanwhile was made with older ones. */
+let choices = 0;
 
 /** Draws again what tells of slow work. */
 function waiting(state) {
@@ -203,11 +205,14 @@ async function changeSprites(settings) {
   S.data.sprites = settings;
   // Saving the settings waits for a bake that is under way.
   waiting({ baking: true });
+  choices++;
   try {
     await ask('set_sprites', { settings });
   } catch (error) {
-    waiting({ baking: false });
+    if (choices === 1) waiting({ baking: false });
     throw error;
+  } finally {
+    choices--;
   }
   await makeSprites();
 }
