@@ -216,3 +216,84 @@ fn an_agent_gives_a_skeleton_to_a_model() {
     let rig = agent.call("rig", json!({"character": "character.toml"}));
     assert!(rig["content"][0]["text"].as_str().unwrap().contains("upperarm_l"), "{rig}");
 }
+
+#[test]
+fn the_usage_page_lists_the_tools_that_there_are() {
+    let (mut agent, _) = Agent::connect();
+    let tools = agent.ask("tools/list", json!({}));
+    let mut offered: Vec<_> = tools["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
+    offered.sort_unstable();
+    let page = include_str!("../../../docs/usage.md");
+    let sentence = page.split_once("The agent gets these tools:").expect("the list in docs/usage.md").1;
+    // Names are what stands between backticks.
+    let mut listed: Vec<_> = sentence.split('.').next().unwrap().split('`').skip(1).step_by(2).collect();
+    listed.sort_unstable();
+    assert_eq!(listed, offered);
+}
+
+#[test]
+fn pictures_come_back_when_versions_cannot_be_kept() {
+    let folder = copy();
+    // A file where the folder of the versions belongs stops every user, also the one who may write anywhere.
+    std::fs::write(folder.path().join(".animwright"), "").unwrap();
+    let (mut agent, _) = Agent::connect_in(folder.path());
+    let lost = "versions could not be kept";
+    let look = agent.call("look", json!({"character": ".", "clip": "attack.toml"}));
+    assert_eq!(look["isError"], false, "{look}");
+    assert_eq!(look["content"][0]["type"], "image");
+    let text = look["content"][1]["text"].as_str().unwrap();
+    assert!(text.starts_with("ok   attack") && text.contains(lost), "{text}");
+
+    let vary = agent.call("vary", json!({"character": ".", "clip": "attack.toml", "out": "tries", "count": 20}));
+    assert_eq!(vary["isError"], false, "{vary}");
+    assert_eq!(vary["content"][0]["type"], "image");
+    assert!(vary["content"][1]["text"].as_str().unwrap().contains(lost), "{vary}");
+
+    std::fs::write(folder.path().join("sprites.toml"), "size = 64\nframes = 4\n").unwrap();
+    let sprites = agent.call("sprites", json!({"character": ".", "clip": "attack.toml"}));
+    assert_eq!(sprites["isError"], false, "{sprites}");
+    assert!(sprites["content"][1]["text"].as_str().unwrap().contains("could not be told"), "{sprites}");
+}
+
+#[test]
+fn a_folder_stands_for_its_character() {
+    let folder = copy();
+    let (mut agent, _) = Agent::connect_in(folder.path());
+    for (tool, arguments) in [
+        ("rig", json!({"character": "."})),
+        ("check", json!({"character": ".", "clips": ["attack.toml"]})),
+        ("look", json!({"character": ".", "clip": "attack.toml"})),
+        ("feedback", json!({"character": "."})),
+        ("cut", json!({"character": ".", "out": "flat", "height": 64})),
+    ] {
+        let answer = agent.call(tool, arguments);
+        assert_eq!(answer["isError"], false, "{tool}: {answer}");
+    }
+    assert_eq!(Project::open(folder.path()).unwrap().history("attack.toml").unwrap().versions.len(), 1);
+}
+
+#[test]
+fn an_agent_that_asks_is_told_how_far_the_variants_are() {
+    let folder = copy();
+    let (mut agent, _) = Agent::connect_in(folder.path());
+    agent.id += 1;
+    let arguments = json!({"character": "character.toml", "clip": "attack.toml", "out": "tries", "count": 200});
+    agent.send(&json!({"jsonrpc": "2.0", "id": agent.id, "method": "tools/call",
+        "params": {"name": "vary", "arguments": arguments, "_meta": {"progressToken": "t"}}}));
+    let mut told = 0;
+    loop {
+        let mut line = String::new();
+        assert!(agent.output.read_line(&mut line).unwrap() > 0, "the server closed the connection");
+        let answer: Value = serde_json::from_str(&line).unwrap();
+        if answer["method"] == "notifications/progress" {
+            assert_eq!(answer["params"]["progressToken"], "t");
+            assert_eq!(answer["params"]["total"], 200.0);
+            told += 1;
+        }
+        if answer["id"] == agent.id {
+            assert_ne!(answer["result"]["isError"], true, "{answer}");
+            break;
+        }
+    }
+    assert!(told > 0, "no progress was told");
+}

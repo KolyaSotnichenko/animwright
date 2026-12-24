@@ -5,7 +5,8 @@ use std::path::{Path, PathBuf};
 
 use animwright_core::object::Plan;
 use animwright_core::own::Player;
-use animwright_core::{Character, Clip, Motion, Report, Rig, check, own_pose, search, solve, upright};
+use animwright_core::vary::search_watched;
+use animwright_core::{Character, Clip, Motion, Report, Rig, check, own_pose, solve, upright};
 use animwright_project::VariantFile;
 use animwright_sprites::parts::is_puppet;
 use animwright_sprites::{Atlas, Job, Puppet, PuppetClip, PuppetReport, Settings, align, bake, cut};
@@ -487,8 +488,41 @@ pub struct Varied {
     pub summary: String,
 }
 
-/// Writes the kept variants as `1.toml`, `2.toml`... in `out`.
-pub fn vary(figure: &Figure, path: &Path, out: &Path, count: usize, keep: usize, seed: u64) -> Result<Varied> {
+/// How many variants may be tried and shown, for the command and the agent alike.
+pub const MOST_TRIES: usize = 5000;
+pub const MOST_KEPT: usize = 9;
+/// Every variant stays in memory with all its frames until the best are picked.
+const MOST_FRAMES_HELD: usize = 500_000;
+
+fn check_vary(count: usize, keep: usize) -> Result<()> {
+    if !(1..=MOST_TRIES).contains(&count) {
+        bail!("count must be from 1 to {MOST_TRIES}, not {count}");
+    }
+    if !(1..=MOST_KEPT).contains(&keep) {
+        bail!("keep must be from 1 to {MOST_KEPT}, not {keep}");
+    }
+    Ok(())
+}
+
+fn check_memory(count: usize, frames: usize) -> Result<()> {
+    if count.saturating_mul(frames + 1) > MOST_FRAMES_HELD {
+        let most = MOST_FRAMES_HELD / (frames + 1);
+        bail!("this clip is too long for {count} variants: try at most {most}");
+    }
+    Ok(())
+}
+
+/// Writes the kept variants as `1.toml`, `2.toml`... in `out`. `tried` is called after each try.
+pub fn vary(
+    figure: &Figure,
+    path: &Path,
+    out: &Path,
+    count: usize,
+    keep: usize,
+    seed: u64,
+    tried_one: &(dyn Fn() + Sync),
+) -> Result<Varied> {
+    check_vary(count, keep)?;
     // The names in [[vary]], and each kept variant as its values and its clip.
     let names: Vec<String>;
     let best: Vec<(Vec<f64>, String)>;
@@ -497,7 +531,8 @@ pub fn vary(figure: &Figure, path: &Path, out: &Path, count: usize, keep: usize,
     match figure {
         Figure::Solid(rig) => {
             let clip = Clip::load(path, rig)?;
-            let found = search(&clip, rig, count, keep, seed)?;
+            check_memory(count, clip.frames)?;
+            let found = search_watched(&clip, rig, count, keep, seed, tried_one)?;
             (tried, passed, discarded) = (found.tried, found.passed, found.discarded);
             names = clip.vary.iter().map(|v| v.name.clone()).collect();
             let draw = || anyhow::Ok(variants(&Renderer::new(rig)?, &clip, &found.best));
@@ -506,7 +541,8 @@ pub fn vary(figure: &Figure, path: &Path, out: &Path, count: usize, keep: usize,
         }
         Figure::Flat(puppet) => {
             let clip = puppet.clip(path)?;
-            let found = puppet.search(&clip, count, keep, seed)?;
+            check_memory(count, clip.frames)?;
+            let found = puppet.search_watched(&clip, count, keep, seed, tried_one)?;
             (tried, passed, discarded) = (found.tried, found.passed, found.discarded);
             names = clip.vary.iter().map(|v| v.name.clone()).collect();
             sheet = (!found.best.is_empty()).then(|| puppet.variants(&clip, &found.best));

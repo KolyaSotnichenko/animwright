@@ -1,5 +1,6 @@
 // Adding a model and choosing what is what in it: bones, weapon, hidden pieces.
-import { $, fill, h, icon, sign, tool } from './dom.js';
+import { $, fill, h, icon, sign, tool, working } from './dom.js';
+import { failed } from './errors.js';
 import { lang, t } from './language.js';
 import { movement, partAt } from './object.js';
 import { Rig } from './rig.js';
@@ -9,6 +10,13 @@ const { invoke } = window.__TAURI__.core;
 
 const EMPTY = { model: '', bones: {}, hide: [], loose: [] };
 const WAYS = ['+z', '+x', '-z', '-x'];
+/** A character taller or lower than this, in metres, is more likely read in a wrong unit. */
+const TALLEST = 4;
+const LOWEST = 0.1;
+/** A scale is only offered when it gives a height that is common, well within those. */
+const COMMON = [0.3, 3];
+/** Scales that a file in another unit needs, the likeliest first. The last is for a file that was made much too small. */
+const UNITS = [[1, t('metres, as in the file')], [0.01, t('centimetres')], [0.001, t('millimetres')], [0.0254, t('inches')], [100, t('a hundred times larger')]];
 const PROBLEMS = [
   ['has no mesh', t('This file holds only motion, without a model. Choose the file with the character.')],
   ['cannot read the model', t('The file is damaged, or it is not a GLB.')],
@@ -18,10 +26,13 @@ const PROBLEMS = [
   ['carry each other in a circle', t('These parts carry each other in a circle. Choose what carries them again.')],
   ['single .glb file', t('The model has to be a single GLB file.')],
 ];
-const explain = (error) => PROBLEMS.find(([part]) => String(error).includes(part))?.[1] ?? String(error);
+const explain = (error) => {
+  failed(error);
+  return PROBLEMS.find(([words]) => String(error).includes(words))?.[1] ?? String(error);
+};
 
 let M = null; // the model on the screen
-let done = () => {};
+let done;
 
 /**
  * Lets the person pick a model file. `show` is called unless they changed their mind.
@@ -53,10 +64,17 @@ async function convert(path) {
   return invoke('keep_model', new Uint8Array(await fbxToGlb(bytes, M.name)));
 }
 
-/** Shows the character of the open project. */
+/** Whether leaving now would lose what the person chose. */
+export const unsaved = () => !!M && (M.fresh || !!M.changed);
+
+/** Shows the character of the open project. It says so at once, before the first answer of the program. */
 export async function edit(whenDone, swap) {
   done = whenDone;
+  const asked = M = { loading: true };
+  draw();
   const [path, character] = await invoke('character');
+  // The person may have left the screen, or started to add another model.
+  if (M !== asked) return;
   M = { fresh: false, path, name: '', folder: '', character: { ...structuredClone(EMPTY), ...character }, swap, busy: t('Reading the model…') };
   draw();
   await examine(false);
@@ -122,8 +140,8 @@ function rig(model) {
   return model.rig.open(model.path);
 }
 
-function change(edit) {
-  edit(M.character);
+function change(apply) {
+  apply(M.character);
   M.changed = true;
   M.busy = t('Checking…');
   draw();
@@ -205,11 +223,30 @@ function pieces(found) {
     p.held === 'r' && h('button', { type: 'button', cls: `o ${c.weapon === p.name ? 'lit' : ''}`, 'aria-pressed': c.weapon === p.name, 'data-tip': t('The character strikes with it'), onclick: () => arm(p.name) }, t('Weapon'))));
 }
 
+/**
+ * A word about a height that hardly anyone means, with the scale that would make it a usual one.
+ * Nothing is forbidden: a dragon may well be that tall.
+ */
+function unusual(height, scale) {
+  const tall = height * scale;
+  if (!(tall > TALLEST || tall < LOWEST)) return null;
+  const fits = ([to]) => to !== scale && height * to >= COMMON[0] && height * to <= COMMON[1];
+  const [to, unit] = UNITS.find(fits) ?? [];
+  const words = tall > TALLEST ? t('Very tall. Is the file in another unit?') : t('Very small. Is the file in another unit?');
+  return h('div', { id: 'unusual' }, h('p', { cls: 'warn' }, to ? words : tall > TALLEST ? t('Very tall. If it should not be, type a smaller scale.') : t('Very small. If it should not be, type a larger scale.')),
+    to && h('button', { type: 'button', cls: 'o', 'data-tip': t('Sets the scale to {scale}', { scale: to }), onclick: () => change((c) => { c.scale = to === 1 ? null : to; }) },
+      t('Use {unit}: {n} m', { unit, n: (height * to).toLocaleString(lang, { maximumFractionDigits: 2 }) })));
+}
+
 /** Draws the screen. Nothing is shown when no model is chosen. */
 export function draw() {
   const place = $('model');
   if (!M) return fill(place);
   const leave = () => { M = null; done(null); };
+  if (M.loading) {
+    return fill(place, h('main', {}, working(t('Reading the model…'))), h('aside', { 'aria-label': t('Model') },
+      h('div', { cls: 'buttons end' }, h('button', { type: 'button', cls: 'b', onclick: leave }, t('Cancel')))));
+  }
   if (M.rig) {
     return fill(place, h('main', { cls: M.rig.busy ? 'busy' : '' }, M.rig.main()), h('aside', { 'aria-label': t('Skeleton') }, M.rig.side(leave)));
   }
@@ -223,10 +260,11 @@ export function draw() {
   const strange = lost.length > known.length;
   const picture = found?.picture
     ? h('img', { src: found.picture, alt: t('The model from the front and the side') })
-    : h('p', { cls: 'm' }, M.busy || (lost.length && !strange ? t('The model appears as soon as every bone is found.') : ''));
-  if (M.ask && !M.error) return fill(place, h('main', { cls: M.busy ? 'busy' : '' }, picture), h('aside', { 'aria-label': t('Model') }, question(leave)));
+    : !M.busy && h('p', { cls: 'm' }, lost.length && !strange ? t('The model appears as soon as every bone is found.') : '');
+  const busy = M.busy && working(M.busy);
+  if (M.ask && !M.error) return fill(place, h('main', { cls: M.busy ? 'busy' : '' }, picture, busy), h('aside', { 'aria-label': t('Model') }, question(leave)));
   fill(place,
-    h('main', { cls: M.busy ? 'busy' : '' }, picture),
+    h('main', { cls: M.busy ? 'busy' : '' }, picture, busy),
     h('aside', { 'aria-label': t('Model') },
       M.fresh && [
         h('label', { for: 'model-name', cls: 'm' }, t('Name')),
@@ -256,7 +294,7 @@ export function draw() {
       found && character.kind === 'object' && movement({
         found, character, at: M.at,
         choose: (node) => { M.at = node; M.busy = t('Checking…'); draw(); examine(false); },
-        change: (edit) => change(edit),
+        change: (apply) => change(apply),
       }),
       found && (character.kind ?? 'biped') === 'biped' && [
         h('h2', { cls: lost.length ? 'warn' : 'good', role: 'status' }, strange ? t('This does not look like a biped') : lost.length ? t('Bones not found: {n}', { n: lost.length }) : t('All bones found')),
@@ -268,12 +306,13 @@ export function draw() {
           ? h('details', { id: 'all-pieces', open: $('all-pieces')?.open }, h('summary', {}, t('What to show')), pieces(found))
           : [h('h2', {}, t('What to show')), pieces(found)],
         h('h2', {}, t('Height')),
-        h('div', { cls: 'r' }, h('span', { cls: `grow ${tall > 10 || tall < 0.1 ? 'warn' : ''}` }, t('{n} m', { n: metres })),
+        h('div', { cls: 'r' }, h('span', { cls: `grow ${tall > TALLEST || tall < LOWEST ? 'warn' : ''}` }, t('{n} m', { n: metres })),
           h('label', { for: 'model-scale', cls: 'm' }, t('scale')),
           h('input', { id: 'model-scale', cls: 'f', style: { width: '90px' }, value: String(character.scale ?? 1), onchange: (e) => {
             const scale = Number(e.target.value.replace(',', '.'));
             if (scale > 0) change((c) => { c.scale = scale === 1 ? null : scale; });
           } })),
+        unusual(found.height, character.scale ?? 1),
       ],
       h('div', { cls: 'buttons end' },
         h('button', { type: 'button', cls: 'b', onclick: leave }, t('Cancel')),

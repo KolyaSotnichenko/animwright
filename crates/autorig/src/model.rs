@@ -40,8 +40,21 @@ pub struct Surface {
 impl Model {
     pub fn read(bytes: Vec<u8>, file: &RigFile) -> Result<Self> {
         let bytes = animwright_core::material::readable(&bytes)?.unwrap_or(bytes);
+        // A .gltf is text and starts with a brace, anything else that is not a GLB is another kind of file.
+        if !bytes.starts_with(b"glTF") && bytes.iter().find(|b| !b.is_ascii_whitespace()) != Some(&b'{') {
+            bail!("this is not a GLB file: export the model again as a single .glb file");
+        }
         let gltf::Gltf { document, blob } = gltf::Gltf::from_slice(&bytes).context("cannot read the model")?;
-        let blob = blob.context("the model must be a single .glb file")?;
+        if document.meshes().len() == 0 {
+            // The same words as for a model that has a skeleton and no mesh.
+            bail!(
+                "the model has no mesh, only nodes: export it again with its mesh, not the skeleton or animations alone"
+            );
+        }
+        let outside = document.buffers().any(|b| matches!(b.source(), gltf::buffer::Source::Uri(_)));
+        let blob = blob
+            .filter(|_| !outside)
+            .context("the model must be a single .glb file: this one keeps its data in other files or has none")?;
         let data = |buffer: gltf::Buffer| match buffer.source() {
             gltf::buffer::Source::Bin => Some(blob.as_slice()),
             gltf::buffer::Source::Uri(_) => None,
@@ -125,8 +138,12 @@ impl Model {
                     Some(indices) => indices.into_u32().collect(),
                     None => (0..count).collect(),
                 };
-                let triangles =
-                    indices.chunks_exact(3).map(|t| [t[0], t[1], t[2]]).filter(|t| t.iter().all(|i| *i < count));
+                let triangles = indices
+                    .as_chunks::<3>()
+                    .0
+                    .iter()
+                    .map(|t| [t[0], t[1], t[2]])
+                    .filter(|t| t.iter().all(|i| *i < count));
                 let material = primitive.material().pbr_metallic_roughness();
                 let [r, g, b, _] = material.base_color_factor();
                 let texture = material.base_color_texture().and_then(|t| {
@@ -155,6 +172,13 @@ impl Model {
                     was_skinned: bones.is_some(),
                 });
             }
+        }
+        if parts.iter().all(|p| p.triangles.is_empty()) {
+            let drawn = |m: gltf::Mesh| m.primitives().any(|p| p.mode() == gltf::mesh::Mode::Triangles);
+            if parts.is_empty() && document.meshes().any(drawn) {
+                bail!("no mesh of the model is shown: each one is outside its scene or hidden by `hide`");
+            }
+            bail!("the mesh of the model has no triangles: export it again with its faces, not points or lines alone");
         }
         let mut model = Self { parts, textures, height: 0.0, had_skeleton, notes: Vec::new(), bytes };
         if morphs {

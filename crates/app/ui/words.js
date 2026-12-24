@@ -60,13 +60,26 @@ export function wanted(check) {
   return t('up to {most}', { most: check.kind === 'turn' ? `${number(check.limit, 0)}°` : distance(check, check.limit) });
 }
 
-/** A body part or a row. A character may have parts of its own, and those keep their names. */
+/** A name made of words, for people: `tail_tip` is "Tail tip". */
+const tidy = (name) => {
+  const words = name.replaceAll('_', ' ').trim();
+  return words ? words[0].toUpperCase() + words.slice(1) : name;
+};
+
+/** A cloth, a lock of hair or a part by the name that the character gives it: `sleeve_l` is "Sleeve, left". */
+export function named(name) {
+  const [, rest, side] = name.match(/^(.+?)(?:_([lr]))?$/) ?? [null, name];
+  return side ? t(side === 'l' ? '{name}, left' : '{name}, right', { name: tidy(rest) }) : tidy(rest);
+}
+
+/** A body part or a row. A character may have parts of its own, and those are called as it names them. */
 export function part(name, flat = false) {
   // A drawn hand is one part and has no fingers to bend.
   const known = (flat ? PARTS[name] : null) ?? ROWS[name] ?? PARTS[name];
   if (known) return known;
   const [first, ...rest] = name.split('_');
-  if (!GROUPS[first]) return name;
+  // cape_8_1 is a bone of a cloth, also when the character no longer has a cloth of that name.
+  if (!GROUPS[first]) return named(name.replace(/_\d+_\d+$/, ''));
   return lang === 'uk' ? creature(first, rest) : english(first, rest);
 }
 

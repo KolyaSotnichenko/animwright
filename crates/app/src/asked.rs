@@ -22,6 +22,11 @@ impl Asked {
         Self { root, clip }
     }
 
+    /// What the folder of the character is called.
+    pub fn name(&self) -> Option<String> {
+        self.root.file_name().map(|name| name.to_string_lossy().into_owned())
+    }
+
     /// The words after the program's name, given in the folder `here`: a folder and perhaps a clip.
     pub fn from_args(args: &[String], here: &Path) -> Option<Self> {
         // The system may add words of its own that start with a dash.

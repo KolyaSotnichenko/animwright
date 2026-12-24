@@ -10,6 +10,34 @@ use crate::math::Ease;
 use crate::rig::{Kind, Rig};
 use crate::{Error, Result};
 
+/// No game clip is longer than two minutes at 60 frames per second. A longer one is a mistake
+/// that would keep the checks busy for hours.
+pub const MOST_FRAMES: usize = 7200;
+pub const MOST_FPS: f64 = 240.0;
+
+/// Says what a clip file must hold, when the reader only named what it missed.
+pub fn explain(error: &impl std::fmt::Display) -> String {
+    let text = error.to_string();
+    if !text.contains("missing field") {
+        return text;
+    }
+    format!(
+        "{}\na clip file needs `name`, `frames` and at least one [[key]] with its `frame`, call `guide` for the format",
+        text.trim_end()
+    )
+}
+
+/// The limits of `frames` and `fps`, the same for every kind of clip.
+pub fn check_length(frames: usize, fps: f64) -> std::result::Result<(), String> {
+    if !(1..=MOST_FRAMES).contains(&frames) {
+        return Err(format!("frames must be from 1 to {MOST_FRAMES}, not {frames}"));
+    }
+    if !(fps > 0.0 && fps <= MOST_FPS) {
+        return Err(format!("fps must be above 0 and at most {MOST_FPS}, not {fps}"));
+    }
+    Ok(())
+}
+
 /// One thing that a pose can set. Which ones there are depends on the character.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Channel {
@@ -87,6 +115,26 @@ pub struct Require {
     pub max_cloth_overlap: Option<f64>,
     /// How deep one part of an object may get into another. Model units.
     pub max_overlap: Option<f64>,
+}
+
+impl Require {
+    /// The name of a limit that nothing could be compared with.
+    fn wrong_limit(&self) -> Option<&'static str> {
+        [
+            ("max_rival_speed", self.max_rival_speed),
+            ("max_foot_slide", self.max_foot_slide),
+            ("max_below_ground", self.max_below_ground),
+            ("max_reach_miss", self.max_reach_miss),
+            ("max_limb_turn", self.max_limb_turn),
+            ("max_finger_bend", self.max_finger_bend),
+            ("max_eye_turn", self.max_eye_turn),
+            ("max_cloth_overlap", self.max_cloth_overlap),
+            ("max_overlap", self.max_overlap),
+        ]
+        .into_iter()
+        .find(|(_, limit)| limit.is_some_and(|v| !(v.is_finite() && v >= 0.0)))
+        .map(|(name, _)| name)
+    }
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -190,7 +238,7 @@ impl Clip {
 
     /// Reads a clip without knowing whose it is. Call `fits` before solving it.
     pub fn parse(text: &str) -> Result<Self> {
-        let clip: Self = toml::from_str(text)?;
+        let clip: Self = toml::from_str(text).map_err(|e| Error::Invalid(explain(&e)))?;
         clip.validate()?;
         Ok(clip)
     }
@@ -201,11 +249,12 @@ impl Clip {
 
     pub(crate) fn validate(&self) -> Result<()> {
         let invalid = |message: String| Err(Error::Invalid(message));
-        if self.frames == 0 {
-            return invalid("frames must be at least 1".into());
+        check_length(self.frames, self.fps).map_err(Error::Invalid)?;
+        if let Some(name) = self.require.wrong_limit() {
+            return invalid(format!("require: {name} must be a number, 0 or more"));
         }
-        if !(self.fps.is_finite() && self.fps > 0.0) {
-            return invalid("fps must be above 0".into());
+        if let Some((name, _)) = self.lag.iter().find(|(_, frames)| !frames.is_finite()) {
+            return invalid(format!("lag: {name} needs a finite number of frames"));
         }
         if self.keys.is_empty() {
             return invalid("the clip has no [[key]]".into());

@@ -22,6 +22,7 @@ base64 = "0.22"
 glam.workspace = true
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 notify = "8"
+rayon.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tauri = { version = "2", features = [] }

@@ -69,10 +69,11 @@ pub fn joints(path: &Path, kind: Option<Kind>, guess: bool, sight: &Sight) -> Re
     Ok(Picture { image: picture.image, text })
 }
 
-/// Builds the skeleton, writes the model and shows it in test poses.
-pub fn bind(path: &Path) -> Result<Picture> {
+/// Builds the skeleton, writes the model and shows it in test poses. `progress` is told how far the
+/// binding is, from 0 to 1.
+pub fn bind(path: &Path, progress: &(dyn Fn(f32) + Sync)) -> Result<Picture> {
     let rig = AutoRig::open(path, Kind::default())?;
-    let bound = rig.bind(&|_| ())?;
+    let bound = rig.bind(progress)?;
     let saved = rig.save(&bound)?;
     let mut text = format!("wrote {} with {} bones\n", saved.model.display(), bound.bones.len());
     for line in &bound.regions {

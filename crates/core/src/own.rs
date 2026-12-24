@@ -48,7 +48,7 @@ impl Player {
     pub fn new(model: &[u8], character: &Character) -> Result<Self> {
         let prepared = object::prepare(model, character)?;
         let gltf::Gltf { document, blob } = gltf::Gltf::from_slice(prepared.as_deref().unwrap_or(model))?;
-        let blob = blob.ok_or_else(|| Error::Invalid("the model must be a single .glb file".into()))?;
+        let blob = crate::binary(&document, blob)?;
         let mut skeleton = Skeleton::read(&document, &blob, character)?;
         // The skin may be bound at another height than the scene stands at, and the animations belong to the scene.
         let lowest = |places: &[DMat4], world: DMat4| {

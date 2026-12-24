@@ -29,6 +29,18 @@ pub struct Search {
 /// Measurements only throw out broken motion: which one looks best is for the
 /// agent and the person to decide.
 pub fn search(clip: &Clip, rig: &Rig, count: usize, keep: usize, seed: u64) -> Result<Search> {
+    search_watched(clip, rig, count, keep, seed, &|| ())
+}
+
+/// The same, calling `tried` after each of the `count` tries, from any thread.
+pub fn search_watched(
+    clip: &Clip,
+    rig: &Rig,
+    count: usize,
+    keep: usize,
+    seed: u64,
+    tried: &(dyn Fn() + Sync),
+) -> Result<Search> {
     if clip.vary.is_empty() {
         return Err(Error::Invalid("the clip has no [[vary]] section, so there is nothing to try".into()));
     }
@@ -36,10 +48,13 @@ pub fn search(clip: &Clip, rig: &Rig, count: usize, keep: usize, seed: u64) -> R
         .into_par_iter()
         .filter_map(|values| {
             // Moving keys past each other makes an invalid clip, which is no variant.
-            let clip = apply(clip, rig, &values).ok()?;
-            let motion = solve(&clip, rig);
-            let report = check(&clip, rig, &motion);
-            Some(Variant { values, clip, motion, report })
+            let variant = apply(clip, rig, &values).ok().map(|clip| {
+                let motion = solve(&clip, rig);
+                let report = check(&clip, rig, &motion);
+                Variant { values, clip, motion, report }
+            });
+            tried();
+            variant
         })
         .collect();
     let tried = variants.len();

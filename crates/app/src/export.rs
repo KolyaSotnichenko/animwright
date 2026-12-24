@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use animwright_cli::work::Figure;
-use animwright_engines::shared::{accepted, asset_name};
+use animwright_engines::shared::{HOW_TO_ACCEPT, accepted, asset_name};
 use animwright_engines::{Engine, Item, home};
 use animwright_project::Project;
 use animwright_sprites::Settings;
@@ -79,7 +79,7 @@ pub fn export_sprites(engine: &str, character: &Path, folder: &Path, drafts: boo
         clips.push(json!({ "name": atlas.name, "version": number, "problems": figure.problems(&source)? }));
     }
     if clips.is_empty() {
-        bail!("nothing to export, no clip is accepted yet");
+        bail!("nothing to export, no clip is accepted yet. {HOW_TO_ACCEPT}");
     }
     let mut out = json!({ "clips": clips, "skipped": skipped, "folder": folder });
     match game {

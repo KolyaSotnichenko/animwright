@@ -2,6 +2,7 @@
 
 import { fill, h, sign, tool } from './dom.js';
 import { t } from './language.js';
+import { failed } from './errors.js';
 
 const { invoke } = window.__TAURI__.core;
 
@@ -33,6 +34,7 @@ export async function panel(place, { open, copy, changed }) {
     try {
       await work();
     } catch (error) {
+      failed(error);
       problem.textContent = PROBLEMS[error.kind]?.(error.path) ?? error.text ?? String(error);
       problem.hidden = false;
     } finally {

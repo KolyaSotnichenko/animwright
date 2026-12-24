@@ -11,10 +11,13 @@ mod rigging;
 mod session;
 mod update;
 
+use std::any::Any;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, channel};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use animwright_cli::commands;
@@ -24,6 +27,7 @@ use animwright_sprites::Settings;
 use anyhow::{Context, Result, bail};
 use asked::Asked;
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
+use rayon::{ThreadPool, ThreadPoolBuilder};
 use rigging::Rigging;
 use serde_json::Value;
 use session::Session;
@@ -50,8 +54,23 @@ struct App {
     asked: Mutex<Option<Asked>>,
     /// The model that gets a skeleton now.
     rigging: Mutex<Option<Rigging>>,
-    session: Mutex<Option<Session>>,
+    /// The open character. The lock is only held to take or to replace it, never while work is done on it.
+    session: Mutex<Option<Arc<Session>>>,
     watcher: Mutex<Option<RecommendedWatcher>>,
+    /// The character that is being read now: its turn and name.
+    opening: Mutex<Option<(u64, String)>>,
+    /// Counts the readings that were started, and the one of the character that is open. The latest wins.
+    turns: AtomicU64,
+    open: AtomicU64,
+    // Each of these keeps one kind of work from running twice at the same time. None keeps a read waiting.
+    /// Reading a character again after its files changed.
+    reloading: Mutex<()>,
+    /// What the person changes in the files of the project.
+    writing: Mutex<()>,
+    /// Sprites, which need much memory.
+    baking: Mutex<()>,
+    /// Small pictures of clips.
+    drawing: Mutex<()>,
 }
 
 type Answer<T> = std::result::Result<T, String>;
@@ -60,21 +79,140 @@ fn answer<T>(result: Result<T>) -> Answer<T> {
     result.map_err(|e| format!("{e:#}"))
 }
 
-impl App {
-    fn with<T>(&self, work: impl FnOnce(&mut Session) -> Result<T>) -> Answer<T> {
-        let mut session = self.session.lock().map_err(|e| e.to_string())?;
-        answer(session.as_mut().context("no project is open").and_then(work))
-    }
+/// Every value behind these locks is replaced as a whole, so a panic leaves nothing half made that
+/// would be a reason to refuse all that comes after it.
+fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
-    fn rigging<T>(&self, work: impl FnOnce(&mut Rigging) -> Result<T>) -> Answer<T> {
-        let mut rigging = self.rigging.lock().map_err(|e| e.to_string())?;
-        answer(rigging.as_mut().context("no model is being given a skeleton").and_then(work))
+/// Runs a command so that a panic in it comes back to the page as an error.
+fn unbroken<T>(work: impl FnOnce() -> Result<T>) -> Result<T> {
+    catch_unwind(AssertUnwindSafe(work)).unwrap_or_else(|panic| bail!("the window failed on this: {}", said(&*panic)))
+}
+
+fn said(panic: &(dyn Any + Send)) -> &str {
+    let text = panic.downcast_ref::<&str>().copied();
+    text.or_else(|| panic.downcast_ref::<String>().map(String::as_str)).unwrap_or("no reason was given")
+}
+
+/// Takes a reading off the list of what is going on, however it ends.
+struct Opening<'a> {
+    app: &'a App,
+    turn: u64,
+}
+
+impl Drop for Opening<'_> {
+    fn drop(&mut self) {
+        let mut opening = locked(&self.app.opening);
+        if opening.as_ref().is_some_and(|o| o.0 == self.turn) {
+            *opening = None;
+        }
     }
 }
 
+impl App {
+    /// The open character as it is now. It stays the same for whoever has it, whatever is opened next.
+    fn current(&self) -> Result<Arc<Session>> {
+        locked(&self.session).clone().context("no project is open")
+    }
+
+    fn with<T>(&self, work: impl FnOnce(&Session) -> Result<T>) -> Answer<T> {
+        answer(unbroken(|| work(&*self.current()?)))
+    }
+
+    /// Work that changes files of the project, one at a time.
+    fn change<T>(&self, work: impl FnOnce(&Session) -> Result<T>) -> Answer<T> {
+        let _one = locked(&self.writing);
+        self.with(work)
+    }
+
+    fn rigging<T>(&self, work: impl FnOnce(&mut Rigging) -> Result<T>) -> Result<T> {
+        let mut rigging = locked(&self.rigging);
+        rigging.as_mut().context("no model is being given a skeleton").and_then(work)
+    }
+
+    fn begin_opening(&self, name: String) -> Opening<'_> {
+        let turn = self.turns.fetch_add(1, Ordering::Relaxed) + 1;
+        *locked(&self.opening) = Some((turn, name));
+        Opening { app: self, turn }
+    }
+
+    /// Puts a character in the place of the open one, unless one that was asked for later is there already.
+    fn put(&self, turn: u64, session: Session, watcher: Option<RecommendedWatcher>) {
+        let mut now = locked(&self.session);
+        if self.open.load(Ordering::Relaxed) > turn {
+            return;
+        }
+        self.open.store(turn, Ordering::Relaxed);
+        *now = Some(Arc::new(session));
+        *locked(&self.watcher) = watcher;
+    }
+
+    /// The open character, read again first if its files changed.
+    fn up_to_date(&self) -> Result<Arc<Session>> {
+        if !self.current()?.stale() {
+            return self.current();
+        }
+        let _one = locked(&self.reloading);
+        let session = self.current()?;
+        if !session.stale() {
+            return Ok(session);
+        }
+        let (again, done) = session.reread();
+        self.replace(&session, again);
+        done?;
+        self.current()
+    }
+
+    /// A new reading of `old`. It is thrown away if another character was opened meanwhile.
+    fn replace(&self, old: &Arc<Session>, new: Session) {
+        let mut now = locked(&self.session);
+        if now.as_ref().is_some_and(|session| Arc::ptr_eq(session, old)) {
+            *now = Some(Arc::new(new));
+        }
+    }
+
+    /// The name of the character that is on its way to the screen.
+    fn on_the_way(&self) -> Option<String> {
+        let reading = locked(&self.opening).as_ref().map(|o| o.1.clone());
+        reading.or_else(|| locked(&self.asked).as_ref().and_then(Asked::name))
+    }
+}
+
+/// Long work that splits itself up gets threads of its own. In the common ones its pieces would stand
+/// before those of a clip that the window asks for meanwhile, which then waits for all of it.
+fn aside<T: Send>(work: impl FnOnce() -> Result<T> + Send) -> Result<T> {
+    static THREADS: LazyLock<Option<ThreadPool>> = LazyLock::new(|| ThreadPoolBuilder::new().build().ok());
+    match &*THREADS {
+        Some(threads) => threads.install(work),
+        None => work(),
+    }
+}
+
+/// Runs slow work on a thread of its own, so that neither the window nor another command waits for it.
+async fn slow<T: Send + 'static>(
+    app: &AppHandle,
+    work: impl FnOnce(&AppHandle) -> Result<T> + Send + 'static,
+) -> Answer<T> {
+    let app = app.clone();
+    let done = tauri::async_runtime::spawn_blocking(move || answer(unbroken(|| work(&app)))).await;
+    done.unwrap_or_else(|error| Err(error.to_string()))
+}
+
+/// Slow work on the open character.
+async fn on_session<T: Send + 'static>(
+    app: &AppHandle,
+    work: impl FnOnce(&Session) -> Result<T> + Send + 'static,
+) -> Answer<T> {
+    slow(app, |app| work(&*app.state::<App>().current()?)).await
+}
+
 fn open(app: &AppHandle, root: &Path) -> Result<()> {
+    let state = app.state::<App>();
+    let name = root.file_name().map(|n| n.to_string_lossy().into_owned());
     // A heavy model takes a while, and the window says so. Without a name there is nothing to wait for.
-    app.emit("opening", root.file_name().map(|n| n.to_string_lossy()))?;
+    let reading = state.begin_opening(name.clone().unwrap_or_default());
+    app.emit("opening", name)?;
     let session = Session::open(root).inspect_err(|_| drop(app.emit("opening", None::<String>)))?;
     let root = session.project.root().to_owned();
     // The list is a convenience, so it never keeps a character from opening.
@@ -89,9 +227,7 @@ fn open(app: &AppHandle, root: &Path) -> Result<()> {
     watcher.watch(&root, RecursiveMode::Recursive)?;
     let handle = app.clone();
     std::thread::spawn(move || tell_changes(&receive, || handle.emit("changed", ())));
-    let state = app.state::<App>();
-    *state.session.lock().unwrap() = Some(session);
-    *state.watcher.lock().unwrap() = Some(watcher);
+    state.put(reading.turn, session, Some(watcher));
     Ok(())
 }
 
@@ -120,8 +256,11 @@ fn recent_list(app: &AppHandle) -> Result<PathBuf> {
 
 #[tauri::command]
 async fn recent_characters(app: AppHandle) -> Answer<Vec<Value>> {
-    let open = app.state::<App>().session.lock().unwrap().as_ref().map(|s| s.project.root().to_owned());
-    answer(recent_list(&app).map(|list| recent::show(&list, &shelf::made(), open.as_deref())))
+    slow(&app, |app| {
+        let open = app.state::<App>().current().ok().map(|s| s.project.root().to_owned());
+        Ok(recent::show(&recent_list(app)?, &shelf::made(), open.as_deref()))
+    })
+    .await
 }
 
 /// Opens the character in a folder that a person picked, or the only one below it. With several there it
@@ -143,47 +282,58 @@ fn open_in(app: &AppHandle, folder: &Path) -> Result<Value> {
 
 #[tauri::command]
 async fn open_folder(app: AppHandle, root: PathBuf) -> Answer<Value> {
-    answer(open_in(&app, &root))
+    slow(&app, move |app| open_in(app, &root)).await
 }
 
 /// A picture for a character on the launch screen that this window has not opened yet.
 #[tauri::command]
-async fn portrait(root: PathBuf, clip: Option<String>, size: usize) -> Answer<String> {
-    answer(Session::open(&root).and_then(|s| s.portrait(clip.as_deref(), size.clamp(16, 1024))))
+async fn portrait(app: AppHandle, root: PathBuf, clip: Option<String>, size: usize) -> Answer<String> {
+    slow(&app, move |_| Session::open(&root)?.portrait(clip.as_deref(), size.clamp(16, 1024))).await
 }
 
 /// Copies the open character out of a folder that will be deleted, and opens the copy. Returns its place.
 #[tauri::command]
 async fn keep_character(app: AppHandle) -> Answer<PathBuf> {
-    let project = app.state::<App>().with(|s| Ok(s.project.clone()))?;
-    answer((|| {
+    slow(&app, |app| {
+        let project = app.state::<App>().current()?.project.clone();
         let name = project.root().file_name().context("the character has no folder")?.to_string_lossy();
         let folder = adopt::free_folder(&shelf::home().context("the home folder is unknown")?, &name);
         project.copy_to(&folder)?;
         adopt::bring_model(project.root(), &folder)?;
-        open(&app, &folder)?;
+        open(app, &folder)?;
         project.report_moved(&folder)?;
         Ok(folder)
-    })())
+    })
+    .await
 }
 
 /// What the window was asked to open, once.
 #[tauri::command]
-fn asked(app: State<'_, App>) -> Option<Asked> {
-    app.asked.lock().unwrap().take()
+async fn asked(app: State<'_, App>) -> Answer<Option<Asked>> {
+    Ok(locked(&app.asked).take())
+}
+
+/// The name of the character that is being read or is about to be. The page asks at its start, because the
+/// event that tells of it may be over before the page listens.
+#[tauri::command]
+async fn opening(app: State<'_, App>) -> Answer<Option<String>> {
+    Ok(app.on_the_way())
 }
 
 /// The character that was asked for is on the screen now, and an agent may be waiting to hear that.
 #[tauri::command]
 async fn showing(app: State<'_, App>) -> Answer<()> {
-    // A folder that cannot be written to is still worth a look.
-    app.with(|s| Ok(drop(s.project.report_shown())))
+    app.with(|s| {
+        // A folder that cannot be written to is still worth a look.
+        drop(s.project.report_shown());
+        Ok(())
+    })
 }
 
 /// Whether a character is open, after the page was loaded again.
 #[tauri::command]
-fn started(app: State<'_, App>) -> bool {
-    app.session.lock().unwrap().is_some()
+async fn started(app: State<'_, App>) -> Answer<bool> {
+    Ok(app.current().is_ok())
 }
 
 /// Something outside wants a character on the screen: an agent, or the system for a dropped folder.
@@ -194,47 +344,57 @@ fn ask(app: &AppHandle, asked: Option<Asked>) {
         let _ = window.set_focus();
     }
     if asked.is_some() {
-        *app.state::<App>().asked.lock().unwrap() = asked;
+        *locked(&app.state::<App>().asked) = asked;
         let _ = app.emit("asked", ());
     }
 }
 
 #[tauri::command]
 async fn choose_folder(app: AppHandle) -> Answer<Value> {
-    let Some(folder) = app.dialog().file().blocking_pick_folder() else { return Ok(false.into()) };
-    answer(folder.into_path().map_err(Into::into).and_then(|f| open_in(&app, &f)))
+    slow(&app, |app| {
+        let Some(folder) = app.dialog().file().blocking_pick_folder() else { return Ok(false.into()) };
+        open_in(app, &folder.into_path()?)
+    })
+    .await
 }
 
 /// The file that the person picked: a model to make a character of, or None when they changed their mind.
 #[tauri::command]
 async fn choose_model(app: AppHandle) -> Answer<Option<PathBuf>> {
-    let picked = app.dialog().file().add_filter("3D", &["glb", "vrm", "fbx"]).blocking_pick_file();
-    answer(picked.map(|f| f.into_path().map_err(Into::into)).transpose())
+    slow(&app, |app| {
+        let picked = app.dialog().file().add_filter("3D", &["glb", "vrm", "fbx"]).blocking_pick_file();
+        Ok(picked.map(|f| f.into_path()).transpose()?)
+    })
+    .await
 }
 
 #[tauri::command]
 async fn choose_place(app: AppHandle) -> Answer<Option<PathBuf>> {
-    let picked = app.dialog().file().blocking_pick_folder();
-    answer(picked.map(|f| f.into_path().map_err(Into::into)).transpose())
+    slow(&app, |app| Ok(app.dialog().file().blocking_pick_folder().map(|f| f.into_path()).transpose()?)).await
 }
 
 /// The bytes of a model that the window turns into a GLB itself.
 #[tauri::command]
-async fn read_model(path: PathBuf) -> Answer<Response> {
-    answer(std::fs::read(&path).with_context(|| format!("cannot read {}", path.display())).map(Response::new))
+async fn read_model(app: AppHandle, path: PathBuf) -> Answer<Response> {
+    slow(&app, move |_| {
+        std::fs::read(&path).with_context(|| format!("cannot read {}", path.display())).map(Response::new)
+    })
+    .await
 }
 
 /// Keeps a GLB that the window made until the person has decided about it. Returns its place.
 #[tauri::command]
 async fn keep_model(app: AppHandle, request: tauri::ipc::Request<'_>) -> Answer<PathBuf> {
     let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else { return Err("no model was sent".into()) };
-    answer((|| {
+    let bytes = bytes.clone();
+    slow(&app, move |app| {
         let folder = app.path().app_cache_dir()?;
         std::fs::create_dir_all(&folder)?;
         let path = folder.join("converted.glb");
         std::fs::write(&path, bytes)?;
         Ok(path)
-    })())
+    })
+    .await
 }
 
 /// Where a new character of this name would go.
@@ -250,8 +410,8 @@ async fn new_place(app: AppHandle, name: String, inside: Option<PathBuf>) -> Ans
 }
 
 #[tauri::command]
-async fn examine(model: PathBuf, character: Character, part: Option<String>) -> Answer<Value> {
-    answer(adopt::examine(&model, &character, part.as_deref()))
+async fn examine(app: AppHandle, model: PathBuf, character: Character, part: Option<String>) -> Answer<Value> {
+    slow(&app, move |_| adopt::examine(&model, &character, part.as_deref())).await
 }
 
 /// Makes a folder with the model in it, and opens it. With `carry` the clips of the open character
@@ -266,58 +426,66 @@ async fn adopt_model(
     carry: bool,
     rigged: bool,
 ) -> Answer<Vec<String>> {
-    let from = if carry { Some(app.state::<App>().with(|s| Ok(s.project.clone()))?) } else { None };
-    answer(adopt::create(&folder, &model, &name, character).and_then(|()| {
+    slow(&app, move |app| {
+        let from = if carry { Some(app.state::<App>().current()?.project.clone()) } else { None };
+        adopt::create(&folder, &model, &name, character)?;
         if rigged {
-            app.state::<App>().rigging(|r| r.keep(&folder, &name)).map_err(anyhow::Error::msg)?;
+            app.state::<App>().rigging(|r| r.keep(&folder, &name))?;
         }
         let left = from.map_or(Ok(Vec::new()), |from| adopt::carry(&from, &folder))?;
-        open(&app, &folder)?;
+        open(app, &folder)?;
         Ok(left)
-    }))
+    })
+    .await
 }
 
 /// Starts giving a skeleton to a model that has none.
 #[tauri::command]
 async fn rig_open(app: AppHandle, model: PathBuf) -> Answer<Value> {
-    answer((|| {
+    slow(&app, move |app| {
         let folder = app.path().app_cache_dir()?.join("rigging");
         let rigging = Rigging::open(&model, &folder)?;
         let view = rigging.view()?;
-        *app.state::<App>().rigging.lock().unwrap() = Some(rigging);
+        *locked(&app.state::<App>().rigging) = Some(rigging);
         Ok(view)
-    })())
+    })
+    .await
 }
 
 #[tauri::command]
 async fn rig_move(
-    app: State<'_, App>,
+    app: AppHandle,
     name: String,
     left: Option<f64>,
     forward: Option<f64>,
     up: Option<f64>,
 ) -> Answer<Value> {
-    app.rigging(|r| r.move_joint(&name, left, forward, up))
+    slow(&app, move |app| app.state::<App>().rigging(|r| r.move_joint(&name, left, forward, up))).await
 }
 
 #[tauri::command]
-async fn rig_turn(app: State<'_, App>) -> Answer<Value> {
-    app.rigging(Rigging::turn)
+async fn rig_turn(app: AppHandle) -> Answer<Value> {
+    slow(&app, |app| app.state::<App>().rigging(Rigging::turn)).await
 }
 
 /// Takes some seconds, and tells how far it is with `rigging` events.
 #[tauri::command]
 async fn rig_bind(app: AppHandle) -> Answer<Value> {
-    app.state::<App>().rigging(|r| {
-        r.bind(&|done| {
-            let _ = app.emit("rigging", done);
+    slow(&app, |app| {
+        app.state::<App>().rigging(|r| {
+            aside(|| {
+                r.bind(&|done| {
+                    let _ = app.emit("rigging", done);
+                })
+            })
         })
     })
+    .await
 }
 
 #[tauri::command]
-async fn rig_save(app: State<'_, App>) -> Answer<PathBuf> {
-    app.rigging(|r| r.save())
+async fn rig_save(app: AppHandle) -> Answer<PathBuf> {
+    slow(&app, |app| app.state::<App>().rigging(|r| r.save())).await
 }
 
 /// The open character: where its model is and what its file says.
@@ -330,21 +498,26 @@ async fn character(app: State<'_, App>) -> Answer<(PathBuf, Character)> {
 }
 
 #[tauri::command]
-async fn change_character(app: State<'_, App>, character: Character) -> Answer<()> {
-    app.with(|s| adopt::change(s.project.root(), character))
+async fn change_character(app: AppHandle, character: Character) -> Answer<()> {
+    slow(&app, move |app| {
+        let state = app.state::<App>();
+        let _one = locked(&state.writing);
+        adopt::change(state.current()?.project.root(), character)
+    })
+    .await
 }
 
 /// The model without any clip, in the form of a clip that does not move.
 #[tauri::command]
-async fn rest(app: State<'_, App>) -> Answer<Value> {
-    app.with(|s| Ok(s.rest()))
+async fn rest(app: AppHandle) -> Answer<Value> {
+    on_session(&app, |s| Ok(s.rest())).await
 }
 
 /// Puts the example knight into a folder of the person's choice and opens it.
 #[tauri::command]
 async fn take_knight(app: AppHandle) -> Answer<bool> {
-    let Some(folder) = app.dialog().file().blocking_pick_folder() else { return Ok(false) };
-    answer((|| {
+    slow(&app, |app| {
+        let Some(folder) = app.dialog().file().blocking_pick_folder() else { return Ok(false) };
         let folder = folder.into_path()?.join("knight");
         std::fs::create_dir_all(&folder)?;
         for (name, bytes) in KNIGHT {
@@ -354,141 +527,161 @@ async fn take_knight(app: AppHandle) -> Answer<bool> {
                 std::fs::write(&path, bytes).with_context(|| format!("cannot write {}", path.display()))?;
             }
         }
-        open(&app, &folder)?;
+        open(app, &folder)?;
         Ok(true)
-    })())
+    })
+    .await
 }
 
 #[tauri::command]
-async fn overview(app: State<'_, App>) -> Answer<Value> {
-    app.with(|s| {
-        let reloaded = s.refresh()?;
-        let mut overview = s.overview()?;
-        overview["reloaded"] = reloaded.into();
+async fn overview(app: AppHandle) -> Answer<Value> {
+    slow(&app, |app| {
+        let session = app.state::<App>().up_to_date()?;
+        let mut overview = session.overview()?;
+        // Another number than before means that the model has to be loaded again.
+        overview["read"] = session.read.into();
         Ok(overview)
     })
+    .await
 }
 
 #[tauri::command]
-async fn model(app: State<'_, App>) -> Answer<Response> {
-    app.with(|s| s.model()).map(Response::new)
+async fn model(app: AppHandle) -> Answer<Response> {
+    on_session(&app, |s| s.model()).await.map(Response::new)
 }
 
 #[tauri::command]
-async fn clip(app: State<'_, App>, id: String, version: Option<u32>) -> Answer<Value> {
-    app.with(|s| s.clip(&id, version))
+async fn clip(app: AppHandle, id: String, version: Option<u32>) -> Answer<Value> {
+    on_session(&app, move |s| s.clip(&id, version)).await
 }
 
 #[tauri::command]
-async fn variant(app: State<'_, App>, id: String, index: usize) -> Answer<Value> {
-    app.with(|s| s.variant(&id, index))
+async fn variant(app: AppHandle, id: String, index: usize) -> Answer<Value> {
+    on_session(&app, move |s| s.variant(&id, index)).await
 }
 
 #[tauri::command]
-async fn strip(
-    app: State<'_, App>,
-    id: String,
-    version: Option<u32>,
-    frames: Vec<usize>,
-    size: usize,
-) -> Answer<String> {
-    app.with(|s| s.strip(&id, version, &frames, size.clamp(16, 400)))
+async fn strip(app: AppHandle, id: String, version: Option<u32>, frames: Vec<usize>, size: usize) -> Answer<String> {
+    slow(&app, move |app| {
+        let state = app.state::<App>();
+        let session = state.current()?;
+        let _one = locked(&state.drawing);
+        session.strip(&id, version, &frames, size.clamp(16, 400))
+    })
+    .await
 }
 
 #[tauri::command]
 async fn accept(app: State<'_, App>, id: String, version: Option<u32>) -> Answer<()> {
-    app.with(|s| s.project.accept(&id, version))
+    app.change(|s| s.project.accept(&id, version))
 }
 
 #[tauri::command]
 async fn keep(app: State<'_, App>, id: String) -> Answer<u32> {
-    app.with(|s| s.project.record(&id, animwright_project::Author::Agent, ""))
+    app.change(|s| s.project.record(&id, animwright_project::Author::Agent, ""))
 }
 
 #[tauri::command]
 async fn restore(app: State<'_, App>, id: String, version: u32) -> Answer<u32> {
-    app.with(|s| s.restore(&id, version))
+    app.change(|s| s.restore(&id, version))
 }
 
 #[tauri::command]
 async fn add_mark(app: State<'_, App>, mark: Mark) -> Answer<u32> {
-    app.with(|s| s.project.add_mark(mark))
+    app.change(|s| s.project.add_mark(mark))
 }
 
 #[tauri::command]
 async fn remove_mark(app: State<'_, App>, id: u32) -> Answer<()> {
-    app.with(|s| s.project.remove_mark(id))
+    app.change(|s| s.project.remove_mark(id))
 }
 
 #[tauri::command]
 async fn hold(app: State<'_, App>, on: bool) -> Answer<()> {
-    app.with(|s| s.project.hold(on))
+    app.change(|s| s.project.hold(on))
 }
 
 /// The clip as sprites with these settings.
 #[tauri::command]
-async fn sprites(app: State<'_, App>, id: String, version: Option<u32>, settings: Settings) -> Answer<Value> {
-    app.with(|s| s.sprites(&id, version, &settings))
+async fn sprites(app: AppHandle, id: String, version: Option<u32>, settings: Settings) -> Answer<Value> {
+    slow(&app, move |app| {
+        let state = app.state::<App>();
+        let session = state.current()?;
+        let _one = locked(&state.baking);
+        aside(|| session.sprites(&id, version, &settings))
+    })
+    .await
 }
 
 #[tauri::command]
 async fn set_sprites(app: State<'_, App>, settings: Settings) -> Answer<()> {
-    app.with(|s| settings.save(s.project.root()))
+    app.change(|s| settings.save(s.project.root()))
 }
 
 #[tauri::command]
-async fn save_sprites(app: State<'_, App>, id: String, version: Option<u32>) -> Answer<PathBuf> {
-    app.with(|s| s.save_sprites(&id, version))
+async fn save_sprites(app: AppHandle, id: String, version: Option<u32>) -> Answer<PathBuf> {
+    slow(&app, move |app| {
+        let state = app.state::<App>();
+        let session = state.current()?;
+        let _one = locked(&state.baking);
+        aside(|| session.save_sprites(&id, version))
+    })
+    .await
 }
 
 #[tauri::command]
 async fn use_variant(app: State<'_, App>, id: String, index: usize) -> Answer<u32> {
-    app.with(|s| s.use_variant(&id, index))
+    app.change(|s| s.use_variant(&id, index))
 }
 
 #[tauri::command]
 async fn reject_variant(app: State<'_, App>, id: String, index: usize, why: String) -> Answer<()> {
-    app.with(|s| s.reject_variant(&id, index, &why))
+    app.change(|s| s.reject_variant(&id, index, &why))
 }
 
 #[tauri::command]
 async fn add_taste(app: State<'_, App>, taste: Taste) -> Answer<()> {
-    app.with(|s| s.project.set_taste(|all| all.push(taste)))
+    app.change(|s| s.project.set_taste(|all| all.push(taste)))
 }
 
 #[tauri::command]
 async fn remove_taste(app: State<'_, App>, taste: Taste) -> Answer<()> {
-    app.with(|s| s.project.set_taste(|all| all.retain(|t| *t != taste)))
+    app.change(|s| s.project.set_taste(|all| all.retain(|t| *t != taste)))
 }
 
 /// Where the clips go: the folder that the person picks, or the right place in the project of a game.
 #[tauri::command]
 async fn export_place(app: AppHandle, engine: String, sprites: bool) -> Answer<Option<PathBuf>> {
-    let picked = app.dialog().file().blocking_pick_folder();
-    let Some(picked) = picked.map(|p| p.into_path().map_err(|e| e.to_string())).transpose()? else { return Ok(None) };
-    app.state::<App>().with(|s| {
-        let name = s.project.root().file_name().context("the character has no folder")?.to_string_lossy();
+    slow(&app, move |app| {
+        let Some(picked) = app.dialog().file().blocking_pick_folder() else { return Ok(None) };
+        let picked = picked.into_path()?;
+        let session = app.state::<App>().current()?;
+        let name = session.project.root().file_name().context("the character has no folder")?.to_string_lossy();
         let name = if sprites { format!("{name}-sprites") } else { name.into_owned() };
         Ok(Some(export::place(&engine, &picked, &name)))
     })
+    .await
 }
 
 #[tauri::command]
 async fn export_clips(
-    app: State<'_, App>,
+    app: AppHandle,
     engine: String,
     sprites: bool,
     folder: Option<PathBuf>,
     travel: bool,
     drafts: bool,
 ) -> Answer<Value> {
-    let (character, root) = app.with(|s| Ok((s.project.character(), s.project.root().to_owned())))?;
-    let own = || root.join("export").join(if sprites { format!("{engine}-sprites") } else { engine.clone() });
-    let folder = folder.unwrap_or_else(own);
-    if sprites {
-        return answer(export::export_sprites(&engine, &character, &folder, drafts));
-    }
-    answer(export::export(&engine, &character, &folder, travel, drafts))
+    on_session(&app, move |s| {
+        let (character, root) = (s.project.character(), s.project.root());
+        let own = || root.join("export").join(if sprites { format!("{engine}-sprites") } else { engine.clone() });
+        let folder = folder.unwrap_or_else(own);
+        aside(|| match sprites {
+            true => export::export_sprites(&engine, &character, &folder, drafts),
+            false => export::export(&engine, &character, &folder, travel, drafts),
+        })
+    })
+    .await
 }
 
 /// Whether the engine imported the export well, and what it said. Nothing until it has done so.
@@ -511,7 +704,7 @@ fn main() -> ExitCode {
     }
     let first = App::default();
     let here = std::env::current_dir().unwrap_or_default();
-    *first.asked.lock().unwrap() = Asked::from_args(&args, &here);
+    *locked(&first.asked) = Asked::from_args(&args, &here);
     std::thread::spawn(agents::refresh);
     tauri::Builder::default()
         // The first of the plugins, so that a second window never gets far.
@@ -524,6 +717,7 @@ fn main() -> ExitCode {
         .manage(update::Waiting::default())
         .invoke_handler(tauri::generate_handler![
             asked,
+            opening,
             showing,
             started,
             portrait,
@@ -587,4 +781,108 @@ fn main() -> ExitCode {
             }
         });
     ExitCode::SUCCESS
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn knight() -> (tempfile::TempDir, Session) {
+        let folder = tempfile::tempdir().unwrap();
+        let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/knight");
+        for name in ["Knight.glb", "character.toml", "attack.toml"] {
+            std::fs::copy(example.join(name), folder.path().join(name)).unwrap();
+        }
+        let session = Session::open(folder.path()).unwrap();
+        (folder, session)
+    }
+
+    #[test]
+    fn a_read_does_not_wait_for_slow_work() {
+        let (_folder, session) = knight();
+        let app = App::default();
+        app.put(1, session, None);
+        let (go, wait) = channel::<()>();
+        let (tell, started) = channel::<()>();
+        std::thread::scope(|scope| {
+            // Slow work holds the character and the locks of its kind until it is let go.
+            let app = &app;
+            scope.spawn(move || {
+                app.with(|_| {
+                    let _held = (locked(&app.baking), locked(&app.drawing));
+                    tell.send(()).unwrap();
+                    wait.recv().unwrap();
+                    Ok(())
+                })
+            });
+            started.recv().unwrap();
+            let (done, read) = channel();
+            scope.spawn(move || done.send(app.up_to_date().and_then(|s| s.overview())).unwrap());
+            let overview = read.recv_timeout(Duration::from_secs(60));
+            go.send(()).unwrap();
+            assert!(overview.expect("the read waited").is_ok());
+        });
+    }
+
+    #[test]
+    fn a_change_of_files_is_read_and_never_takes_the_place_of_another_character() {
+        let (folder, session) = knight();
+        let (_other, newer) = knight();
+        let app = App::default();
+        app.put(1, session, None);
+        let before = app.current().unwrap();
+        assert_eq!(app.up_to_date().unwrap().read, before.read);
+        let character = folder.path().join("character.toml");
+        let text = std::fs::read_to_string(&character).unwrap();
+        std::fs::write(&character, format!("{text}\n")).unwrap();
+        assert!(app.up_to_date().unwrap().read > before.read);
+
+        // A reading that ends after another character was opened is thrown away, and so is an older opening.
+        let old = app.current().unwrap();
+        let again = old.reread().0;
+        app.put(3, newer, None);
+        let open = app.current().unwrap().read;
+        app.replace(&old, again);
+        app.put(2, old.reread().0, None);
+        assert_eq!(app.current().unwrap().read, open);
+    }
+
+    #[test]
+    fn what_is_on_its_way_is_named() {
+        let app = App::default();
+        assert_eq!(app.on_the_way(), None);
+        *locked(&app.asked) = Some(Asked::new("/games/zoo".into(), None));
+        assert_eq!(app.on_the_way().as_deref(), Some("zoo"));
+        locked(&app.asked).take();
+        let reading = app.begin_opening("hero".into());
+        assert_eq!(app.on_the_way().as_deref(), Some("hero"));
+        drop(reading);
+        assert_eq!(app.on_the_way(), None);
+    }
+
+    #[test]
+    fn a_panic_in_one_command_does_not_stop_the_next() {
+        let folder = tempfile::tempdir().unwrap();
+        let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/knight");
+        for name in ["Knight.glb", "character.toml", "attack.toml"] {
+            std::fs::copy(example.join(name), folder.path().join(name)).unwrap();
+        }
+        let app = App::default();
+        app.put(1, Session::open(folder.path()).unwrap(), None);
+        let failed = app.with(|_| -> Result<()> { panic!("frame 99 of 27") });
+        assert_eq!(failed.unwrap_err(), "the window failed on this: frame 99 of 27");
+        assert!(app.with(|s| s.overview()).is_ok());
+
+        // Even a lock that was left poisoned is taken again.
+        let _ = std::thread::scope(|scope| {
+            scope
+                .spawn(|| {
+                    let _held = locked(&app.session);
+                    panic!("while holding the lock");
+                })
+                .join()
+        });
+        assert!(app.session.is_poisoned());
+        assert!(app.with(|s| s.overview()).is_ok());
+    }
 }

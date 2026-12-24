@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use animwright_project::{CHARACTER, Project, now, shelf};
+use animwright_project::{Project, character_file, now, shelf};
 use anyhow::{Context, Result, bail};
 
 const PROGRAM: &str = "animwright-app";
@@ -14,7 +14,7 @@ const PATIENCE: Duration = Duration::from_secs(40);
 
 /// Opens the character, on this clip if one is given. Says whether the person sees it now.
 pub fn show(character: &Path, clip: Option<&Path>) -> Result<String> {
-    let file = if character.is_dir() { character.join(CHARACTER) } else { character.to_owned() };
+    let file = character_file(character);
     let project =
         Project::of_character(&file).with_context(|| format!("{} is not a character.toml", character.display()))?;
     let clip = clip

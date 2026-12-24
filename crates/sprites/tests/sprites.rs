@@ -197,3 +197,26 @@ fn variants_of_a_2d_clip_pass_differ_and_can_be_saved() {
     let wrong = knight.parse(&text.replace("leg_l.right", "leg_l.turn")).unwrap_err();
     assert!(format!("{wrong:#}").contains("write leg_l.right or leg_l.up"), "{wrong:#}");
 }
+
+#[test]
+fn a_flat_clip_and_a_job_with_wrong_numbers_are_refused() {
+    let puppet = Puppet::load(&example("knight-2d/character.toml")).unwrap();
+    let clip = std::fs::read_to_string(example("knight-2d/attack.toml")).unwrap();
+    let parsed = puppet.parse(&clip).unwrap();
+    for (frames, fps, limit) in [(100_000_000, 24.0, "from 1 to 7200"), (26, 1e9, "at most 240")] {
+        let mut wrong = parsed.clone();
+        (wrong.frames, wrong.fps) = (frames, fps);
+        let error = puppet.parse(&wrong.to_toml().unwrap()).unwrap_err().to_string();
+        assert!(error.contains(limit), "{error}");
+    }
+    let empty = puppet.parse("").unwrap_err().to_string();
+    assert!(empty.contains("a clip file needs `name`"), "{empty}");
+
+    let folder = tempfile::tempdir().unwrap();
+    RgbaImage::from_pixel(8, 8, Rgba([255; 4])).save(folder.path().join("sheet.png")).unwrap();
+    for (more, limit) in [("grid = [100000, 100000]", "at most 1024 cells"), ("height = nan", "height must be")] {
+        let text = format!("name = \"a\"\nsheet = \"sheet.png\"\n{more}\n");
+        let error = align(&toml::from_str::<Job>(&text).unwrap(), folder.path()).err().unwrap().to_string();
+        assert!(error.contains(limit), "{error}");
+    }
+}

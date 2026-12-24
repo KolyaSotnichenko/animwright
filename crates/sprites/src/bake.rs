@@ -22,7 +22,7 @@ pub fn bake(rig: &Rig, clip: &Clip, motion: &Motion, settings: &Settings) -> Res
         .par_iter()
         .map(|(direction, frame)| renderer.reach(direction.turn(), settings.tilt, frame))
         .reduce(|| [0.0; 4], |a, b| std::array::from_fn(|i| a[i].max(b[i])));
-    let (cell, pivot) = settings.cell(reach.map(|r| r * scale));
+    let (cell, pivot) = settings.cell(reach.map(|r| r * scale))?;
     fits(settings.directions.len(), frames.len(), cell)?;
     let mut drawn = jobs
         .par_iter()

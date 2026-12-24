@@ -535,7 +535,7 @@ impl Wall {
             high += above * weight;
             sum += weight;
         }
-        (nearest < reach * reach).then(|| high / sum * placed.size)
+        (nearest < reach * reach).then_some(high / sum * placed.size)
     }
 }
 

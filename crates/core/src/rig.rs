@@ -155,7 +155,51 @@ fn is_default<T: Default + PartialEq>(value: &T) -> bool {
 impl Character {
     /// Reads the file alone, without the model.
     pub fn read(path: &Path) -> Result<Self> {
-        toml::from_str(&crate::read_text(path)?).map_err(|e| Error::Invalid(format!("{}: {e}", path.display())))
+        let invalid = |what: String| Error::Invalid(format!("{}: {what}", path.display()));
+        let character: Self = toml::from_str(&crate::read_text(path)?).map_err(|e| {
+            let text = e.to_string();
+            match text.contains("missing field `model`") {
+                true => invalid(format!(
+                    "{}\ncharacter.toml needs at least `model = \"file.glb\"`, the path of the model beside it",
+                    text.trim_end()
+                )),
+                false => invalid(text),
+            }
+        })?;
+        character.validate().map_err(|e| invalid(e.to_string()))?;
+        Ok(character)
+    }
+
+    /// Numbers that would give nonsense are refused before any work is done with them.
+    pub fn validate(&self) -> Result<()> {
+        let invalid = |message: String| Err(Error::Invalid(message));
+        if let Some(scale) = self.scale
+            && !(0.0001..=10_000.0).contains(&scale)
+        {
+            return invalid(format!(
+                "scale must be a number from 0.0001 to 10000, not {scale}: use 0.01 for a model made in centimetres"
+            ));
+        }
+        for cloth in &self.cloth {
+            let place = format!("cloth \"{}\"", cloth.name);
+            for (name, value) in [("stiffness", cloth.stiffness), ("air", cloth.air)] {
+                if value.is_some_and(|v| !(0.0..=1.0).contains(&v)) {
+                    return invalid(format!("{place}: {name} must be a number from 0 to 1"));
+                }
+            }
+            if cloth.columns.is_some_and(|c| !(2..=32).contains(&c)) {
+                return invalid(format!("{place}: columns must be from 2 to 32"));
+            }
+            if cloth.rows.is_some_and(|r| !(1..=12).contains(&r)) {
+                return invalid(format!("{place}: rows must be from 1 to 12"));
+            }
+        }
+        for part in &self.part {
+            if part.path.iter().flatten().flatten().any(|v| !v.is_finite()) {
+                return invalid(format!("part \"{}\": path needs numbers", part.name));
+            }
+        }
+        Ok(())
     }
 
     pub fn to_toml(&self) -> Result<String> {
@@ -274,9 +318,10 @@ pub(crate) fn engine(v: DVec3) -> DVec3 {
 
 impl Rig {
     pub fn from_glb(bytes: &[u8], character: &Character) -> Result<Self> {
+        character.validate()?;
         let prepared = object::prepare(bytes, character)?;
         let gltf::Gltf { document, blob } = gltf::Gltf::from_slice(prepared.as_deref().unwrap_or(bytes))?;
-        let blob = blob.ok_or_else(|| Error::Invalid("the model must be a single .glb file".into()))?;
+        let blob = crate::binary(&document, blob)?;
         let data = |buffer: gltf::Buffer| match buffer.source() {
             gltf::buffer::Source::Bin => Some(blob.as_slice()),
             gltf::buffer::Source::Uri(_) => None,
@@ -397,7 +442,7 @@ impl Rig {
                 };
                 let count = mesh_out.vertices.len();
                 mesh_out.triangles.extend(
-                    indices.chunks_exact(3).filter(|t| t.iter().all(|i| *i < count)).map(|t| Triangle {
+                    indices.as_chunks::<3>().0.iter().filter(|t| t.iter().all(|i| *i < count)).map(|t| Triangle {
                         vertices: [t[0], t[1], t[2]],
                         color: [r, g, b],
                         texture,

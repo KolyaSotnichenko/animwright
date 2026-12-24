@@ -34,15 +34,15 @@ class Body {
     const at = Math.min(Math.max(time, 0), last);
     const a = clip.motion[Math.floor(at)];
     const b = clip.motion[Math.min(Math.floor(at) + 1, last)];
-    const t = at - Math.floor(at);
+    const part = at - Math.floor(at);
     this.bones.forEach((bone, i) => {
       const k = i * 8;
-      bone.position.set(a[k] + (b[k] - a[k]) * t, a[k + 1] + (b[k + 1] - a[k + 1]) * t, a[k + 2] + (b[k + 2] - a[k + 2]) * t);
-      bone.quaternion.fromArray(a, k + 3).slerp(this.turn.fromArray(b, k + 3), t);
-      bone.scale.setScalar(a[k + 7] + (b[k + 7] - a[k + 7]) * t);
+      bone.position.set(a[k] + (b[k] - a[k]) * part, a[k + 1] + (b[k + 1] - a[k + 1]) * part, a[k + 2] + (b[k + 2] - a[k + 2]) * part);
+      bone.quaternion.fromArray(a, k + 3).slerp(this.turn.fromArray(b, k + 3), part);
+      bone.scale.setScalar(a[k + 7] + (b[k + 7] - a[k + 7]) * part);
     });
     const [now, then] = [clip.shapes[Math.floor(at)], clip.shapes[Math.min(Math.floor(at) + 1, last)]];
-    this.mesh.morphTargetInfluences?.forEach((_, i, all) => { all[i] = now ? now[i] + (then[i] - now[i]) * t : 0; });
+    this.mesh.morphTargetInfluences?.forEach((_, i, all) => { all[i] = now ? now[i] + (then[i] - now[i]) * part : 0; });
   }
 }
 
@@ -53,7 +53,6 @@ export class Stage {
     this.pen = over.getContext('2d');
     this.renderer = new T.WebGLRenderer({ canvas, antialias: true, alpha: true });
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = T.PCFSoftShadowMap;
     this.scene = new T.Scene();
     this.camera = new T.PerspectiveCamera(30, 1, 0.01, 1000);
     this.camera.up.set(0, 0, 1);
@@ -64,7 +63,8 @@ export class Stage {
     this.sun = new T.DirectionalLight('#fff6e8', 2.4);
     this.sun.castShadow = true;
     this.sun.shadow.mapSize.set(2048, 2048);
-    this.sun.shadow.bias = -0.0005;
+    // How many texels the edge is spread over. Only the ground receives shadows, so no bias is needed.
+    this.sun.shadow.radius = 4;
     this.scene.add(this.sun, this.sun.target);
     this.layers = { skeleton: false, near: false, path: true };
     this.ghosts = [];
@@ -126,25 +126,39 @@ export class Stage {
   }
 
   floor() {
-    const step = this.height / 4;
+    const box = this.model.geometry.boundingBox;
+    // A wide object may be low, and its floor still has to hold all of it.
+    this.reach = Math.max(this.height, box.max.x - box.min.x, box.max.y - box.min.y);
+    const step = this.reach / 4;
     const count = 12;
     const lines = [];
+    // In pieces of one square: a long line that passes the eye on one side is then thrown away whole
+    // instead of being cut there, far off the screen.
     for (let i = -count; i <= count; i++) {
-      lines.push(i * step, -count * step, 0, i * step, count * step, 0, -count * step, i * step, 0, count * step, i * step, 0);
+      for (let j = -count; j < count; j++) {
+        lines.push(i * step, j * step, 0, i * step, (j + 1) * step, 0, j * step, i * step, 0, (j + 1) * step, i * step, 0);
+      }
     }
     const geometry = new T.BufferGeometry();
     geometry.setAttribute('position', new T.BufferAttribute(new Float32Array(lines), 3));
     const grid = new T.LineSegments(geometry, new T.LineBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.09 }));
-    const shade = new T.Mesh(new T.PlaneGeometry(this.height * 4, this.height * 4), new T.ShadowMaterial({ opacity: 0.32 }));
-    shade.receiveShadow = true;
-    shade.position.z = -0.001;
+    this.shade = new T.Mesh(new T.PlaneGeometry(1, 1), new T.ShadowMaterial({ opacity: 0.32 }));
+    this.shade.receiveShadow = true;
     this.ground = new T.Group();
-    this.ground.add(grid, shade);
+    this.ground.add(grid, this.shade);
     this.scene.add(this.ground);
-    const h = this.height;
-    this.sun.position.set(-h, -h * 1.2, h * 2.4);
-    Object.assign(this.sun.shadow.camera, { left: -h * 2, right: h * 2, top: h * 2, bottom: -h * 2, near: 0.01, far: h * 7 });
+    this.light(new T.Vector3(), this.reach);
+  }
+
+  /** Puts the sun, its shadow and the ground that shows it around a motion of this size. */
+  light(center, size) {
+    this.sun.target.position.set(center.x, center.y, 0);
+    this.sun.position.set(-size, -size * 1.2, size * 2.4).add(this.sun.target.position);
+    const half = size * 1.5;
+    Object.assign(this.sun.shadow.camera, { left: -half, right: half, top: half, bottom: -half, near: size * 0.1, far: size * 7 });
     this.sun.shadow.camera.updateProjectionMatrix();
+    this.shade.scale.setScalar(half * 2);
+    this.shade.position.set(center.x, center.y, -size * 0.0005);
   }
 
   /** Points the camera so that the whole motion fits. */
@@ -166,10 +180,10 @@ export class Stage {
     low.z = Math.min(low.z, 0);
     const center = low.clone().add(high).multiplyScalar(0.5);
     const size = Math.max(high.distanceTo(low) * 0.8, this.height * 1.2);
+    this.light(center, size);
     this.controls.target.copy(center);
     this.camera.position.copy(center).add(new T.Vector3(-0.62, -1, 0.36).normalize().multiplyScalar(size * 2.05));
-    this.camera.near = size / 100;
-    this.camera.far = size * 60;
+    this.far = size * 60;
     this.controls.update();
     this.framed = true;
   }
@@ -256,6 +270,11 @@ export class Stage {
   }
 
   look(x, y, w, h) {
+    // The near side goes with the distance and never comes close to the eye: whatever is cut there runs far
+    // off the screen, and depth is coarser for it.
+    const away = this.camera.position.distanceTo(this.controls.target);
+    this.camera.near = Math.min(away / 2, Math.max(away / 20, this.reach * 0.03));
+    this.camera.far = away + this.far;
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setViewport(x, this.tall - y - h, w, h);

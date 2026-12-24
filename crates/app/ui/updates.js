@@ -11,7 +11,8 @@ export function watch(place, failed) {
   let busy = false;
   const look = async () => {
     if (busy) return;
-    const news = await invoke('find_update').catch(() => undefined);
+    // Without a connection there is nothing to tell the person.
+    const news = await invoke('find_update').catch((error) => { console.error(error); });
     if (news === undefined || busy) return;
     fill(place, news && h('button', { type: 'button', cls: 'b p', 'aria-label': t('Update to {version}', { version: news.version }), 'data-tip': t('Downloads the new version and restarts Animwright. Your clips stay as they are.'), onclick: install }, t('Update to {version}', { version: news.version })));
   };

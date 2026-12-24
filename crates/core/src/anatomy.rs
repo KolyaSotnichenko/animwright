@@ -408,7 +408,7 @@ impl Body<'_> {
                 )));
             }
             let nodes = part.bones.iter().map(|b| node(b)).collect::<Result<Vec<_>>>()?;
-            let toes = part.toes.as_deref().map(&node).transpose()?;
+            let toes = part.toes.as_deref().map(node).transpose()?;
             let place = format!("[[part]] {}", part.name);
             if nodes.len() < if part.kind == PartKind::Leg { 2 } else { 1 } {
                 return Err(Error::Invalid(format!("{place}: needs more bones")));

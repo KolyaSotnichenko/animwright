@@ -17,6 +17,22 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # What can be told without running anything, on one system.
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # Clippy builds the window too.
+      - run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # A fixed version, so that a new release of ESLint does not fail a change that has nothing to do with it.
+      - run: npx --yes eslint@10.17.0 -c crates/app/eslint.config.mjs crates/app/ui
+
   check:
     strategy:
       fail-fast: false
@@ -27,7 +43,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev webkitgtk-webdriver xvfb
       - uses: Swatinem/rust-cache@v2
       # One system is enough to see that Godot plays what the export writes.
       - if: runner.os == 'Linux'
@@ -36,6 +52,25 @@ jobs:
           unzip -q godot.zip -d "$RUNNER_TEMP/godot"
           echo "GODOT=$RUNNER_TEMP/godot/Godot_v4.7-stable_linux.x86_64" >> "$GITHUB_ENV"
       - run: cargo test --release --workspace
+      # The window itself, driven as a person drives it. Only WebKitGTK offers that without more tools.
+      - if: runner.os == 'Linux'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # The tests above do not leave the programs where the window tests look for them.
+      - if: runner.os == 'Linux'
+        run: cargo build --release -p animwright-app -p animwright-cli
+      - if: runner.os == 'Linux'
+        run: xvfb-run -a -s "-screen 0 1600x1000x24" npm test
+        working-directory: crates/app/ui-tests
+        timeout-minutes: 15
+      # What the window showed when a test failed.
+      - if: failure() && runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: window-screenshots
+          path: crates/app/ui-tests/screenshots
+          if-no-files-found: ignore
       - if: github.event_name == 'push'
         run: npx --yes @tauri-apps/cli@2 build
         working-directory: crates/app

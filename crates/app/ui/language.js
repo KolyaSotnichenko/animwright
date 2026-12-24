@@ -23,8 +23,8 @@ export function count(n, forms) {
 /** Texts that are written in the page itself. */
 export function page() {
   document.documentElement.lang = lang;
-  for (const name of ['aria-label', 'data-tip', 'placeholder']) {
-    document.querySelectorAll(`[${name}]`).forEach((e) => e.setAttribute(name, t(e.getAttribute(name))));
+  for (const attribute of ['aria-label', 'data-tip', 'placeholder']) {
+    document.querySelectorAll(`[${attribute}]`).forEach((e) => e.setAttribute(attribute, t(e.getAttribute(attribute))));
   }
   document.querySelectorAll('[data-text]').forEach((e) => { e.textContent = t(e.dataset.text); });
 }

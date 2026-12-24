@@ -1,8 +1,13 @@
 //! An opened project and everything the window shows about it.
+//!
+//! What was read of a character never changes. A change of its files makes a new `Session`, so slow work
+//! keeps the one it started with and holds up nothing else.
 
 use std::collections::HashMap;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::SystemTime;
 
 use animwright_cli::work::Figure;
@@ -23,11 +28,37 @@ use crate::flat;
 
 pub struct Session {
     pub project: Project,
-    figure: Figure,
+    /// Which reading of a character this is, so that the page knows when to load the model again.
+    pub read: u64,
+    figure: Arc<Figure>,
     /// Plays the animations that the model came with.
-    player: Option<Player>,
-    character: SystemTime,
+    player: Arc<Option<Player>>,
+    /// Of `character.toml` and of the model, as they were when they were read.
+    sources: [Option<Stamp>; 2],
+    // Every change of a file asks for the whole list again, and solving every clip takes seconds.
+    /// Name and checks of each clip file.
+    measured: Mutex<HashMap<PathBuf, (Stamp, Value)>>,
+    /// Which version each clip file holds.
+    current: Mutex<HashMap<PathBuf, Found>>,
 }
+
+/// A new number for every reading.
+fn reading() -> u64 {
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    LAST.fetch_add(1, Ordering::Relaxed) + 1
+}
+
+/// What is kept here is only ever added whole, so a panic elsewhere spoils nothing.
+fn kept<T>(cache: &Mutex<T>) -> MutexGuard<'_, T> {
+    cache.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Time of the last change and length of a file.
+type Stamp = (SystemTime, u64);
+/// Number and time of the versions of a clip, which say whether the history is the same.
+type Known = Vec<(u32, u64)>;
+/// The version that was found, and what the file and the history were then.
+type Found = (Stamp, Known, Option<u32>);
 
 /// Clips with such names are animations of the model file.
 const OWN: &str = "own:";
@@ -42,21 +73,30 @@ impl Session {
     pub fn open(root: &Path) -> Result<Self> {
         let project = Project::open(root)?;
         let figure = Figure::load(&project.character())?;
-        let character = changed(&project.character());
+        let sources = sources(&project);
         let player = player(&project);
-        Ok(Self { project, figure, player, character })
+        Ok(Self::new(project, Arc::new(figure), Arc::new(player), sources))
     }
 
-    /// Reads the model again if `character.toml` changed. Returns whether it did.
-    pub fn refresh(&mut self) -> Result<bool> {
-        let now = changed(&self.project.character());
-        if now == self.character {
-            return Ok(false);
-        }
-        self.character = now;
-        self.figure = Figure::load(&self.project.character())?;
-        self.player = player(&self.project);
-        Ok(true)
+    fn new(project: Project, figure: Arc<Figure>, player: Arc<Option<Player>>, sources: [Option<Stamp>; 2]) -> Self {
+        let (measured, current) = Default::default();
+        Self { project, read: reading(), figure, player, sources, measured, current }
+    }
+
+    /// Whether the model or `character.toml` changed since they were read.
+    pub fn stale(&self) -> bool {
+        sources(&self.project) != self.sources
+    }
+
+    /// The same character read again. What was measured belongs to the character as it was, and is not
+    /// taken along. When the reading fails, the old body stays and the mistake comes with it, once.
+    pub fn reread(&self) -> (Self, Result<()>) {
+        let sources = sources(&self.project);
+        let (figure, player, done) = match Figure::load(&self.project.character()) {
+            Ok(figure) => (Arc::new(figure), Arc::new(player(&self.project)), Ok(())),
+            Err(error) => (self.figure.clone(), self.player.clone(), Err(error)),
+        };
+        (Self::new(self.project.clone(), figure, player, sources), done)
     }
 
     /// Everything but motion: the clip list, checks of the whole set, marks and what the agent is doing.
@@ -72,20 +112,17 @@ impl Session {
                 "versions": history.versions,
                 "accepted": history.accepted,
                 "current": current,
-                "stamp": format!("{:?}", changed(&project.clip_path(&id)?)),
+                "stamp": format!("{:?}", stamp(&project.clip_path(&id)?).map(|s| s.0)),
                 "variants": project.variants(&id)?,
             });
-            let extra = self
-                .measured(&project.clip_path(&id)?)
-                .unwrap_or_else(|error| json!({ "name": id.trim_end_matches(".toml"), "error": format!("{error:#}") }));
-            merge(&mut item, extra);
+            merge(&mut item, self.measured(&id, &project.clip_path(&id)?));
             clips.push(item);
         }
         Ok(json!({
             "root": project.root(),
             "temporary": shelf::temporary(project.root()),
             "name": project.root().file_name().map(|n| n.to_string_lossy()),
-            "flat": matches!(self.figure, Figure::Flat(_)),
+            "flat": matches!(*self.figure, Figure::Flat(_)),
             // A character of parts has a file of another form.
             "kind": Character::read(&project.character()).ok().map(|c| c.kind),
             "sprites": Settings::load(project.root()).map_or_else(|e| json!({ "error": format!("{e:#}") }), |s| json!(s)),
@@ -99,9 +136,26 @@ impl Session {
         }))
     }
 
-    /// Name of a clip and its checks.
-    fn measured(&self, path: &Path) -> Result<Value> {
-        let (name, checks, passed) = match &self.figure {
+    /// Name of a clip and its checks, or what is wrong with it. Solved again only after a change.
+    fn measured(&self, id: &str, path: &Path) -> Value {
+        let now = stamp(path);
+        // Not held while the clip is solved.
+        if let Some((then, value)) = kept(&self.measured).get(path)
+            && now == Some(*then)
+        {
+            return value.clone();
+        }
+        let value = self
+            .measure(path)
+            .unwrap_or_else(|error| json!({ "name": id.trim_end_matches(".toml"), "error": format!("{error:#}") }));
+        if let Some(now) = now {
+            kept(&self.measured).insert(path.to_owned(), (now, value.clone()));
+        }
+        value
+    }
+
+    fn measure(&self, path: &Path) -> Result<Value> {
+        let (name, checks, passed) = match &*self.figure {
             Figure::Solid(rig) => {
                 let clip = Clip::load(path, rig)?;
                 let report = check(&clip, rig, &solve(&clip, rig));
@@ -130,7 +184,8 @@ impl Session {
 
     /// An animation of the model file, if `id` names one.
     fn own(&self, id: &str) -> Result<Option<(&Rig, Clip, Motion)>> {
-        let (Some(name), Figure::Solid(rig), Some(player)) = (id.strip_prefix(OWN), &self.figure, &self.player) else {
+        let (Some(name), Figure::Solid(rig), Some(player)) = (id.strip_prefix(OWN), &*self.figure, &*self.player)
+        else {
             return Ok(None);
         };
         let (clip, motion) = player.clip(rig, name)?;
@@ -174,7 +229,7 @@ impl Session {
     }
 
     pub fn rest(&self) -> Value {
-        let rig = match &self.figure {
+        let rig = match &*self.figure {
             Figure::Solid(rig) => rig,
             Figure::Flat(puppet) => return flat::rest(puppet),
         };
@@ -185,7 +240,7 @@ impl Session {
     }
 
     fn clip_at(&self, path: &Path) -> Result<Value> {
-        let rig = match &self.figure {
+        let rig = match &*self.figure {
             Figure::Solid(rig) => rig,
             Figure::Flat(puppet) => return Ok(flat::clip(puppet, &puppet.clip(path)?)),
         };
@@ -229,7 +284,7 @@ impl Session {
     /// triangle corner (position, texture place, colour, four bones, four weights), then for each blend
     /// shape the corners that it moves, each with its number and how far it goes.
     pub fn model(&self) -> Result<Vec<u8>> {
-        let rig = match &self.figure {
+        let rig = match &*self.figure {
             Figure::Solid(rig) => rig,
             Figure::Flat(puppet) => return Ok(block(&flat::model(puppet)?, &[])),
         };
@@ -285,6 +340,7 @@ impl Session {
             .collect();
         let header = json!({
             "bones": bones.iter().map(|b| b.name.as_str()).collect::<Vec<_>>(),
+            "names": belonging(rig),
             "parents": bones.iter().map(|b| b.parent.map(|p| places[&p])).collect::<Vec<_>>(),
             "joints": bones.iter().map(|b| rig.joints[&b.bone].as_vec3().to_array()).collect::<Vec<_>>(),
             "weapon": rig.weapon.as_ref().map(|w| [w.grip.as_vec3().to_array(), w.tip.as_vec3().to_array()]),
@@ -299,7 +355,7 @@ impl Session {
     /// Small pictures of some frames, side by side.
     pub fn strip(&self, id: &str, version: Option<u32>, frames: &[usize], size: usize) -> Result<String> {
         let mut strip = image::RgbaImage::new((size * frames.len().max(1)) as u32, size as u32);
-        let (rig, mut motion) = match (self.own(id)?, &self.figure) {
+        let (rig, mut motion) = match (self.own(id)?, &*self.figure) {
             (Some((rig, _, motion)), _) => (rig, motion),
             (None, Figure::Solid(rig)) => (&**rig, solve(&Clip::load(&self.file(id, version)?, rig)?, rig)),
             (None, Figure::Flat(puppet)) => {
@@ -323,7 +379,7 @@ impl Session {
     pub fn portrait(&self, clip: Option<&str>, size: usize) -> Result<String> {
         let ids = clip.map(str::to_owned).into_iter().chain(self.project.clips()?);
         let first = ids.into_iter().find_map(|id| self.strip(&id, None, &[0], size).ok());
-        match (&self.figure, first) {
+        match (&*self.figure, first) {
             (_, Some(picture)) => Ok(picture),
             (Figure::Solid(rig), None) => {
                 let motion = Motion::at_rest(rig);
@@ -362,12 +418,44 @@ impl Session {
 
     /// The version that the file holds now. None while it has changes that nobody has looked at.
     fn current(&self, id: &str, versions: &[Version]) -> Option<u32> {
-        let now = std::fs::read(self.project.clip_path(id).ok()?).ok()?;
+        let path = self.project.clip_path(id).ok()?;
+        let at = stamp(&path)?;
+        let known: Known = versions.iter().map(|v| (v.number, v.at)).collect();
+        if let Some((then, of, found)) = kept(&self.current).get(&path)
+            && *then == at
+            && *of == known
+        {
+            return *found;
+        }
+        let now = std::fs::read(&path).ok()?;
         let same = |v: &&Version| {
             self.project.version_path(id, v.number).ok().and_then(|p| std::fs::read(p).ok()).is_some_and(|t| t == now)
         };
-        versions.iter().rev().find(same).map(|v| v.number)
+        let found = versions.iter().rev().find(same).map(|v| v.number);
+        kept(&self.current).insert(path, (at, known, found));
+        found
     }
+}
+
+/// What the bones of cloth, hair, fingers and the face are part of, so that the window can say that
+/// instead of their own names: a cloth by its name, anything else by the row of the timeline.
+fn belonging(rig: &Rig) -> serde_json::Map<String, Value> {
+    let mut names = serde_json::Map::new();
+    let mut put = |bone: Bone, value: Value| drop(names.insert(rig.name(bone).to_owned(), value));
+    for cloth in &rig.details.cloth {
+        for bone in cloth.chains.iter().flatten() {
+            put(*bone, json!(["cloth", cloth.name]));
+        }
+    }
+    for hand in &rig.details.hands {
+        for joint in hand.fingers.iter().flat_map(|f| &f.joints) {
+            put(joint.bone, json!(["row", format!("hand_{}", hand.side.suffix())]));
+        }
+    }
+    for bone in rig.details.face.iter().flat_map(|f| f.jaw.into_iter().chain(f.eyes.iter().map(|e| e.1))) {
+        put(bone, json!(["row", "face"]));
+    }
+    names
 }
 
 /// Length of a JSON header, the header, and numbers after it.
@@ -451,8 +539,14 @@ fn merge(into: &mut Value, extra: Value) {
     }
 }
 
-fn changed(path: &Path) -> SystemTime {
-    std::fs::metadata(path).and_then(|m| m.modified()).unwrap_or(SystemTime::UNIX_EPOCH)
+fn stamp(path: &Path) -> Option<Stamp> {
+    let file = std::fs::metadata(path).ok()?;
+    Some((file.modified().ok()?, file.len()))
+}
+
+fn sources(project: &Project) -> [Option<Stamp>; 2] {
+    let model = Character::read(&project.character()).ok().map(|c| project.root().join(c.model));
+    [stamp(&project.character()), model.and_then(|m| stamp(&m))]
 }
 
 #[cfg(test)]
@@ -496,6 +590,51 @@ mod tests {
         assert_eq!(session.clip("attack.toml", None).unwrap()["motion"].as_array().unwrap().len(), 27);
     }
 
+    /// Writes a file and leaves its time as it was, so that only the cache can hide the change.
+    fn change_unseen(path: &Path, text: &str) {
+        let time = std::fs::metadata(path).unwrap().modified().unwrap();
+        std::fs::write(path, text).unwrap();
+        std::fs::File::options().write(true).open(path).unwrap().set_modified(time).unwrap();
+    }
+
+    #[test]
+    fn a_clip_is_solved_again_only_after_a_change() {
+        let (folder, mut session) = session();
+        let path = folder.path().join("attack.toml");
+        session.project.record("attack.toml", Author::Agent, "").unwrap();
+        let first = session.overview().unwrap()["clips"][0].clone();
+        assert_eq!((&first["name"], &first["current"]), (&json!("attack"), &json!(1)));
+
+        let renamed = std::fs::read_to_string(&path).unwrap().replacen("\"attack\"", "\"attacK\"", 1);
+        change_unseen(&path, &renamed);
+        assert_eq!(session.overview().unwrap()["clips"][0], first);
+
+        std::fs::write(&path, format!("{renamed}\n")).unwrap();
+        let edited = session.overview().unwrap()["clips"][0].clone();
+        assert_eq!((&edited["name"], &edited["current"]), (&json!("attacK"), &Value::Null));
+        session.project.record("attack.toml", Author::Agent, "").unwrap();
+        assert_eq!(session.overview().unwrap()["clips"][0]["current"], 2);
+
+        // An edit of character.toml throws away what was measured, although the clip looks the same.
+        change_unseen(&path, &format!("{}\n", renamed.replacen("attacK", "attaCK", 1)));
+        assert_eq!(session.overview().unwrap()["clips"][0]["name"], "attacK");
+        let character = folder.path().join("character.toml");
+        let text = std::fs::read_to_string(&character).unwrap();
+        std::fs::write(&character, format!("{text}\n")).unwrap();
+        assert!(session.stale());
+        let before = session.read;
+        let (again, done) = session.reread();
+        done.unwrap();
+        session = again;
+        assert!(session.read > before && !session.stale());
+        assert_eq!(session.overview().unwrap()["clips"][0]["name"], "attaCK");
+
+        // A file that cannot be read keeps the body of before, and is not read over and over.
+        std::fs::write(&character, "model = ").unwrap();
+        let (again, done) = session.reread();
+        assert!(done.is_err() && !again.stale() && again.model().is_ok());
+    }
+
     #[test]
     fn the_window_knows_every_check() {
         let words = include_str!("../ui/words.js");
@@ -522,6 +661,21 @@ mod tests {
         let sprites = session.sprites("attack.toml", None, &Settings::default()).unwrap();
         assert_eq!(sprites["data"]["animations"].as_array().unwrap().len(), 1);
         assert!(session.save_sprites("attack.toml", None).unwrap().is_file());
+    }
+
+    #[test]
+    fn the_small_bones_are_told_by_what_they_belong_to() {
+        let (_folder, session) = session();
+        let block = session.model().unwrap();
+        let size = u32::from_le_bytes(block[..4].try_into().unwrap()) as usize;
+        let header: Value = serde_json::from_slice(&block[4..4 + size]).unwrap();
+        let bones = header["bones"].as_array().unwrap();
+        let cape: Vec<&Value> = bones.iter().filter(|b| b.as_str().unwrap().starts_with("cape_")).collect();
+        assert!(!cape.is_empty());
+        for bone in cape {
+            assert_eq!(header["names"][bone.as_str().unwrap()], json!(["cloth", "cape"]));
+        }
+        assert!(header["names"]["head"].is_null());
     }
 
     #[test]
