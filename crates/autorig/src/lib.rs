@@ -10,21 +10,24 @@ mod file;
 mod joints;
 mod model;
 mod pose;
+mod region;
 mod volume;
 mod write;
 
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
+use glam::Vec3;
 use image::RgbImage;
 
-pub use bind::Weights;
-pub use draw::{Painter, Plain, describe};
-pub use file::{Facing, Joint, Kind, Part, RigFile, Up};
+pub use bind::{Cut, Weights};
+pub use draw::{Painter, Plain, Shown, describe};
+pub use file::{Facing, Joint, Kind, Part, Region, RigFile, Side, Soft, Stroke, Up};
 pub use joints::{BIPED, Bone, Mark};
 pub use model::Model;
 pub use pose::{TestPose, Torn};
 
+use region::Regions;
 use volume::Volume;
 
 /// A model, its rig file and the joints that the file marks.
@@ -40,6 +43,27 @@ pub struct Bound {
     /// For every point of every surface of the model.
     pub weights: Vec<Vec<Weights>>,
     pub poses: Vec<TestPose>,
+    /// Triangles that are left out, because they only stuck two parts together that now move apart.
+    pub cut: Cut,
+    /// What the regions of the file became, and what is odd about them.
+    pub regions: Vec<String>,
+}
+
+/// How to look at the model. Everything may be left out.
+#[derive(Debug, Clone, Default)]
+pub struct Sight {
+    /// A joint, a region's bone or a place `left,forward,up` to look at closely.
+    pub near: Option<String>,
+    pub from: Vec<Side>,
+    pub cut: Option<f64>,
+    /// Leave out the joints and the colours of the regions.
+    pub plain: bool,
+}
+
+pub struct Picture {
+    pub image: RgbImage,
+    /// About the regions: how large they are, their colour in the picture, and what is odd.
+    pub regions: Vec<String>,
 }
 
 impl AutoRig {
@@ -110,17 +134,82 @@ impl AutoRig {
         self.file.save(&self.path)
     }
 
-    /// The model from the front and the side with rulers and joints. `near` is
-    /// a joint to look at closely.
-    pub fn picture(&self, near: Option<&str>) -> Result<RgbImage> {
+    /// The model with rulers, joints and regions.
+    pub fn picture(&self, sight: &Sight) -> Result<Picture> {
         let marks = self.marks()?;
-        let near = match near {
-            Some(name) => {
-                Some(marks.iter().find(|m| m.name == name).with_context(|| format!("there is no joint \"{name}\""))?.at)
+        let painter = Painter::new(&self.model)?;
+        let mut chains = Vec::new();
+        let (mut legend, mut lines) = (Vec::new(), Vec::new());
+        // A stroke in the wrong place is easiest to correct on a picture that shows it.
+        let regions = if sight.plain { Ok(None) } else { self.regions(&painter, &marks) };
+        let regions = regions.unwrap_or_else(|error| {
+            lines.push(format!("? the regions are not shown: {error:#}"));
+            None
+        });
+        if let Some(regions) = &regions {
+            chains = regions.lines();
+            legend = regions.describe(&self.file, self.model.height);
+            let named = |(r, about): (usize, &String)| {
+                format!("region {about}, {}", draw::color_name(r, regions.body as usize))
+            };
+            lines.extend(legend.iter().enumerate().map(named));
+            lines.extend(regions.notes.iter().map(|n| format!("? {n}")));
+        }
+        if !sight.plain {
+            let mut soft = Vec::new();
+            // A place that is odd is told by `bind`; here the joints may still be missing.
+            if let Ok(mut bones) = joints::skeleton(&self.file, &marks, &self.model, &self.volume) {
+                let own = bones.len();
+                region::soft_bones(&self.file, &self.model, &mut bones)?;
+                soft.extend(bones[own..].chunks_exact(2).map(|b| (b[0].at, b[1].at)));
             }
-            None => None,
+            chains.extend(soft);
+        }
+        let near = sight.near.as_deref().map(|name| self.find(name, &marks)).transpose()?;
+        let strokes: Vec<(Side, Vec<Vec3>)> = match sight.plain {
+            false => self.file.regions.iter().flat_map(|r| &r.paint).map(|s| (s.from, self.path(s))).collect(),
+            true => Vec::new(),
         };
-        Ok(Painter::new(&self.model)?.marks(&marks, near))
+        let shown = Shown {
+            strokes: &strokes,
+            near,
+            from: &sight.from,
+            cut: sight.cut,
+            regions: regions.as_ref().map(|r| (r.of_point.as_slice(), r.body)),
+            chains: &chains,
+            legend: &legend,
+        };
+        let marks = if sight.plain { &[][..] } else { &marks };
+        Ok(Picture { image: painter.marks(marks, &shown), regions: lines })
+    }
+
+    /// A stroke in space. Its depth means nothing.
+    fn path(&self, stroke: &Stroke) -> Vec<Vec3> {
+        stroke.at.iter().map(|at| stroke.from.place(*at, self.model.height)).collect()
+    }
+
+    /// A joint by its name, the middle of a region, or a place written as `left,forward,up`.
+    fn find(&self, near: &str, marks: &[Mark]) -> Result<Vec3> {
+        if let Some(mark) = marks.iter().find(|m| m.name == near) {
+            return Ok(mark.at);
+        }
+        if let Some(soft) = self.file.soft.iter().find(|s| s.name == near) {
+            return Ok(self.model.place(soft.left, soft.forward, soft.up));
+        }
+        let numbers: Vec<f64> = near.split(',').filter_map(|n| n.trim().parse().ok()).collect();
+        match numbers.as_slice() {
+            [left, forward, up] => Ok(self.model.place(*left, *forward, *up)),
+            _ => bail!("there is no joint \"{near}\". A place is written as left,forward,up, such as 5,12,75"),
+        }
+    }
+
+    fn regions(&self, painter: &Painter, marks: &[Mark]) -> Result<Option<Regions>> {
+        if self.file.regions.is_empty() {
+            return Ok(None);
+        }
+        let bones = joints::skeleton(&self.file, marks, &self.model, &self.volume)?;
+        region::check_names(&self.file, &bones)?;
+        Regions::new(&self.file, &self.model, &self.volume, painter, &bones)
     }
 
     /// Builds the skeleton and binds the skin. `progress` goes from 0 to 1.
@@ -131,14 +220,33 @@ impl AutoRig {
                 bail!("rigid: \"{node}\" follows \"{joint}\", which is not a joint of this file");
             }
         }
-        let bones = joints::skeleton(&self.file, &marks, &self.model, &self.volume)?;
-        let weights = bind::bind(&self.file, &self.model, &self.volume, &bones, progress);
-        let poses = pose::poses(&self.file, &self.model, &bones, &weights);
-        Ok(Bound { bones, weights, poses })
+        let mut bones = joints::skeleton(&self.file, &marks, &self.model, &self.volume)?;
+        region::check_names(&self.file, &bones)?;
+        let regions = match self.file.regions.as_slice() {
+            [] => None,
+            _ => Regions::new(&self.file, &self.model, &self.volume, &Painter::new(&self.model)?, &bones)?,
+        };
+        if let Some(regions) = &regions {
+            regions.bones(&self.file, &mut bones);
+        }
+        region::soft_bones(&self.file, &self.model, &mut bones)?;
+        let bind::Binding { weights, cut } =
+            bind::bind(&self.file, &self.model, &self.volume, &bones, regions.as_ref(), progress)?;
+        let poses = pose::poses(&self.file, &self.model, &bones, &weights, &cut);
+        let mut about = Vec::new();
+        if let Some(regions) = &regions {
+            about = regions.describe(&self.file, self.model.height);
+            about.extend(regions.notes.iter().map(|n| format!("? {n}")));
+            let count = cut.iter().flatten().filter(|c| **c).count();
+            if count > 0 {
+                about.push(format!("{count} triangles left out that only stuck parts together"));
+            }
+        }
+        Ok(Bound { bones, weights, poses, cut, regions: about })
     }
 
     pub fn test_picture(&self, bound: &Bound) -> Result<RgbImage> {
-        Ok(Painter::new(&self.model)?.poses(&bound.poses))
+        Ok(Painter::new(&self.model)?.poses(&bound.poses, &bound.cut))
     }
 
     /// Writes the model with its skeleton, and a character.toml when the folder has none.
@@ -148,7 +256,7 @@ impl AutoRig {
         if model == folder.join(&self.file.model) {
             bail!("output must not be the model itself, or the original would be lost");
         }
-        let bytes = write::glb(&self.file, &self.model, &bound.bones, &bound.weights)?;
+        let bytes = write::glb(&self.file, &self.model, &bound.bones, &bound.weights, &bound.cut)?;
         std::fs::write(&model, bytes).with_context(|| format!("cannot write {}", model.display()))?;
         let character = folder.join("character.toml");
         let new_character = !character.exists();
@@ -157,6 +265,25 @@ impl AutoRig {
                 .with_context(|| format!("cannot write {}", character.display()))?;
         }
         Ok(Saved { model, character, new_character })
+    }
+
+    /// Everything with bones of its own, for the engine to swing.
+    fn cloth(&self) -> Vec<Cloth> {
+        let hung = self.file.regions.iter().filter(|r| !r.chains.is_empty()).map(|r| Cloth {
+            name: r.name.clone(),
+            bones: (1..=r.chains.len()).map(|c| format!("{}_{c}_1", r.name)).collect(),
+            grown: true,
+            stiffness: r.stiffness.unwrap_or(0.45),
+            air: r.air.unwrap_or(0.35),
+        });
+        let soft = self.file.soft.iter().map(|s| Cloth {
+            name: s.name.clone(),
+            bones: vec![format!("{}_1", s.name)],
+            grown: true,
+            stiffness: s.stiffness.unwrap_or(0.75),
+            air: s.air.unwrap_or(0.0),
+        });
+        hung.chain(soft).collect()
     }
 
     /// Text of a character.toml for the result.
@@ -170,6 +297,8 @@ impl AutoRig {
             root: Option<&'a str>,
             #[serde(rename = "part", skip_serializing_if = "<[Part]>::is_empty")]
             parts: &'a [Part],
+            #[serde(rename = "cloth", skip_serializing_if = "Vec::is_empty")]
+            cloth: Vec<Cloth>,
         }
         let creature = self.file.kind == Kind::Creature;
         Ok(toml::to_string(&Character {
@@ -177,8 +306,18 @@ impl AutoRig {
             kind: creature.then_some("creature"),
             root: creature.then(|| bound.bones[0].name.as_str()),
             parts: &self.file.parts,
+            cloth: self.cloth(),
         })?)
     }
+}
+
+#[derive(serde::Serialize)]
+struct Cloth {
+    name: String,
+    bones: Vec<String>,
+    grown: bool,
+    stiffness: f64,
+    air: f64,
 }
 
 pub struct Saved {

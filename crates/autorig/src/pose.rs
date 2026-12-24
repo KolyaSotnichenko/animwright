@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use glam::{Quat, Vec3};
 
-use crate::bind::Weights;
+use crate::bind::{Cut, Weights};
 use crate::file::{Kind, RigFile};
 use crate::joints::Bone;
 use crate::model::Model;
@@ -31,16 +31,20 @@ pub struct Torn {
 
 type Turns = HashMap<usize, Quat>;
 
-pub fn poses(file: &RigFile, model: &Model, bones: &[Bone], weights: &[Vec<Weights>]) -> Vec<TestPose> {
-    let named: Vec<(&'static str, Turns)> = match file.kind {
+pub fn poses(file: &RigFile, model: &Model, bones: &[Bone], weights: &[Vec<Weights>], cut: &Cut) -> Vec<TestPose> {
+    let mut named: Vec<(&'static str, Turns)> = match file.kind {
         Kind::Biped => biped(bones),
         Kind::Creature => creature(file, bones),
     };
+    let swing = swing(file, bones);
+    if !swing.is_empty() {
+        named.push(("swing", swing));
+    }
     named
         .into_iter()
         .map(|(name, turns)| {
             let points = skin(model, bones, weights, &turns);
-            let torn = torn(model, bones, weights, &points);
+            let torn = torn(model, bones, weights, &points, cut);
             TestPose { name, points, torn }
         })
         .collect()
@@ -105,6 +109,23 @@ fn creature(file: &RigFile, bones: &[Bone]) -> Vec<(&'static str, Turns)> {
     [("legs bent", legs), ("curled left", curl), ("raised", lift)].into_iter().filter(|p| !p.1.is_empty()).collect()
 }
 
+/// Everything that has bones of its own swings to one side, so that what it takes along shows.
+fn swing(file: &RigFile, bones: &[Bone]) -> Turns {
+    let own = |bone: &Bone, name: &str| {
+        bone.name
+            .strip_prefix(name)
+            .and_then(|n| n.strip_prefix('_'))
+            .is_some_and(|n| n.chars().all(|c| c.is_ascii_digit() || c == '_'))
+    };
+    let turns = |(i, bone): (usize, &Bone)| {
+        if let Some(region) = file.regions.iter().find(|r| !r.chains.is_empty() && own(bone, &r.name)) {
+            return Some((i, Quat::from_rotation_z((45.0 / region.bones.unwrap_or(4) as f32).to_radians())));
+        }
+        file.soft.iter().any(|s| own(bone, &s.name)).then(|| (i, pitch(12.0)))
+    };
+    bones.iter().enumerate().filter_map(turns).collect()
+}
+
 fn skin(model: &Model, bones: &[Bone], weights: &[Vec<Weights>], turns: &Turns) -> Vec<Vec<Vec3>> {
     let mut placed: Vec<(Vec3, Quat)> = Vec::new();
     for (i, bone) in bones.iter().enumerate() {
@@ -133,10 +154,11 @@ fn skin(model: &Model, bones: &[Bone], weights: &[Vec<Weights>], turns: &Turns) 
     points
 }
 
-fn torn(model: &Model, bones: &[Bone], weights: &[Vec<Weights>], points: &[Vec<Vec3>]) -> Vec<Torn> {
+fn torn(model: &Model, bones: &[Bone], weights: &[Vec<Weights>], points: &[Vec<Vec3>], cut: &Cut) -> Vec<Torn> {
     let mut found: HashMap<u16, (usize, f32)> = HashMap::new();
-    for ((part, weights), moved) in model.parts.iter().zip(weights).zip(points) {
-        for t in &part.triangles {
+    for (p, ((part, weights), moved)) in model.parts.iter().zip(weights).zip(points).enumerate() {
+        let left_out = |t: &usize| cut.get(p).is_some_and(|c| c[*t]);
+        for (_, t) in part.triangles.iter().enumerate().filter(|(i, _)| !left_out(i)) {
             for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
                 let (a, b) = (a as usize, b as usize);
                 // Very short edges stretch many times without anyone seeing it.
@@ -185,7 +207,7 @@ mod tests {
             .iter()
             .map(|part| part.iter().map(|w| [(strongest(w), 1.0), (0, 0.0), (0, 0.0), (0, 0.0)]).collect())
             .collect();
-        let hard = poses(&rig.file, &rig.model, &bound.bones, &hard);
+        let hard = poses(&rig.file, &rig.model, &bound.bones, &hard, &Cut::new());
         assert_eq!((torn(&bound.poses), torn(&hard) > 5), (0, true));
     }
 }

@@ -23,7 +23,7 @@ Read a topic only when the work needs it. Each is a file beside this one; withou
 | [creatures](references/creatures.md) | `character.toml` has `kind = "creature"`, or the body is not a person on two legs |
 | [objects](references/objects.md) | `kind = "object"`, or a door, machine, vehicle, weapon or pickup must move |
 | [details](references/details.md) | fingers, a grip, a face, speech or cloth matter |
-| [autorig](references/autorig.md) | the model has no skeleton, or a bad one |
+| [autorig](references/autorig.md) | the model has no skeleton, or a bad one, or is sculpted in one piece with its hair and clothes |
 | [unreal](references/unreal.md) | clips or sprites go into Unreal Engine |
 | [godot](references/godot.md) | clips or sprites go into Godot |
 | [unity](references/unity.md) | clips or sprites go into Unity |

@@ -56,6 +56,96 @@ pub struct Joint {
     pub doubt: Option<String>,
 }
 
+/// Where a picture of the model is taken from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Side {
+    Front,
+    Back,
+    /// From the character's own left.
+    Left,
+    Right,
+    Top,
+    Bottom,
+}
+
+impl Side {
+    pub fn named(name: &str) -> Result<Self> {
+        Ok(match name {
+            "front" => Self::Front,
+            "back" => Self::Back,
+            "left" => Self::Left,
+            "right" => Self::Right,
+            "top" => Self::Top,
+            "bottom" => Self::Bottom,
+            other => bail!("a side is front, back, left, right, top or bottom, not \"{other}\""),
+        })
+    }
+}
+
+/// A line drawn over a picture of the model. It marks the skin that is seen under it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Stroke {
+    pub from: Side,
+    /// Points as the two rulers of that picture show them, across and then along the edge. One is enough.
+    pub at: Vec<[f64; 2]>,
+    /// Looks past everything nearer to the viewer than this, in percent on the axis that points at them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cut: Option<f64>,
+}
+
+/// A part of the skin that is not moved like the skin beside it: hair, a sleeve, a limb that touches
+/// the body. It grows from its strokes until it meets another region.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Region {
+    /// `body` is what the joints move without more ado.
+    pub name: String,
+    pub paint: Vec<Stroke>,
+    /// Joints that hold it. Its own bones hang from the first one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub on: Vec<String>,
+    /// For a part without chains: where it is attached. Everywhere else it only touches the body.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub root: Option<Stroke>,
+    /// Chains of its own bones, each drawn from where it is attached to its tip. Without any only
+    /// `on` moves the region.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub chains: Vec<Stroke>,
+    /// Bones in each chain. Four when it is left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bones: Option<usize>,
+    /// How much of the movement is its own, away from its start. The rest comes from `on`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loose: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stiffness: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub air: Option<f64>,
+}
+
+/// A soft place of the body without a border, such as a belly: a bone that moves the skin around
+/// its middle and less and less farther away.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Soft {
+    pub name: String,
+    /// The joint that carries it.
+    pub on: String,
+    pub left: f64,
+    pub up: f64,
+    pub forward: f64,
+    /// How far it reaches from its middle: to the left, forward and up.
+    pub size: [f64; 3],
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loose: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stiffness: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub air: Option<f64>,
+}
+
 /// How a creature moves, copied to its character.toml.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -99,6 +189,10 @@ pub struct RigFile {
     pub joints: BTreeMap<String, Joint>,
     #[serde(default, rename = "part", skip_serializing_if = "Vec::is_empty")]
     pub parts: Vec<Part>,
+    #[serde(default, rename = "region", skip_serializing_if = "Vec::is_empty")]
+    pub regions: Vec<Region>,
+    #[serde(default, rename = "soft", skip_serializing_if = "Vec::is_empty")]
+    pub soft: Vec<Soft>,
 }
 
 impl RigFile {

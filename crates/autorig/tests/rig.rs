@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use animwright_autorig::{AutoRig, Kind, RigFile};
+use animwright_autorig::{AutoRig, Joint, Kind, Region, RigFile, Side, Sight, Soft, Stroke, Weights};
 use animwright_core::{Bone, Character, Clip, check, solve};
 use glam::DVec3;
 use serde_json::json;
@@ -141,6 +141,10 @@ fn boxes(path: &Path, list: &[[DVec3; 2]]) {
             index.extend([face[0], face[1], face[2], face[0], face[2], face[3]].map(|i| start + i));
         }
     }
+    write_glb(path, &points, &index);
+}
+
+fn write_glb(path: &Path, points: &[f32], index: &[u32]) {
     let mut data: Vec<u8> = points.iter().flat_map(|v| v.to_le_bytes()).collect();
     let split = data.len();
     data.extend(index.iter().flat_map(|v| v.to_le_bytes()));
@@ -225,4 +229,215 @@ fn a_creature_gets_the_joints_and_parts_of_its_file() {
     assert!(character.contains("kind = \"creature\"") && character.contains("root = \"pelvis\""), "{character}");
     assert!(character.contains("name = \"leg_back_l\""), "{character}");
     assert!(rig.test_picture(&bound).unwrap().width() > 500);
+}
+
+fn stroke(from: Side, at: &[[f64; 2]]) -> Stroke {
+    Stroke { from, at: at.to_vec(), cut: None }
+}
+
+fn region(name: &str, paint: Vec<Stroke>, on: &[&str]) -> Region {
+    let on = on.iter().map(|o| o.to_string()).collect();
+    Region {
+        name: name.into(),
+        paint,
+        on,
+        root: None,
+        chains: vec![],
+        bones: None,
+        loose: None,
+        stiffness: None,
+        air: None,
+    }
+}
+
+/// A trunk with legs and arms, and a slab of hair that is one piece with the head and touches the back.
+/// Because of the hair, everything lies 3 percent farther forward than it is written here.
+fn statue() -> (tempfile::TempDir, AutoRig) {
+    let folder = tempfile::tempdir().unwrap();
+    let model = folder.path().join("statue.glb");
+    let solid = |p: DVec3| {
+        let inside = |low: [f64; 3], high: [f64; 3]| (0..3).all(|k| p[k] > low[k] && p[k] < high[k]);
+        inside([-20.0, 45.0, -8.0], [20.0, 80.0, 8.0])
+            || inside([-8.0, 78.0, -8.0], [8.0, 100.0, 8.0])
+            || inside([-45.0, 70.0, -5.0], [45.0, 80.0, 5.0])
+            || inside([4.0, 0.0, -6.0], [16.0, 46.0, 6.0])
+            || inside([-16.0, 0.0, -6.0], [-4.0, 46.0, 6.0])
+            || inside([-6.0, 50.0, -14.0], [6.0, 98.0, -8.0])
+    };
+    grid(&model, solid);
+    let mut file = RigFile::new(&model).unwrap();
+    let joints = [
+        ("hips", 0.0, 52.0),
+        ("chest", 0.0, 68.0),
+        ("head", 0.0, 82.0),
+        ("upper_arm_l", 20.0, 75.0),
+        ("lower_arm_l", 31.0, 75.0),
+        ("hand_l", 40.0, 75.0),
+        ("upper_leg_l", 10.0, 46.0),
+        ("lower_leg_l", 10.0, 25.0),
+        ("foot_l", 10.0, 6.0),
+        ("toes_l", 10.0, 2.0),
+    ];
+    for (name, left, up) in joints {
+        let forward = Some(if name == "toes_l" { 3.0 } else { 0.0 });
+        file.joints.insert(name.into(), Joint { left, up, forward, ..Joint::default() });
+    }
+    let path = RigFile::beside(&model);
+    file.save(&path).unwrap();
+    (folder, AutoRig::open(&path, Kind::Biped).unwrap())
+}
+
+/// The surface of a solid in steps of two, as one connected mesh.
+fn grid(path: &Path, solid: impl Fn(DVec3) -> bool) {
+    let mut known = std::collections::HashMap::new();
+    let (mut points, mut index) = (Vec::<f32>::new(), Vec::<u32>::new());
+    let at = |c: [i32; 3]| DVec3::from_array(c.map(|v| f64::from(v) * 2.0 + 1.0));
+    for (x, y, z) in (-24..24).flat_map(|x| (-1..52).flat_map(move |y| (-10..10).map(move |z| (x, y, z)))) {
+        let c = [x, y, z];
+        if !solid(at(c)) {
+            continue;
+        }
+        for (axis, step) in [(0, 1), (0, -1), (1, 1), (1, -1), (2, 1), (2, -1)] {
+            let mut beside = c;
+            beside[axis] += step;
+            if solid(at(beside)) {
+                continue;
+            }
+            let (u, v) = if step > 0 { ((axis + 1) % 3, (axis + 2) % 3) } else { ((axis + 2) % 3, (axis + 1) % 3) };
+            let corner = [(0, 0), (1, 0), (1, 1), (0, 1)].map(|(a, b)| {
+                let mut p = c;
+                p[axis] += i32::from(step > 0);
+                p[u] += a;
+                p[v] += b;
+                *known.entry(p).or_insert_with(|| {
+                    points.extend(p.map(|v| v as f32 * 0.02));
+                    points.len() as u32 / 3 - 1
+                })
+            });
+            index.extend([corner[0], corner[1], corner[2], corner[0], corner[2], corner[3]]);
+        }
+    }
+    write_glb(path, &points, &index);
+}
+
+#[test]
+fn a_part_that_has_grown_together_with_the_body_gets_its_own_bones() {
+    let (_folder, mut rig) = statue();
+    let mut hair = region("hair", vec![stroke(Side::Back, &[[0.0, 95.0], [0.0, 55.0]])], &["head"]);
+    hair.chains = vec![stroke(Side::Back, &[[0.0, 94.0], [0.0, 52.0]])];
+    hair.bones = Some(3);
+    let body = vec![
+        stroke(Side::Front, &[[0.0, 95.0], [0.0, 50.0]]),
+        stroke(Side::Front, &[[-40.0, 75.0], [40.0, 75.0]]),
+        stroke(Side::Back, &[[-14.0, 75.0], [-14.0, 50.0]]),
+        stroke(Side::Back, &[[14.0, 75.0], [14.0, 50.0]]),
+        stroke(Side::Back, &[[-10.0, 40.0], [-10.0, 5.0]]),
+        stroke(Side::Back, &[[10.0, 40.0], [10.0, 5.0]]),
+        stroke(Side::Left, &[[0.0, 95.0], [0.0, 88.0]]),
+        stroke(Side::Right, &[[0.0, 95.0], [0.0, 88.0]]),
+    ];
+    rig.file.regions = vec![region("body", body, &[]), hair];
+    rig.file.soft.push(Soft {
+        name: "belly".into(),
+        on: "hips".into(),
+        left: 0.0,
+        up: 58.0,
+        forward: 10.0,
+        size: [8.0, 6.0, 8.0],
+        loose: None,
+        stiffness: None,
+        air: None,
+    });
+    rig.file.save(&rig.path).unwrap();
+    // The regions survive being written and read.
+    let rig = AutoRig::open(&rig.path, Kind::Biped).unwrap();
+    let bound = rig.bind(&|_| ()).unwrap();
+    let share = |w: &Weights, name: &str| -> f32 {
+        w.iter().filter(|w| w.1 > 0.0 && bound.bones[w.0 as usize].name.starts_with(name)).map(|w| w.1).sum()
+    };
+    let skin = || rig.model.parts.iter().zip(&bound.weights).flat_map(|(p, w)| p.points.iter().zip(w));
+    for (p, w) in skin() {
+        let [left, forward, up] = rig.model.percent(*p);
+        assert!((w.iter().map(|w| w.1).sum::<f32>() - 1.0).abs() < 1e-3);
+        if forward < -9.0 && up < 75.0 {
+            assert!(share(w, "hair") > 0.95, "hair at {left} {forward} {up}: {w:?}");
+        }
+        if forward > 3.0 || left.abs() > 10.0 {
+            assert!(share(w, "hair") < 0.05, "body at {left} {forward} {up}: {w:?}");
+        }
+    }
+    let middle = skin()
+        .filter(|(p, _)| rig.model.percent(**p)[1] > 6.0)
+        .max_by(|a, b| share(a.1, "belly").total_cmp(&share(b.1, "belly")));
+    let (at, w) = middle.unwrap();
+    assert!(share(w, "belly") > 0.8 && (rig.model.percent(*at)[2] - 58.0).abs() < 3.0);
+
+    // Hair and back only touch, so the skin between them is gone and nothing stretches.
+    assert!(bound.cut.iter().flatten().any(|c| *c));
+    let swing = bound.poses.iter().find(|p| p.name == "swing").unwrap();
+    assert!(swing.torn.is_empty(), "{:?}", swing.torn);
+    let chain: Vec<_> = bound.bones.iter().filter(|b| b.name.starts_with("hair")).collect();
+    assert_eq!(chain.len(), 3);
+    for bone in &chain {
+        let [_, forward, _] = rig.model.percent(bone.at);
+        assert!((-11.0..-5.0).contains(&forward), "{} is at {forward}", bone.name);
+    }
+
+    let saved = rig.save(&bound).unwrap();
+    let (_, new) = Character::load(&saved.character).unwrap();
+    assert!(new.bones.iter().any(|b| b.name == "hair_1_1") && new.bones.iter().any(|b| b.name == "belly_1_1"));
+    assert_eq!(bound.bones.len(), 23 + 3 + 2);
+    assert!(rig.picture(&Sight::default()).unwrap().regions.iter().any(|l| l.contains("hair") && l.contains("orange")));
+}
+
+#[test]
+fn a_limb_that_touches_the_body_is_joined_only_at_its_root() {
+    let (_folder, mut rig) = statue();
+    let paint = |x: f64| vec![stroke(Side::Front, &[[x, 40.0], [x, 5.0]]), stroke(Side::Back, &[[x, 40.0], [x, 5.0]])];
+    let mut leg = region("leg", paint(10.0), &["upper_leg_l", "lower_leg_l", "foot_l", "toes_l"]);
+    leg.root = Some(stroke(Side::Front, &[[4.0, 46.0], [16.0, 46.0]]));
+    let mut body = paint(-10.0);
+    for side in [Side::Front, Side::Back] {
+        body.push(stroke(side, &[[-19.0, 50.0], [19.0, 50.0]]));
+    }
+    body.push(stroke(Side::Left, &[[-4.0, 50.0], [10.0, 50.0]]));
+    rig.file.regions = vec![region("body", body, &[]), leg];
+    let bound = rig.bind(&|_| ()).unwrap();
+    for (p, w) in rig.model.parts.iter().zip(&bound.weights).flat_map(|(p, w)| p.points.iter().zip(w)) {
+        let [left, _, up] = rig.model.percent(*p);
+        if left > 3.0 && up < 30.0 {
+            let other = |w: &&(u16, f32)| w.1 > 0.0 && !bound.bones[w.0 as usize].name.ends_with("_l");
+            assert!(w.iter().find(other).is_none(), "{left} {up}: {w:?}");
+        }
+    }
+    for (part, cut) in rig.model.parts.iter().zip(&bound.cut) {
+        for (t, _) in part.triangles.iter().zip(cut).filter(|(_, cut)| **cut) {
+            panic!("torn at {:?}", rig.model.percent(part.points[t[0] as usize]));
+        }
+    }
+}
+
+#[test]
+fn mistakes_in_regions_are_explained() {
+    let (_folder, rig) = statue();
+    let body = || region("body", vec![stroke(Side::Front, &[[0.0, 60.0]])], &[]);
+    let fails = |regions: Vec<Region>| {
+        let mut file = rig.file.clone();
+        file.regions = regions;
+        file.save(&rig.path).unwrap();
+        let rig = AutoRig::open(&rig.path, Kind::Biped).unwrap();
+        // The picture is there all the same, because it shows where the strokes went.
+        assert!(rig.picture(&Sight::default()).unwrap().regions[0].contains("not shown"));
+        format!("{:#}", rig.bind(&|_| ()).err().expect("this should not work"))
+    };
+    let hair = |paint: Vec<Stroke>, on: &[&str]| region("hair", paint, on);
+    let back = || vec![stroke(Side::Back, &[[0.0, 90.0]])];
+    assert!(fails(vec![hair(back(), &["head"])]).contains("no region named body"));
+    assert!(fails(vec![body(), hair(back(), &[])]).contains("on must name"));
+    assert!(fails(vec![body(), hair(back(), &["tail"])]).contains("tail, which is not a joint"));
+    assert!(fails(vec![body(), hair(vec![stroke(Side::Back, &[[90.0, 90.0]])], &["head"])]).contains("none of its"));
+    assert!(fails(vec![body(), region("head", back(), &["head"])]).contains("used twice"));
+    let mut far = hair(back(), &["head"]);
+    far.chains = vec![stroke(Side::Back, &[[80.0, 90.0], [80.0, 60.0]])];
+    assert!(fails(vec![body(), far]).contains("does not lie over it"));
 }

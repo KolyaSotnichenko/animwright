@@ -6,7 +6,7 @@ use anyhow::{Context, Result, bail};
 use glam::{Mat4, Vec3};
 use serde_json::{Value, json};
 
-use crate::bind::{Weights, bone_of};
+use crate::bind::{Cut, Weights, bone_of};
 use crate::file::RigFile;
 use crate::joints::Bone;
 use crate::model::Model;
@@ -41,7 +41,7 @@ impl Output {
     }
 }
 
-pub fn glb(file: &RigFile, model: &Model, bones: &[Bone], weights: &[Vec<Weights>]) -> Result<Vec<u8>> {
+pub fn glb(file: &RigFile, model: &Model, bones: &[Bone], weights: &[Vec<Weights>], cut: &Cut) -> Result<Vec<u8>> {
     let (mut root, bin) = split(&model.bytes)?;
     let mut out = Output { bin: Vec::new(), views: Vec::new(), accessors: Vec::new() };
     let empty = Vec::new();
@@ -100,13 +100,13 @@ pub fn glb(file: &RigFile, model: &Model, bones: &[Bone], weights: &[Vec<Weights
             let entry = primitive.as_object_mut().context("the model has a broken mesh")?;
             entry.remove("targets");
             let flipped = holder.is_none() && part.place.determinant() < 0.0;
-            if flipped {
-                let bytes: Vec<u8> =
-                    part.triangles.iter().flat_map(|t| [t[0], t[2], t[1]]).flat_map(u32::to_le_bytes).collect();
-                entry.insert(
-                    "indices".into(),
-                    json!(out.accessor(&bytes, part.triangles.len() * 3, UNSIGNED_INT, "SCALAR")),
-                );
+            let left_out = |t: &usize| cut.get(*index).is_some_and(|c| c[*t]);
+            let rewritten = flipped || (0..part.triangles.len()).any(|t| left_out(&t));
+            if rewritten {
+                let order = if flipped { [0, 2, 1] } else { [0, 1, 2] };
+                let kept = part.triangles.iter().enumerate().filter(|(i, _)| !left_out(i));
+                let bytes: Vec<u8> = kept.flat_map(|(_, t)| order.map(|k| t[k])).flat_map(u32::to_le_bytes).collect();
+                entry.insert("indices".into(), json!(out.accessor(&bytes, bytes.len() / 4, UNSIGNED_INT, "SCALAR")));
             }
             let mut copy = |out: &mut Output, value: &Value| -> Result<Value> {
                 let index = value.as_u64().context("the model has a broken reference")?;
@@ -124,7 +124,7 @@ pub fn glb(file: &RigFile, model: &Model, bones: &[Bone], weights: &[Vec<Weights
                 accessors.insert(index, out.accessors.len() - 1);
                 Ok(json!(out.accessors.len() - 1))
             };
-            if let Some(indices) = entry.get("indices").filter(|_| !flipped).cloned() {
+            if let Some(indices) = entry.get("indices").filter(|_| !rewritten).cloned() {
                 entry.insert("indices".into(), copy(&mut out, &indices)?);
             }
             let old_attributes = entry["attributes"].as_object().cloned().unwrap_or_default();
