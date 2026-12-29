@@ -13,6 +13,7 @@ use crate::file::RigFile;
 use crate::fingers;
 use crate::joints::Bone;
 use crate::model::{Model, Surface};
+use crate::pieces;
 use crate::pose;
 use crate::region::Regions;
 use crate::volume::Volume;
@@ -100,6 +101,12 @@ impl Dress<'_> {
             }
         }
         best.unwrap_or(plain)
+    }
+
+    /// The weights of every point with those of loose small things set right.
+    pub fn finish(&self, mut weights: Vec<Weights>) -> Vec<Weights> {
+        pieces::pin(self, &mut weights);
+        weights
     }
 
     /// The name of the mesh that a point belongs to.

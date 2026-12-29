@@ -95,6 +95,7 @@ pub fn bind(
     let cut = regions.map(|r| welds(r, model, &points, &plain)).unwrap_or_default();
     let dress = Dress { file, model, bones, regions, layers, points: &points, first: &skin.first, cut: &cut };
     let weights = dress.choose(by_bone, plain, &finish, &split);
+    let weights = dress.finish(weights);
     let weights = split(&weights);
     progress(1.0);
     Ok(Binding { weights, cut })

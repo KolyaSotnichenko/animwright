@@ -7,7 +7,7 @@
    - A creature gets a draft, see below.
 4. Edit the file and call `joints` again until nothing is off. Leave out `forward` to put a joint in the middle of the body.
 5. Is it one piece with its hair, sleeves or skirt, or do limbs touch the body? Then mark regions before binding, see below. Models made from a picture or for printing usually need this.
-6. Call `bind`. Look at each test pose: does the elbow bend at the elbow, does the armpit or the hip collapse, does a hard part bend? Skin stretched near a bone usually means that this joint or its neighbour is off. Move it and bind again. A thin separate piece that lies over the body, such as a shirt, a collar or a belt, moves with the body under it, unless it is a region of its own. `bind` also names a piece that the body comes through, that stands off it, that came apart from the one beside it, or that is crushed. Look at it in that pose.
+6. Call `bind`. Look at each test pose: does the elbow bend at the elbow, does the armpit or the hip collapse, does a hard part bend? Skin stretched near a bone usually means that this joint or its neighbour is off. Move it and bind again. A thin separate piece that lies over the body, such as a shirt, a collar or a belt, moves with the body under it, unless it is a region of its own. Small loose things that touch or are stacked, such as a badge with its pins, a pocket with its flap or a net, move together with one place under them, whether each is a mesh of its own or all are one mesh. `bind` also names a piece that the body comes through, that stands off it, that came apart from the one beside it, or that is crushed. Look at it in that pose.
 
 ```toml
 facing = "+z"

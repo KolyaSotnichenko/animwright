@@ -220,6 +220,12 @@ impl Damage {
     }
 }
 
+/// Whether a bone is a hand or one of a finger.
+fn of_a_hand(bone: &str) -> bool {
+    let first = bone.split('_').next().unwrap_or_default();
+    ["hand", "thumb", "index", "middle", "ring", "pinky", "fingers"].contains(&first)
+}
+
 /// The surfaces of a character at rest.
 fn surfaces(rig: &Rig) -> Vec<Surface<'_>> {
     let mesh = &rig.mesh;
@@ -650,6 +656,25 @@ impl Layers {
             .collect();
     }
 
+    /// The points of every piece that is connected, the largest piece first. What is held is not one.
+    pub fn islands(&self) -> impl Iterator<Item = &[usize]> + '_ {
+        self.pieces.iter().map(|p| p.points.as_slice())
+    }
+
+    /// The nearest place to `p` on the pieces that `on` takes, which are counted as `islands` gives
+    /// them: the corners with their shares, and how far it is.
+    pub fn spot(&self, p: Vec3, on: &dyn Fn(usize) -> bool) -> Option<([(usize, f32); 3], f32)> {
+        let taken = self.pieces.iter().enumerate().filter(|(i, _)| on(*i));
+        let places = taken.flat_map(|(_, piece)| &piece.triangles).map(|t| {
+            let corners = self.triangles[*t];
+            let [a, b, c] = corners.map(|i| self.points[i]);
+            let share = nearest(p, a, b, c);
+            let far = p.distance(a * share[0] + b * share[1] + c * share[2]);
+            (std::array::from_fn(|k| (corners[k], share[k])), far)
+        });
+        places.min_by(|a: &([(usize, f32); 3], f32), b| a.1.total_cmp(&b.1))
+    }
+
     /// The points of every shell with the body under each: the point, the corners of the triangle
     /// under it and their shares, and how far it is.
     pub fn shells(&self) -> impl Iterator<Item = impl Iterator<Item = (usize, Place, f32)> + '_> + '_ {
@@ -825,7 +850,9 @@ impl Layers {
             let most = bones.into_iter().max_by_key(|b| b.1).map(|b| b.0).unwrap_or_default();
             (piece.name.clone(), most)
         };
-        let out = self.harms(posed, cut, alone, skip).into_iter().map(|(piece, harm, other, places, worst)| {
+        // The skin of a hand folds into itself in a fist. That is no harm to clothes.
+        let skip = |p: usize| skip(p) || of_a_hand(&bone(p));
+        let out = self.harms(posed, cut, alone, &skip).into_iter().map(|(piece, harm, other, places, worst)| {
             let (piece, at) = name(piece);
             Damage { harm, piece, at, other: other.map(name), places, worst }
         });

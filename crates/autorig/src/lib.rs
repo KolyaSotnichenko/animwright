@@ -15,6 +15,7 @@ mod legs;
 mod limbs;
 mod model;
 mod patch;
+mod pieces;
 mod pose;
 mod region;
 mod stubs;
