@@ -271,9 +271,6 @@ fn still_open(
 
 /// A tip moves at least this share of the length of its finger in a fist, seen from the hand.
 const MOVES: f32 = 0.5;
-/// A finger is in the palm when it is this deep there, in parts of the height.
-const DEEP: f32 = 0.005;
-
 /// What is wrong with single fingers in a fist: one that hardly moves, and a piece of its own that
 /// goes into the palm.
 fn faults(
@@ -317,27 +314,46 @@ fn faults(
                 out.push(format!("{name} hardly moves"));
             }
             let Some((_, piece)) = pieces.iter().find(|p| p.0 == name) else { continue };
-            // How deep a point is under the nearest face of the palm, which looks outwards.
-            let depth = |p: Vec3, points: &dyn Fn(usize) -> Vec3| {
-                let near = palm.iter().map(|t| {
-                    let [a, b, c] = t.map(points);
-                    let share = shell::nearest(p, a, b, c);
-                    let on = a * share[0] + b * share[1] + c * share[2];
-                    (p.distance(on), (on - p).dot((b - a).cross(c - a).normalize_or_zero()))
-                });
-                near.min_by(|a, b| a.0.total_cmp(&b.0)).map_or(0.0, |n| if n.1 > n.0 * 0.5 { n.0 } else { 0.0 })
+            // The points of its tip.
+            let tip_of: Vec<usize> = piece.iter().copied().filter(|i| strongest[*i] == first + 2).collect();
+            let places = |of: &[[usize; 3]], at: &dyn Fn(usize) -> Vec3| -> Vec<[Vec3; 3]> {
+                of.iter().map(|t| t.map(at)).collect()
             };
-            let deep = model.height * DEEP;
-            let sunk_in = piece
-                .iter()
-                .filter(|i| depth(rest[**i], &|k| rest[k]) == 0.0 && depth(back(now[**i]), &|k| back(now[k])) > deep)
-                .count();
-            if sunk_in >= 3 {
+            let shut: Vec<Vec3> = tip_of.iter().map(|i| back(now[*i])).collect();
+            let open: Vec<Vec3> = tip_of.iter().map(|i| rest[*i]).collect();
+            let palms = (places(&palm, &|k| rest[k]), places(&palm, &|k| back(now[k])));
+            if hidden(&open, &shut, &palms.0, &palms.1, (bones[first + 2].at, rest[tip])) {
                 out.push(format!("{name} goes into the palm"));
             }
         }
     }
     out
+}
+
+/// Whether the tip of a finger is mostly inside the palm when closed: most of its points are deeper
+/// under the surface than half the width of the finger. One that rests on the palm, or presses a
+/// little into it, is what a fist is. `bone` is the middle line of the tip.
+fn hidden(open: &[Vec3], shut: &[Vec3], palm: &[[Vec3; 3]], closed: &[[Vec3; 3]], bone: (Vec3, Vec3)) -> bool {
+    let mut across: Vec<f32> = open.iter().map(|p| line_distance(*p, bone)).collect();
+    across.sort_by(f32::total_cmp);
+    let Some(half) = across.get(across.len() / 2).copied() else { return false };
+    // How deep a point is under the nearest face of the palm, which looks outwards.
+    let depth = |p: Vec3, palm: &[[Vec3; 3]]| {
+        let near = palm.iter().map(|[a, b, c]| {
+            let share = shell::nearest(p, *a, *b, *c);
+            let on = *a * share[0] + *b * share[1] + *c * share[2];
+            (p.distance(on), (on - p).dot((*b - *a).cross(*c - *a).normalize_or_zero()))
+        });
+        near.min_by(|a, b| a.0.total_cmp(&b.0)).map_or(0.0, |n| if n.1 > n.0 * 0.5 { n.0 } else { 0.0 })
+    };
+    let sunk = open.iter().zip(shut).filter(|(open, shut)| depth(**open, palm) == 0.0 && depth(**shut, closed) > half);
+    sunk.count() * 2 > open.len()
+}
+
+fn line_distance(p: Vec3, (a, b): (Vec3, Vec3)) -> f32 {
+    let along = b - a;
+    let t = ((p - a).dot(along) / along.length_squared().max(1e-12)).clamp(0.0, 1.0);
+    p.distance(a + along * t)
 }
 
 fn pitch(degrees: f32) -> Quat {
@@ -553,5 +569,33 @@ mod tests {
         assert_eq!((count(&bound.bones, "l"), count(&bound.bones, "r")), (0, 15));
         assert!(bound.regions.iter().any(|r| r.contains("found on hand_l tore the skin")), "{:?}", bound.regions);
         assert!(bound.poses.iter().all(|p| p.torn.is_empty()));
+    }
+
+    #[test]
+    fn a_finger_that_rests_on_the_palm_does_not_go_into_it() {
+        // A palm with its top at 0, and the tip of a finger that lies along it: eight points around
+        // each of five places.
+        let c = |x: i32, y: i32, z: i32| Vec3::new(x as f32 * 4.0, y as f32 * 2.0 - 2.0, z as f32 * 4.0);
+        let sides = [
+            [c(-1, 1, -1), c(-1, 1, 1), c(1, 1, 1), c(1, 1, -1)],
+            [c(-1, -1, -1), c(1, -1, -1), c(1, -1, 1), c(-1, -1, 1)],
+        ];
+        let palm: Vec<[Vec3; 3]> = sides.iter().flat_map(|s| [[s[0], s[1], s[2]], [s[0], s[2], s[3]]]).collect();
+        let radius = 0.5;
+        let finger = |height: f32| -> Vec<Vec3> {
+            (0..40)
+                .map(|i| {
+                    let around = (i % 8) as f32 * std::f32::consts::FRAC_PI_4;
+                    Vec3::new((i / 8) as f32 * 0.4, height + around.sin() * radius, around.cos() * radius)
+                })
+                .collect()
+        };
+        let open = finger(3.0);
+        let bone = (Vec3::new(0.0, 3.0, 0.0), Vec3::new(1.6, 3.0, 0.0));
+        let goes_in = |height: f32| hidden(&open, &finger(height), &palm, &palm, bone);
+        // On it, pressed into it by a third of its width, and half sunk.
+        assert!(!goes_in(radius) && !goes_in(radius / 3.0) && !goes_in(0.0));
+        // Under it.
+        assert!(goes_in(-radius * 1.6));
     }
 }

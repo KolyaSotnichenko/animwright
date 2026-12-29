@@ -29,6 +29,10 @@ const END: f32 = 0.82;
 const PROUDLESS: &str = "sticks out less than 0.8 of its width";
 /// Three fingers side by side span this many widths at most.
 const THREE: f32 = 3.0;
+/// Neighbouring ends are this many widths apart at most.
+const WIDEST: f32 = 2.2;
+/// And two that are this far apart have a finger between them that was not seen.
+const MISSING: std::ops::Range<f32> = 1.7..2.9;
 const KNUCKLE_LINE: f32 = 0.55;
 const THUMB_BASE: f32 = 0.3;
 /// The part of a finger that lies in the palm, in shares of the part that sticks out.
@@ -576,12 +580,27 @@ impl Hand {
         // From the front of the hand to its back, side by side.
         let front = self.front();
         ends.sort_by(|a, b| b.dot(front).total_cmp(&a.dot(front)));
-        let beside = |w: &[Vec3]| (width * 0.6..width * 2.2).contains(&(w[0] - w[1]).dot(front));
-        if !(3..=4).contains(&ends.len()) || !ends.windows(2).all(beside) {
+        let gap = |a: Vec3, b: Vec3| (a - b).dot(front) / width;
+        if !(3..=4).contains(&ends.len()) || !ends.windows(2).all(|w| (0.6..MISSING.end).contains(&gap(w[0], w[1]))) {
+            return None;
+        }
+        // Where two ends are two widths apart, a finger that shows no end of its own stands between them.
+        let missing: Vec<(usize, Vec3)> = (1..ends.len())
+            .filter(|i| MISSING.contains(&gap(ends[i - 1], ends[*i])))
+            .filter_map(|i| Some((i, self.end_at((ends[i - 1] + ends[i]) / 2.0, width)?)))
+            .collect();
+        let filled = !missing.is_empty() && ends.len() + missing.len() <= 4;
+        if filled {
+            for (i, end) in missing.into_iter().rev() {
+                ends.insert(i, end);
+                fused = true;
+            }
+        } else if !ends.windows(2).all(|w| gap(w[0], w[1]) <= WIDEST) {
             return None;
         }
         // Three ends this far apart are those of four fingers, two of which were seen as one.
-        if let [first, middle, last] = ends[..]
+        if !filled
+            && let [first, middle, last] = ends[..]
             && (first - last).dot(front) > width * THREE
         {
             ends = vec![first, first.lerp(middle, 2.0 / 3.0), middle.lerp(last, 1.0 / 3.0), last];
@@ -605,6 +624,15 @@ impl Hand {
         out.push(finger(0, base(tip(thumb?), THUMB_BASE, 0.35), tip(thumb?)));
         out.extend(ends.iter().enumerate().map(|(i, end)| finger(i + 1, base(*end, KNUCKLE_LINE, 0.9), *end)));
         Some((out, fused))
+    }
+
+    /// Where a finger that is at `at` across the hand ends, if there is flesh at all there.
+    fn end_at(&self, at: Vec3, width: f32) -> Option<Vec3> {
+        let step = self.volume.cell / 2.0;
+        let from = at - self.ahead * width;
+        let inside = |i: &u32| self.volume.is_solid(from + self.ahead * step * *i as f32);
+        let last = (0..(width * 2.0 / step) as u32).take_while(inside).last()?;
+        Some(from + self.ahead * step * last as f32)
     }
 
     /// The fingers of a hand whose fingers are all short and thick, and how wide they are. None for
@@ -1104,5 +1132,64 @@ mod tests {
         assert_eq!(weights[0], [(1, 1.0), none, none, none]);
         assert_eq!(weights[1], [(0, 0.5), (1, 0.5), none, none]);
         assert_eq!(weights[2], [(3, 0.75), (2, 0.25), none, none]);
+    }
+
+    /// A hand as it was measured, which saw three of its four fingers: no end of its own was found
+    /// between the first finger and the next. Each tip is its share of the way of the farthest one,
+    /// its place to the front and its width, both in usual widths, and whether a limb or a stub saw it.
+    fn measured(width: f32, far: f32, tips: &[(f32, f32, f32, &'static str)], air: Option<f32>) -> (Hand, Vec<Seen>) {
+        let cell = width / 8.0;
+        let (origin, size) = (Vec3::new(-far * 0.1, -width, -width * 4.0), [1.3 * far, 2.0 * width, 9.0 * width]);
+        let size = size.map(|s| (s / cell).ceil() as usize);
+        let mut volume = Volume { origin, cell, size, solid: vec![false; size.iter().product()], core: Vec::new() };
+        for i in 0..volume.solid.len() {
+            let p = volume.center(volume.at(i));
+            let hole = air.is_some_and(|z| (p.z / width - z).abs() < 0.3 && p.x > far * 0.5);
+            volume.solid[i] =
+                p.x < far * 0.97 && p.y.abs() < width * 0.5 && (-2.5..2.5).contains(&(p.z / width)) && !hole;
+        }
+        let hand = Hand { wrist: Vec3::ZERO, ahead: Vec3::X, volume, reach: far * 1.3 };
+        let seen = tips.iter().map(|(share, front, thick, finder)| {
+            let tip = Vec3::new(share * far, 0.0, front * width);
+            let way = vec![(tip, 0.0), (Vec3::ZERO, tip.length())];
+            Seen { finder, stick: Stick { way, long: width * 2.0, thick: thick * width / 2.0 }, fate: "taken" }
+        });
+        (hand, seen.collect())
+    }
+
+    const ONE: [(f32, f32, f32, &str); 6] = [
+        (1.0, 1.95, 1.23, "limb"),
+        (0.993, 1.84, 0.85, "stub"),
+        (0.987, -0.65, 1.0, "stub"),
+        (0.929, -1.99, 0.91, "stub"),
+        (0.639, 3.26, 1.12, "stub"),
+        (0.3, 0.0, 1.0, "stub"),
+    ];
+    const TWO: [(f32, f32, f32, &str); 5] = [
+        (1.0, 2.06, 1.34, "limb"),
+        (0.988, 1.99, 0.94, "stub"),
+        (0.986, -0.72, 1.0, "stub"),
+        (0.919, -2.17, 1.0, "stub"),
+        (0.621, 3.58, 1.23, "stub"),
+    ];
+
+    #[test]
+    fn a_finger_without_an_end_of_its_own_is_found_in_its_gap() {
+        for (width, far, tips) in [(0.0313, 0.1865, &ONE[..]), (0.0284, 0.1804, &TWO[..])] {
+            let (hand, seen) = measured(width, far, tips, None);
+            let (fingers, _) = hand.cut(&seen).expect("no fingers");
+            let digits: Vec<usize> = fingers.iter().map(|f| f.digit).collect();
+            assert_eq!(digits, [0, 1, 2, 3, 4]);
+            let across: Vec<f32> = fingers[1..].iter().map(|f| f.at[3].z / width).collect();
+            assert!(across.windows(2).all(|w| (1.1..1.7).contains(&(w[0] - w[1]))), "{across:?}");
+            assert!(fingers[2].at[3].x > far * 0.9, "{:?}", fingers[2]);
+        }
+    }
+
+    #[test]
+    fn no_finger_is_put_into_the_air() {
+        // The same hand with air where the finger would be. The gap is then too wide for neighbours.
+        let (hand, seen) = measured(0.0313, 0.1865, &ONE, Some(0.65));
+        assert!(hand.cut(&seen).is_none());
     }
 }

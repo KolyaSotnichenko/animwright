@@ -97,10 +97,33 @@ impl Dress<'_> {
         best.map_or(plain, |b| b.1)
     }
 
-    /// The weights of every point with those of loose small things set right.
-    pub fn finish(&self, mut weights: Vec<Weights>) -> Vec<Weights> {
-        pieces::pin(self, &mut weights);
-        weights
+    /// The weights of every point with those of loose small things set right. A cluster that does
+    /// more harm in the poses when it moves as one thing stays as it was.
+    pub fn finish(&self, weights: Vec<Weights>, split: &dyn Fn(&[Weights]) -> Vec<Vec<Weights>>) -> Vec<Weights> {
+        let mut pinned = weights.clone();
+        let clusters = pieces::pin(self, &mut pinned);
+        if clusters.is_empty() || !self.layers.any() {
+            return pinned;
+        }
+        let shells: Vec<HashSet<usize>> = self.layers.shells().map(|s| s.map(|p| p.0).collect()).collect();
+        let edges: Vec<Vec<(usize, usize)>> = self.layers.edges().collect();
+        let measure = |weights: &[Weights]| self.harm(&split(weights), &shells.len(), &edges);
+        let (before, after) = (measure(&weights), measure(&pinned));
+        for cluster in clusters {
+            let cluster: HashSet<usize> = cluster.into_iter().collect();
+            let of = |harm: &[Harm]| -> f32 {
+                let its = shells.iter().zip(harm).filter(|(shell, _)| !shell.is_disjoint(&cluster));
+                its.flat_map(|(_, harm)| harm).map(|h| h.1).sum()
+            };
+            if of(&after) > of(&before) {
+                for (i, one) in pinned.iter_mut().enumerate() {
+                    if cluster.contains(&self.first[i]) {
+                        *one = weights[i];
+                    }
+                }
+            }
+        }
+        pinned
     }
 
     /// The name of the mesh that a point belongs to.
@@ -121,9 +144,12 @@ impl Dress<'_> {
         let digit = |b: &Bone| ["l", "r"].iter().any(|s| fingers::is_finger(&b.name, s));
         let digits: Vec<bool> = self.bones.iter().map(digit).collect();
         let marked = |p: usize| self.regions.is_some_and(|r| r.is_woven(p) || r.only(p).is_some());
+        let points: Vec<Vec<usize>> = self.layers.shells().map(|s| s.map(|p| p.0).collect()).collect();
+        let tucked = pieces::tucked(self, &points);
         self.layers
             .shells()
-            .map(|shell| {
+            .enumerate()
+            .map(|(k, shell)| {
                 let under: Vec<_> = shell.collect();
                 let fingered: f32 = under
                     .iter()
@@ -136,7 +162,8 @@ impl Dress<'_> {
                 let (low, high) =
                     under.iter().fold((first, first), |(l, h), u| (l.min(self.points[u.0]), h.max(self.points[u.0])));
                 let across = low.distance(high) / self.model.height;
-                if across < SMALL {
+                // What is tucked under something is a garment, however small: it bends with what covers it.
+                if across < SMALL && !tucked[k] {
                     // A small one that lies on its own mesh may be a part of the body, such as an eye or a
                     // brow. Loose small things are seen to afterwards.
                     let own = under.first().map(|u| self.mesh(u.0)).unwrap_or_default();

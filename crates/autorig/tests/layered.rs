@@ -335,17 +335,25 @@ pub fn pieces(hands: Hands) -> Vec<Piece> {
         out.push(piece(&format!("zk_strap_{}", number(47, 61)), strap(if flip { -7.0 } else { 7.0 })));
     }
     out.push(piece("zk_collar_67", up(8, &[(58.5, 6.0, 5.4), (60.3, 5.6, 5.2)], false)));
-    out.push(piece("zk_undershirt_66", up(8, &[(50.0, 11.3, 8.7), (56.0, 9.4, 7.4), (58.3, 5.6, 5.0)], false)));
+    // The top of an undershirt shows in the collar. The shirt covers the rest, which reaches down
+    // to behind the badge.
+    let lies = [52.0, 56.0, 58.5].map(|y| (v(2.4, y, front(y, 2.4) - 0.15), 1.8, 0.1));
+    out.push(piece("zk_undershirt_66", tube(8, &lies, DVec3::X, DVec3::Z, true)));
+    out.push(hard("zk_button_64", on_front(3.6, 54.2, 0.1, v(0.6, 0.6, 0.35)), "shirt"));
     // A badge on the chest with a patch and four paw prints on it. It is pinned on, so it stands a
     // little off the cloth, and what is stacked on it stands off farther.
-    out.push(hard("zk_badge_72", disc(3.4, 51.0, 1.4, 2.6, 1.6), "shirt"));
-    out.push(hard("zk_patch_73", disc(3.4, 50.2, 3.0, 1.1, 0.8), "shirt"));
-    for (k, (x, y)) in [(1.9, 51.6), (2.8, 52.7), (4.1, 52.7), (5.0, 51.6)].into_iter().enumerate() {
+    // It is nearer to the left arm than to the spine.
+    out.push(hard("zk_badge_72", disc(6.4, 51.0, 1.4, 2.6, 1.6), "shirt"));
+    out.push(hard("zk_patch_73", disc(6.4, 50.2, 3.0, 1.1, 0.8), "shirt"));
+    for (k, (x, y)) in [(5.2, 51.3), (5.9, 52.2), (6.9, 52.2), (7.6, 51.3)].into_iter().enumerate() {
         out.push(hard(&format!("zk_paw_{}", 74 + k), disc(x, y, 3.0, 0.55, 0.9), "shirt"));
     }
     out.push(hard("zk_stud_70", on_front(-3.0, 53.0, 0.1, v(0.5, 0.5, 0.35)), "shirt"));
     out.push(hard("zk_button_50", on_front(0.0, 47.0, 0.1, v(0.7, 0.7, 0.35)), "shirt"));
     out.push(piece("zk_belt", up(8, &[(35.0, 11.8, 9.5), (38.5, 11.6, 9.4)], false)));
+    // A clip and the mount of the net sit on the belt.
+    out.push(hard("zk_clip_146", block(v(4.0, 36.8, 9.3), v(0.9, 1.4, 0.4)), "belt"));
+    out.push(hard("zk_mount_165", block(v(9.2, 37.0, 6.4), v(1.2, 1.6, 0.6)), "belt"));
     // A catching net hangs from the belt over the left thigh: a hoop, a handle and thin strips.
     let at = |i: f64, j: f64| v(7.5 + i * 1.3, 32.5 - j * 2.6, 13.0 + j * 0.3);
     for i in 0..4 {
@@ -531,6 +539,65 @@ fn stacks_move_together(one_mesh: bool) {
         };
         let most = all.iter().map(|w| apart(w, all[0])).fold(0.0, f32::max);
         assert!(most <= 0.25, "{stack:?} is bound apart by {most}, one mesh: {one_mesh}");
+    }
+}
+
+/// The weights of the shirt where its front is at a place seen from the front.
+fn shirt_behind(bound: &[(String, Vec<Named>)], x: f64, y: f64) -> Named {
+    let all = pieces(Hands::Stubs);
+    let shirt = all.iter().position(|p| p.name == "zk_shirt_32").unwrap();
+    let mesh = &all[shirt].mesh;
+    for t in &mesh.triangles {
+        let [a, b, c] = t.map(|i| mesh.points[i as usize]);
+        let area = |p: DVec3, q: DVec3, r: DVec3| (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
+        let here = v(x, y, 0.0);
+        let whole = area(a, b, c);
+        let share = [area(here, b, c) / whole, area(a, here, c) / whole, area(a, b, here) / whole];
+        if a.z > 0.0 && whole.abs() > 1e-9 && share.iter().all(|s| *s >= -1e-9) {
+            let mut out: Named = Vec::new();
+            for (corner, share) in t.iter().zip(share) {
+                for (bone, weight) in &bound[shirt].1[*corner as usize] {
+                    match out.iter_mut().find(|o| o.0 == *bone) {
+                        Some(o) => o.1 += weight * share as f32,
+                        None => out.push((bone.clone(), weight * share as f32)),
+                    }
+                }
+            }
+            return out;
+        }
+    }
+    panic!("no shirt at {x} {y}");
+}
+
+/// The share of the weights that two points do not have in common.
+fn apart(a: &[(String, f32)], b: &[(String, f32)]) -> f32 {
+    let has = |bone: &str| b.iter().filter(|w| w.0 == bone).map(|w| w.1).sum::<f32>();
+    a.iter().map(|w| (w.1 - has(&w.0)).max(0.0)).sum()
+}
+
+/// Things that only come near each other are not one: the undershirt that the shirt covers stays with
+/// what is around it, and the badge in front of it goes with the shirt right behind it.
+#[test]
+fn what_only_comes_near_a_badge_does_not_move_with_it() {
+    for one_mesh in [false, true] {
+        let folder = tempfile::tempdir().unwrap();
+        let bound = bound(&character(folder.path(), one_mesh, Hands::Stubs), one_mesh);
+        let of = |name: &str| &bound.iter().find(|p| p.0 == name).unwrap().1;
+        // The top of the undershirt is in the collar, high above the badge.
+        // The third ring of eight.
+        for top in &of("zk_undershirt_66")[16..24] {
+            let arm: f32 = top.iter().filter(|w| w.0.contains("arm") || w.0.starts_with("clavicle")).map(|w| w.1).sum();
+            assert!(arm < 0.25, "one mesh {one_mesh}: the undershirt goes with the arm: {top:?}");
+        }
+        let behind = shirt_behind(&bound, 6.4, 51.0);
+        for name in ["zk_badge_72", "zk_patch_73", "zk_paw_74", "zk_paw_77"] {
+            let far = apart(&of(name)[0], &behind);
+            assert!(
+                far < 0.2,
+                "one mesh {one_mesh}: {name} is {far} from the shirt behind: {:?} {behind:?}",
+                of(name)[0]
+            );
+        }
     }
 }
 
