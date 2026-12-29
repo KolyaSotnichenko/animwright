@@ -45,6 +45,15 @@ pub struct Session {
 /// A file that cannot be read and has not been written for this long is as it was meant to be.
 const SETTLED: Duration = Duration::from_secs(3);
 
+/// Whether a file was written a moment ago, for a list that was begun at `began` and has come to the
+/// file at `looked`. It is counted from the beginning of the list: the clips before this one may take
+/// long to solve, and that does not make the file any older. A time further ahead than any clock of a
+/// file system is off says nothing, and the window would ask again for ever.
+fn fresh(written: SystemTime, began: SystemTime, looked: SystemTime) -> bool {
+    began.duration_since(written).is_ok_and(|age| age < SETTLED)
+        || written.duration_since(began).is_ok() && written.duration_since(looked).map_or(true, |ahead| ahead < SETTLED)
+}
+
 /// A new number for every reading.
 fn reading() -> u64 {
     static LAST: AtomicU64 = AtomicU64::new(0);
@@ -105,6 +114,7 @@ impl Session {
 
     /// Everything but motion: the clip list, checks of the whole set, marks and what the agent is doing.
     pub fn overview(&self) -> Result<Value> {
+        let began = SystemTime::now();
         let project = &self.project;
         let marks = project.marks()?;
         let mut clips = Vec::new();
@@ -119,7 +129,7 @@ impl Session {
                 "stamp": format!("{:?}", stamp(&project.clip_path(&id)?).map(|s| s.0)),
                 "variants": project.variants(&id)?,
             });
-            merge(&mut item, self.measured(&id, &project.clip_path(&id)?));
+            merge(&mut item, self.measured(&id, &project.clip_path(&id)?, began));
             clips.push(item);
         }
         Ok(json!({
@@ -141,8 +151,9 @@ impl Session {
     }
 
     /// Name of a clip and its checks, or what is wrong with it. Solved again only after a change.
-    fn measured(&self, id: &str, path: &Path) -> Value {
+    fn measured(&self, id: &str, path: &Path, began: SystemTime) -> Value {
         let now = stamp(path);
+        let looked = SystemTime::now();
         // Not held while the clip is solved.
         if let Some((then, value)) = kept(&self.measured).get(path)
             && now == Some(*then)
@@ -153,8 +164,7 @@ impl Session {
             .measure(path)
             .unwrap_or_else(|error| json!({ "name": id.trim_end_matches(".toml"), "error": format!("{error:#}") }));
         // What was written a moment ago may be only half there. The window looks again, and nothing is kept.
-        let fresh = now.is_some_and(|(time, _)| time.elapsed().map_or(true, |age| age < SETTLED));
-        if value["error"].is_string() && fresh {
+        if value["error"].is_string() && now.is_some_and(|(written, _)| fresh(written, began, looked)) {
             value["unsettled"] = true.into();
         } else if let Some(now) = now {
             kept(&self.measured).insert(path.to_owned(), (now, value.clone()));
@@ -641,6 +651,20 @@ mod tests {
         assert_eq!(clip["passed"], true);
         assert_eq!(clip["current"], 3);
         assert_eq!(session.clip("attack.toml", None).unwrap()["motion"].as_array().unwrap().len(), 27);
+    }
+
+    #[test]
+    fn a_file_does_not_grow_old_while_the_clips_before_it_are_solved() {
+        let began = SystemTime::now();
+        let slow = began + SETTLED * 10;
+        let second = Duration::from_secs(1);
+        assert!(fresh(began - second, began, slow));
+        // Written while the list was being made.
+        assert!(fresh(began + SETTLED * 5, began, slow));
+        // A clock of a file system that is a little ahead.
+        assert!(fresh(slow + second, began, slow));
+        assert!(!fresh(began - SETTLED * 2, began, slow));
+        assert!(!fresh(slow + SETTLED * 2, began, slow));
     }
 
     #[test]
