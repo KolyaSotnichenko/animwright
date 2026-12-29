@@ -253,8 +253,8 @@ impl Session {
     }
 
     /// How the animations of a motion file suit the open character.
-    pub fn motion_fit(&self, motion: &[u8]) -> Result<Fit> {
-        Ok(self.player()?.fit(motion)?)
+    pub fn motion_fit(&self, motion: &[u8], name: &str) -> Result<Fit> {
+        Ok(self.player()?.fit(motion, name)?)
     }
 
     /// Keeps a motion file beside the character, where its animations are found from then on.
@@ -264,7 +264,7 @@ impl Session {
         let model = std::fs::read(self.project.root().join(&character.model))?;
         // From the disk, so that the names are free also when another file was added a moment ago.
         let mut player = Player::with_motions(&model, &character, self.project.root())?;
-        let (fit, file) = player.add(motion)?;
+        let (fit, file) = player.add(motion, name)?;
         let folder = self.project.root().join(MOTIONS);
         std::fs::create_dir_all(&folder).with_context(|| format!("cannot create {}", folder.display()))?;
         let free = std::iter::once(format!("{name}.glb")).chain((2..).map(|n| format!("{name}-{n}.glb")));

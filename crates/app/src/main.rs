@@ -415,11 +415,11 @@ async fn remove_motion(app: AppHandle, name: String) -> Answer<()> {
 
 /// How the animations of a motion file suit the open character. The file is kept for `add_motion`.
 #[tauri::command]
-async fn motion_fit(app: AppHandle, path: PathBuf) -> Answer<Value> {
+async fn motion_fit(app: AppHandle, path: PathBuf, name: String) -> Answer<Value> {
     slow(&app, move |app| {
         let bytes = std::fs::read(&path).with_context(|| format!("cannot read {}", path.display()))?;
         let state = app.state::<App>();
-        let fit = state.current()?.motion_fit(&bytes)?;
+        let fit = state.current()?.motion_fit(&bytes, &name)?;
         *locked(&state.motion) = Some(bytes);
         Ok(serde_json::to_value(fit)?)
     })

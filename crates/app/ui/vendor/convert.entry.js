@@ -1,26 +1,49 @@
 // Turns model files of other formats into one GLB. Bundled apart, because it is needed only when a model is added.
-import { LoadingManager, PropertyBinding, Texture } from 'three';
+import { Color, LinearSRGBColorSpace, LoadingManager, PropertyBinding, SRGBColorSpace, Texture } from 'three';
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
 import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
 import { TGALoader } from 'three/addons/loaders/TGALoader.js';
 
+/** Names that programs give an animation which nobody has named. The program has the same list. */
+const UNNAMED = /^(|scene|default( take)?|take ?\d+|mixamo\.com|unreal take|layer ?\d*|animstack.*)$/i;
+
 /**
  * The animations of the file that move something in it, under names that a person can tell apart.
- * Blender writes the skeleton's name before each one, and Mixamo calls every one the same.
+ * Blender writes the skeleton's name before each one. One that nobody has named is called after the
+ * file. The names of a file with motion and no model are left as they are: the program names those.
  */
-function moving(model, file) {
+function moving(model, file, solid) {
   const clips = model.animations.filter((clip) => clip.duration > 0
     && clip.tracks.some((track) => PropertyBinding.findNode(model, PropertyBinding.parseTrackName(track.name).nodeName)));
   const taken = new Set();
-  for (const clip of clips) {
+  for (const [i, clip] of clips.entries()) {
     const own = clip.name.split('|').at(-1).trim();
-    const name = !own || /^(mixamo\.com|Take 001)$/i.test(own) ? file : own;
+    let name = own;
+    if (solid && UNNAMED.test(own)) name = clips.length > 1 ? `${file}: ${own || i + 1}` : file;
     let free = name;
     for (let n = 2; taken.has(free); n += 1) free = `${name} ${n}`;
     taken.add(free);
     clip.name = free;
   }
   return clips;
+}
+
+/**
+ * The colours of a material. An FBX gives them as they are seen, but Blender writes the numbers that
+ * light is counted with. "Diffuse" is the colour times "DiffuseFactor", a number that programs leave
+ * at 0.8 and others pass by, so the colour itself is taken where it is given.
+ */
+function colours(node, parameters, tree) {
+  const linear = /Blender/i.test(JSON.stringify([tree.Creator, tree.FBXHeaderExtension?.Creator]));
+  const space = linear ? LinearSRGBColorSpace : SRGBColorSpace;
+  const read = (own, old) => {
+    const given = own?.type?.startsWith('Color') ? own : old ?? own;
+    return given?.value && new Color().setRGB(...given.value.map(Number), space);
+  };
+  const color = read(node.DiffuseColor, node.Diffuse);
+  if (color) parameters.color = color;
+  const emissive = read(node.EmissiveColor, node.Emissive);
+  if (emissive) parameters.emissive = emissive;
 }
 
 /** Bytes of a picture inside the file, which is text in a file that is written in words. */
@@ -144,7 +167,11 @@ async function textured(model, fetch) {
       } else missing.push({ name: baseName(names[0] ?? texture.name), looked: found.looked ?? [], unreadable: !!found.bytes || inside });
     } else if (!(texture.image?.width > 0)) missing.push({ name: texture.name, looked: [], unreadable: true });
   }
-  for (const { material, slot, texture } of uses) if (!(texture.image?.width > 0)) material[slot] = null;
+  for (const { material, slot, texture } of uses) {
+    if (!(texture.image?.width > 0)) material[slot] = null;
+    // A picture takes the place of the colour. What the file still says there does not tint it.
+    else if (slot === 'map') material.color?.setRGB(1, 1, 1);
+  }
   return missing.filter((one, i) => missing.findIndex((other) => other.name === one.name) === i);
 }
 
@@ -159,6 +186,7 @@ export async function fbxToGlb(data, file, fetch) {
   const targas = new Map();
   Object.assign(manager, {
     kindOf,
+    colours,
     outside: (node, video, image) => outside(node, video, image, targas),
     targa: (content) => {
       const key = `tga:${targas.size}`;
@@ -173,7 +201,7 @@ export async function fbxToGlb(data, file, fetch) {
   const model = new FBXLoader(manager).parse(data, '');
   let solid = false;
   model.traverse((node) => { solid ||= node.isMesh; });
-  const animations = moving(model, file);
+  const animations = moving(model, file, solid);
   if (!solid && !animations.length) throw new Error('the file has no mesh');
   if (waiting) await Promise.race([pictures, new Promise((resolve) => setTimeout(resolve, 15000))]);
   const missing = await textured(model, fetch);

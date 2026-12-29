@@ -62,7 +62,7 @@ pub fn carry_motions(from: &Project, to: &Project) -> Result<Vec<String>> {
         let name = file.file_stem().context("a motion file has a name")?.to_string_lossy().into_owned();
         // What is there already is not touched, as with clips.
         let taken = if target.exists() { None } else { std::fs::read(&file).ok() };
-        match taken.and_then(|bytes| player.add(&bytes).ok()) {
+        match taken.and_then(|bytes| player.add_kept(&bytes).ok()) {
             Some((_, kept)) => {
                 std::fs::create_dir_all(&folder)?;
                 std::fs::write(&target, kept).with_context(|| format!("cannot write {}", target.display()))?;

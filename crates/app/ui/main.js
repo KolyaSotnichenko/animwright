@@ -399,13 +399,14 @@ async function addModel(carry = false, file = null) {
 
 /** A file with motion and no model, dropped or chosen while a character is open. */
 async function offerMotion({ motion, file }) {
-  const fit = await invoke('motion_fit', { path: motion });
+  const stem = file.replace(/\.[^.]+$/, '');
+  const fit = await invoke('motion_fit', { path: motion, name: stem });
   const close = () => { $('dialog').hidden = true; };
   const names = (list) => list.length > 12 ? `${list.slice(0, 12).join(', ')}, … (${list.length})` : list.join(', ');
   const add = async () => {
     close();
     try {
-      const added = await invoke('add_motion', { name: file.replace(/\.[^.]+$/, '') });
+      const added = await invoke('add_motion', { name: stem });
       await refresh();
       S.tab = 'clip';
       select(`own:${added[0]}`);

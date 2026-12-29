@@ -119,7 +119,7 @@ impl Player {
         files.sort();
         for file in files {
             if let Ok(bytes) = std::fs::read(&file)
-                && let Ok((fit, _)) = player.add(&bytes)
+                && let Ok((fit, _)) = player.add_kept(&bytes)
             {
                 player.files.extend(fit.animations.into_iter().map(|name| (name, file.clone())));
             }
@@ -132,15 +132,25 @@ impl Player {
         self.files.get(animation).map(PathBuf::as_path)
     }
 
-    /// How a motion file suits this character. Nothing is taken in yet.
-    pub fn fit(&self, motion: &[u8]) -> Result<Fit> {
-        self.read_motion(motion).map(|read| read.0)
+    /// How a motion file suits this character. Nothing is taken in yet. `stem` is the name of the
+    /// file that the person chose, after which its animations are called.
+    pub fn fit(&self, motion: &[u8], stem: &str) -> Result<Fit> {
+        self.read_motion(motion, Some(stem)).map(|read| read.0)
     }
 
     /// Takes in the animations of a motion file, unless it is for another skeleton. Returns how it
     /// suits, and the file with its animations under the names that they got here.
-    pub fn add(&mut self, motion: &[u8]) -> Result<(Fit, Vec<u8>)> {
-        let (fit, animations) = self.read_motion(motion)?;
+    pub fn add(&mut self, motion: &[u8], stem: &str) -> Result<(Fit, Vec<u8>)> {
+        self.take(motion, Some(stem))
+    }
+
+    /// `add` for a file that was added before, whose animations have their names.
+    pub fn add_kept(&mut self, motion: &[u8]) -> Result<(Fit, Vec<u8>)> {
+        self.take(motion, None)
+    }
+
+    fn take(&mut self, motion: &[u8], stem: Option<&str>) -> Result<(Fit, Vec<u8>)> {
+        let (fit, animations) = self.read_motion(motion, stem)?;
         if fit.refused {
             return Err(Error::Invalid(format!(
                 "the motion is for another skeleton: the character has {} of the {} bones that it moves",
@@ -163,7 +173,7 @@ impl Player {
 
     /// The animations of a motion file, with every track on the node of the model that has the name
     /// of its own.
-    fn read_motion(&self, motion: &[u8]) -> Result<(Fit, Animations)> {
+    fn read_motion(&self, motion: &[u8], stem: Option<&str>) -> Result<(Fit, Animations)> {
         let gltf::Gltf { document, blob } = gltf::Gltf::from_slice(motion)?;
         let blob = blob.ok_or_else(|| Error::Invalid("the motion has to be a single .glb file".into()))?;
         let parents = |document: &gltf::Document| {
@@ -213,8 +223,21 @@ impl Player {
             .collect();
         ratios.sort_by(f64::total_cmp);
         let ratio = ratios.get(ratios.len() / 2).copied().filter(|r| (r - 1.0).abs() > 0.02).unwrap_or(1.0);
-        let retarget =
-            Retarget::new(&self.skeleton, &like, (&their_parents, &their_own, &their_scene), (&our_own, &our_scene));
+        // A file whose rest pose is the character's, only turned as a whole, has nothing to be turned
+        // bone by bone.
+        let whole = turned_whole(
+            &self.skeleton.parents,
+            &like,
+            (&their_parents, &their_own, &their_scene),
+            (&our_own, &our_scene),
+        );
+        let retarget = match whole {
+            Some(_) => None,
+            None => {
+                Retarget::new(&self.skeleton, &like, (&their_parents, &their_own, &their_scene), (&our_own, &our_scene))
+            }
+        };
+        let whole = DMat4::from_quat(whole.unwrap_or(DQuat::IDENTITY));
 
         let mut moved: BTreeSet<usize> = BTreeSet::new();
         let mut taken: HashSet<String> = self.animations.iter().map(|a| a.0.clone()).collect();
@@ -242,7 +265,7 @@ impl Player {
                     // What it hangs from is not the same in the two files, so the way through the scene is.
                     let there = their_parents[from].map_or(DMat4::IDENTITY, |p| their_scene[p]);
                     let here = above.map_or(DMat4::IDENTITY, |p| our_scene[p]);
-                    track.hang(there, here, ratio);
+                    track.hang(whole * there, here, ratio);
                 }
                 own.push(track);
             }
@@ -260,6 +283,12 @@ impl Player {
                 }
             }
             let asked = animation.name().map_or_else(|| format!("{}", i + 1), str::to_owned);
+            let asked = match stem {
+                None => asked,
+                Some(stem) if document.animations().len() == 1 => stem.to_owned(),
+                Some(stem) if unnamed(&asked) => format!("{stem}: {}", i + 1),
+                Some(stem) => format!("{stem}: {asked}"),
+            };
             let mut name = asked.clone();
             if !own.is_empty() {
                 for n in 2.. {
@@ -403,6 +432,49 @@ impl Player {
         }
         in_scene(&own, &self.skeleton.parents)
     }
+}
+
+/// Names that programs give an animation which nobody has named. The window has the same list.
+fn unnamed(name: &str) -> bool {
+    let name = name.rsplit('|').next().unwrap_or(name).trim().to_lowercase();
+    let numbered =
+        |word: &str| name.strip_prefix(word).is_some_and(|rest| rest.trim_start().chars().all(|c| c.is_ascii_digit()));
+    ["", "scene", "default", "default take", "mixamo.com", "unreal take"].contains(&name.as_str())
+        || numbered("take")
+        || numbered("layer")
+        || name.starts_with("animstack")
+}
+
+/// How the whole of the file's rest pose is turned against the character's, when that is all that
+/// differs: every bone under another stands the same way beside it in both. None otherwise.
+fn turned_whole(
+    parents: &[Option<usize>],
+    like: &[Option<usize>],
+    (their_parents, their_own, their_scene): (&[Option<usize>], &[Local], &[DMat4]),
+    (our_own, our_scene): (&[Local], &[DMat4]),
+) -> Option<DQuat> {
+    const SAME: f64 = 0.05;
+    let mut under = 0;
+    let mut whole: Option<DQuat> = None;
+    for (from, to) in like.iter().enumerate().filter_map(|(from, to)| Some((from, (*to)?))) {
+        let above = parents[to];
+        if their_parents[from].and_then(|p| like[p]) == above && above.is_some() {
+            let (there, here) = (&their_own[from], &our_own[to]);
+            let apart = there.2.length() > 1e-6 && here.2.length() > 1e-6 && there.2.angle_between(here.2) > SAME;
+            if there.1.angle_between(here.1) > SAME || apart {
+                return None;
+            }
+            under += 1;
+        } else {
+            // The topmost bones that both have. They all have to be turned alike.
+            let turn = turn_of(our_scene[to]) * turn_of(their_scene[from]).inverse();
+            if whole.is_some_and(|known| known.angle_between(turn) > SAME) {
+                return None;
+            }
+            whole = Some(turn);
+        }
+    }
+    whole.filter(|_| under > 1)
 }
 
 /// Turns of this angle or less are differences of the body, not of how the bones are set.

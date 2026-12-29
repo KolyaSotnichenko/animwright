@@ -30,9 +30,12 @@ pub struct Examined {
     moving: Mutex<Vec<(String, String)>>,
     /// The pieces of an object and its picture at rest, which no motion of a part changes.
     objects: Mutex<Vec<(String, Arc<Object>)>>,
-    /// How many times a model was really examined, and a part drawn.
+    /// The object that was examined last, as it was built, for the picture of its part. Only one: a
+    /// large model takes much room.
+    built: Mutex<Vec<(String, Arc<Rig>)>>,
+    /// How many times a model was really examined, a part drawn, and the object built again for it.
     #[cfg(test)]
-    work: [std::sync::atomic::AtomicUsize; 2],
+    work: [std::sync::atomic::AtomicUsize; 3],
 }
 
 struct Object {
@@ -68,7 +71,7 @@ impl Examined {
         let mut out = match recall(&self.known, &key) {
             Some(known) => Value::clone(&known),
             None => {
-                let found = self.look(&file, model, character)?;
+                let found = self.look(&file, &key, model, character)?;
                 // A missing picture may be put in its place any moment.
                 if found["missing"].is_null() {
                     remember(&self.known, key.clone(), Arc::new(found.clone()));
@@ -78,15 +81,24 @@ impl Examined {
         };
         let object = character.kind == Kind::Object && out["complete"] == true;
         if let Some(part) = part.filter(|_| object) {
-            let key = format!("{key} {part}");
+            let base = key;
+            let key = format!("{base} {part}");
             let picture = match recall(&self.moving, &key) {
                 Some(picture) => picture,
                 None => {
                     #[cfg(test)]
                     self.work[1].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    let bytes = read(model)?.0;
                     let step = out["height"].as_f64().unwrap_or(1.0) * character.scale.unwrap_or(1.0) * 0.1;
-                    let picture = moves(&bytes, character, part, step)?;
+                    let built = recall(&self.built, &base).filter(|_| as_built(character, part));
+                    let picture = match built {
+                        Some(rig) => moves(Rig::clone(&rig), character, part, step)?,
+                        None => {
+                            #[cfg(test)]
+                            self.work[2].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            let shown = alone(character, part, step)?.0;
+                            moves(Rig::from_glb(&read(model)?.0, &shown)?, character, part, step)?
+                        }
+                    };
                     remember(&self.moving, key, picture.clone());
                     picture
                 }
@@ -96,7 +108,7 @@ impl Examined {
         Ok(out)
     }
 
-    fn look(&self, file: &str, model: &Path, character: &Character) -> Result<Value> {
+    fn look(&self, file: &str, key: &str, model: &Path, character: &Character) -> Result<Value> {
         #[cfg(test)]
         self.work[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let (bytes, missing) = read(model)?;
@@ -136,6 +148,10 @@ impl Examined {
             };
             out["pieces"] = object.pieces.clone();
             out["picture"] = json!(object.picture);
+            if out["missing"].is_null() {
+                let mut built = self.built.lock().unwrap_or_else(PoisonError::into_inner);
+                *built = vec![(key.to_owned(), Arc::new(rig))];
+            }
         }
         Ok(out)
     }
@@ -175,9 +191,20 @@ fn channels(rig: &Rig) -> Vec<String> {
 
 const HOT: [f32; 3] = [1.0, 0.42, 0.2];
 
-/// The object with one part in colour, at both ends of its way and in the middle.
-fn moves(model: &[u8], character: &Character, name: &str, step: f64) -> Result<String> {
-    const SIZE: usize = 360;
+/// Whether the part is shown moving by itself as it is, so that the object as built shows it.
+fn as_built(character: &Character, name: &str) -> bool {
+    let part = character.part.iter().find(|p| p.name == name);
+    part.is_some_and(|p| {
+        p.kind != PartKind::Track
+            && [&p.turn, &p.slide].into_iter().flatten().all(|d| d.follows.is_none() && d.ratio.is_none())
+    })
+}
+
+/// How a part is shown to move, and between what.
+type Way = Option<(String, Option<[f64; 3]>, [f64; 2])>;
+
+/// The character with the part moving alone, and the way it is shown to go.
+fn alone(character: &Character, name: &str, step: f64) -> Result<(Character, Way)> {
     let mut character = character.clone();
     let part = character.part.iter_mut().find(|p| p.name == name).context("there is no such part")?;
     let track = part.kind == PartKind::Track;
@@ -190,9 +217,17 @@ fn moves(model: &[u8], character: &Character, name: &str, step: f64) -> Result<S
         Some((format!("{name}{end}"), drive.axis, limits.unwrap_or([0.0, most])))
     };
     let way = free(&mut part.turn, 60.0, "_turn").or_else(|| free(&mut part.slide, step, "_slide"));
+    Ok((character, way))
+}
+
+/// The object with one part in colour, at both ends of its way and in the middle. `rig` is the object
+/// built as `alone` or, where `as_built` holds, as `character` says.
+fn moves(mut rig: Rig, character: &Character, name: &str, step: f64) -> Result<String> {
+    const SIZE: usize = 360;
+    let way = alone(character, name, step)?.1;
+    let track = character.part.iter().any(|p| p.name == name && p.kind == PartKind::Track);
     let turns = way.as_ref().is_some_and(|w| w.0.ends_with("_turn"));
 
-    let mut rig = Rig::from_glb(model, &character)?;
     paint(&mut rig, name);
     let frames = match &way {
         Some((channel, _, [low, high])) => {
@@ -483,6 +518,8 @@ mod tests {
         assert_ne!(seen.examine(&model, &larger, None).unwrap()["picture"], Value::Null);
         seen.examine(&model, &turret, None).unwrap();
         assert_eq!(work(), [2, 2]);
+        // Both barrels move by themselves, so their pictures came from the object as it was examined.
+        assert_eq!(seen.work[2].load(std::sync::atomic::Ordering::Relaxed), 0);
     }
 
     #[test]

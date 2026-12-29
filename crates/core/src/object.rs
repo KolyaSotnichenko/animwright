@@ -3,6 +3,7 @@
 //! `character.toml` and the clip, so nothing here is about any one kind of object.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::sync::OnceLock;
 
 use glam::{DMat3, DMat4, DQuat, DVec3};
 use rayon::prelude::*;
@@ -70,7 +71,27 @@ pub struct Piece {
     pub low: DVec3,
     pub high: DVec3,
     /// What the checks of parts that pass through each other need, one for each bone.
-    solids: Vec<Option<Hull>>,
+    solids: Vec<Solids>,
+}
+
+/// The triangles that a bone moves, and the simple shape around them once a check has asked for it.
+/// Building it takes seconds for a large model, and a picture of the model does without it.
+#[derive(Debug, Clone)]
+struct Solids {
+    triangles: Vec<[DVec3; 3]>,
+    /// Small parts of a large object need no more detail than the whole.
+    least: f64,
+    built: OnceLock<Option<Hull>>,
+}
+
+impl Solids {
+    fn hull(&self) -> Option<&Hull> {
+        let build = || {
+            let solid = Solid::new(&self.triangles)?;
+            Some(Hull { solid, points: sample(&self.triangles, self.least) })
+        };
+        self.built.get_or_init(build).as_ref()
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -620,19 +641,9 @@ pub(crate) fn plan(
 
     let places = || mesh.vertices.iter().map(|v| v.position);
     let whole = places().fold(DVec3::MIN, DVec3::max) - places().fold(DVec3::MAX, DVec3::min);
-    // Small parts of a large object need no more detail than the whole.
     let least = whole.length() / 150.0;
     // Sorted by bone in one pass, and then each bone by itself: a large model has many of both.
     let mut moved = triangles_of(mesh);
-    let of_bones: Vec<(Bone, Vec<[DVec3; 3]>)> = build
-        .parts
-        .iter()
-        .flat_map(|p| &p.nodes)
-        .chain([&build.root])
-        .map(|n| (of[n], moved.remove(&of[n]).unwrap_or_default()))
-        .collect();
-    let mut hulls: HashMap<Bone, Option<Filled>> =
-        of_bones.into_par_iter().map(|(bone, triangles)| (bone, hull(triangles, least))).collect();
     let mut pieces: Vec<Piece> = Vec::new();
     for (i, (part, own)) in given.iter().zip(&drives).enumerate() {
         let nodes = i.checked_sub(1).map_or(vec![build.root], |p| build.parts[p].nodes.clone());
@@ -668,8 +679,13 @@ pub(crate) fn plan(
         } else {
             None
         };
-        let hulls: Vec<Option<Filled>> = bones.iter().map(|b| hulls.remove(b).flatten()).collect();
-        let corners = || hulls.iter().flatten().flat_map(|(t, _)| t.iter().flatten().copied());
+        let solids: Vec<Solids> = bones
+            .iter()
+            .map(|b| Solids { triangles: moved.remove(b).unwrap_or_default(), least, built: OnceLock::new() })
+            .collect();
+        // What has no surface at all has no size.
+        let filled = solids.iter().filter(|s| s.triangles.iter().any(crate::solid::has_area));
+        let corners = || filled.clone().flat_map(|s| s.triangles.iter().flatten().copied());
         let tip =
             corners().max_by(|a, b| a.distance_squared(pivot).total_cmp(&b.distance_squared(pivot))).unwrap_or(pivot);
         let low = corners().reduce(DVec3::min).unwrap_or(pivot);
@@ -680,7 +696,7 @@ pub(crate) fn plan(
             size: motor(&part.name, "size", "_size", &own[2])?,
             name: part.name.clone(),
             parent: i.checked_sub(1).map(|p| build.parts[p].parent.map_or(0, |p| p + 1)),
-            solids: hulls.into_iter().map(|h| h.map(|h| h.1)).collect(),
+            solids,
             bones,
             pivot,
             aim,
@@ -724,9 +740,6 @@ fn joined(pieces: &[Piece], mesh: &Mesh) -> HashSet<(usize, usize)> {
     pairs
 }
 
-/// The triangles that move with a bone, and the simple shape around them.
-type Filled = (Vec<[DVec3; 3]>, Hull);
-
 /// The triangles that each bone moves as a whole.
 fn triangles_of(mesh: &Mesh) -> HashMap<Bone, Vec<[DVec3; 3]>> {
     let strongest: Vec<Option<Bone>> =
@@ -739,13 +752,6 @@ fn triangles_of(mesh: &Mesh) -> HashMap<Bone, Vec<[DVec3; 3]>> {
         }
     }
     out
-}
-
-/// The triangles that a bone moves, and points spread over them.
-fn hull(triangles: Vec<[DVec3; 3]>, least: f64) -> Option<(Vec<[DVec3; 3]>, Hull)> {
-    let solid = Solid::new(&triangles)?;
-    let points = sample(&triangles, least);
-    Some((triangles, Hull { solid, points }))
 }
 
 impl Plan {
@@ -913,7 +919,7 @@ fn overlaps(plan: &Plan, rig: &Rig, frames: &[Frame]) -> Vec<Fault> {
         let mut tested = false;
         for (hx, mx) in a.solids.iter().zip(&all[i]) {
             for (hy, my) in b.solids.iter().zip(&all[j]) {
-                let (Some(hx), Some(hy)) = (hx, hy) else { continue };
+                let (Some(hx), Some(hy)) = (hx.hull(), hy.hull()) else { continue };
                 tested = true;
                 inside(hx, mx, hy, my, &mut depth);
                 inside(hy, my, hx, mx, &mut depth);

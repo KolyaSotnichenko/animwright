@@ -133,7 +133,8 @@ async function examine(guess) {
   const model = M;
   const asked = { asked: kindOf(model.character), part: chosen(model) };
   try {
-    const found = await invoke('examine', { model: model.path, character: model.character, part: asked.part });
+    // The answer first. The picture of a part that moves takes longer, and is asked for after it.
+    const found = await invoke('examine', { model: model.path, character: model.character, part: null });
     if (turn !== latest || model !== M) return;
     if (guess && found.kind === 'creature') {
       model.character.kind = 'creature';
@@ -148,7 +149,13 @@ async function examine(guess) {
       model.character.hide = held.filter((p) => p !== weapon).map((p) => p.name);
       if (found.scale || held.length) return examine(false);
     }
-    Object.assign(model, { found: { ...found, ...asked }, error: '', busy: '' });
+    Object.assign(model, { found: { ...found, ...asked, part: null }, error: '', busy: '' });
+    if (asked.part) {
+      draw();
+      const shown = await invoke('examine', { model: model.path, character: model.character, part: asked.part });
+      if (turn !== latest || model !== M) return;
+      model.found = { ...shown, ...asked };
+    }
   } catch (error) {
     if (turn !== latest || model !== M) return;
     if (model.fresh && !model.rigged && String(error).includes('has no skeleton')) {

@@ -11,6 +11,12 @@ const PATCHES = [
   // A TGA picture inside the file is kept as it is, and decoded by the program.
   ['if ( this.manager.getHandler( \'.tga\' ) === null ) {',
     'if ( this.manager.targa ) return this.manager.targa( content );\n\n\t\t\t\tif ( this.manager.getHandler( \'.tga\' ) === null ) {'],
+  // A lone group is not made the whole scene: the turn of a file whose up is Z would be written over
+  // the group's own, and a file with a mesh and its file with motion would come out unlike each other.
+  ['if ( sceneGraph.children.length === 1 && sceneGraph.children[ 0 ].isGroup ) {', 'if ( false ) {'],
+  // Colours are the program's to read: see colours() in convert.entry.js.
+  ['parameters.opacity = 1 - ( materialNode.TransparencyFactor',
+    'this.manager.colours?.( materialNode, parameters, fbxTree );\n\n\t\tparameters.opacity = 1 - ( materialNode.TransparencyFactor'],
   // A picture outside the file is fetched by the program, which can read the disk.
   ['loadTexture( textureNode, images ) {',
     `loadTexture( textureNode, images ) {

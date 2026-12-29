@@ -90,7 +90,9 @@ function rows(bytes) {
 }
 
 const list = (name, values) => `${name}: *${values.length} {\n\t\t\ta: ${values.join(',')}\n\t\t}`;
+// The loader tells a file written in words from others by some of its first letters, so those are all alike.
 const fbx = (objects, connections) => `; FBX 7.4.0 project file
+; ${'-'.repeat(300)}
 FBXHeaderExtension:  {
 \tFBXVersion: 7400
 }
@@ -106,7 +108,7 @@ ${connections.map((c) => `\tC: ${c}`).join('\n')}
  * A box of one metre with one picture. `inside` is put into the file, and `named` is what the file
  * says its way from the FBX is.
  */
-function box({ named, inside = null }) {
+function box({ named = null, inside = null, material = {}, creator = null }) {
   const corners = [-50, 0, -50, 50, 0, -50, 50, 100, -50, -50, 100, -50, -50, 0, 50, 50, 0, 50, 50, 100, 50, -50, 100, 50];
   const faces = [[0, 3, 2, 1], [4, 5, 6, 7], [0, 1, 5, 4], [3, 7, 6, 2], [1, 2, 6, 5], [0, 4, 7, 3]];
   const indices = faces.flatMap(([a, b, c, d]) => [a, b, c, -d - 1]);
@@ -129,7 +131,16 @@ function box({ named, inside = null }) {
 \t\t}
 \t}`,
     '\tModel: 200, "Model::Box", "Mesh" {\n\t}',
-    '\tMaterial: 300, "Material::Skin", "" {\n\t\tShadingModel: "phong"\n\t}',
+    `\tMaterial: 300, "Material::Skin", "" {
+\t\tShadingModel: "phong"
+\t\tProperties70:  {
+${Object.entries(material).map(([name, value]) => (Array.isArray(value)
+    ? `\t\t\tP: "${name}", "${name === 'Diffuse' ? 'Vector3D' : 'Color'}", "", "A",${value.join(',')}`
+    : `\t\t\tP: "${name}", "Number", "", "A",${value}`)).join('\n')}
+\t\t}
+\t}`,
+  ];
+  if (named) objects.push(
     `\tTexture: 400, "Texture::Colour", "" {
 \t\tFileName: "C:\\art\\${named.split('\\').at(-1)}"
 \t\tRelativeFilename: "${named}"
@@ -138,8 +149,81 @@ function box({ named, inside = null }) {
 \t\tFilename: "C:\\art\\${named.split('\\').at(-1)}"
 \t\tRelativeFilename: "${named}"
 ${inside ? `\t\tContent: ,\n\t\t"${inside.toString('base64')}"\n` : ''}\t}`,
-  ];
-  return fbx(objects, ['"OO",200,0', '"OO",100,200', '"OO",300,200', '"OP",400,300, "DiffuseColor"', '"OO",500,400']);
+  );
+  const picture = named ? ['"OP",400,300, "DiffuseColor"', '"OO",500,400'] : [];
+  const text = fbx(objects, ['"OO",200,0', '"OO",100,200', '"OO",300,200', ...picture]);
+  return creator ? text.replace('FBXVersion: 7400', `FBXVersion: 7400\n\tCreator: "${creator}"`) : text;
+}
+
+/** The bones of a four-legged walker, Z up: name, the bone above, and the place beside it in centimetres. */
+const WALKER = [
+  ['body', 'Armature', [0, 0, 80]], ['neck', 'body', [0, -60, 20]], ['head', 'neck', [0, -20, 20]],
+  ...[['front_l', 30, -50], ['front_r', -30, -50], ['back_l', 30, 50], ['back_r', -30, 50]].flatMap(([leg, x, y]) => [
+    [`leg_${leg}`, 'body', [x, y, -5]], [`shin_${leg}`, `leg_${leg}`, [0, 5, -35]], [`foot_${leg}`, `shin_${leg}`, [0, -5, -35]],
+  ]),
+];
+
+/**
+ * A file whose up is Z, with an armature turned half way round, as Blender writes it: with the body
+ * as one skinned mesh beside the armature, or with the armature and its animation only.
+ */
+function walker({ mesh }) {
+  const id = new Map(WALKER.map(([name], i) => [name, 1001 + i]).concat([['Armature', 1000]]));
+  // Where each bone stands: the armature turns x and y round.
+  const at = new Map([['Armature', [0, 0, 0]]]);
+  for (const [name, above, [x, y, z]] of WALKER) at.set(name, at.get(above).map((v, k) => v + [-x, -y, z][k]));
+  const model = (name, type, key, value) => `\tModel: ${id.get(name)}, "Model::${name}", "${type}" {
+\t\tProperties70:  {
+\t\t\tP: "${key}", "${key}", "", "A",${value.join(',')}
+\t\t}
+\t}`;
+  const objects = [model('Armature', 'Null', 'Lcl Rotation', [0, 0, 180]), ...WALKER.map(([name, , place]) => model(name, 'LimbNode', 'Lcl Translation', place))];
+  const connections = ['"OO",1000,0', ...WALKER.map(([name, above]) => `"OO",${id.get(name)},${id.get(above)}`)];
+  if (mesh) {
+    const sides = [[0, 1, 3, 2], [4, 6, 7, 5], [0, 4, 5, 1], [2, 3, 7, 6], [0, 2, 6, 4], [1, 5, 7, 3]];
+    const corners = WALKER.flatMap(([name]) => Array.from({ length: 8 }, (_, c) => at.get(name).map((v, k) => v + ((c >> k) & 1 ? 8 : -8))));
+    const indices = WALKER.flatMap((_, b) => sides.flatMap(([a, c, d, e]) => [b * 8 + a, b * 8 + c, b * 8 + d, -(b * 8 + e) - 1]));
+    objects.push(`\tGeometry: 100, "Geometry::", "Mesh" {
+\t\t${list('Vertices', corners.flat())}
+\t\t${list('PolygonVertexIndex', indices)}
+\t}`, '\tModel: 200, "Model::Hide", "Mesh" {\n\t}', '\tDeformer: 300, "Deformer::", "Skin" {\n\t}');
+    connections.push('"OO",200,0', '"OO",100,200', '"OO",300,100');
+    WALKER.forEach(([name], b) => {
+      const [x, y, z] = at.get(name);
+      // Under the armature every bone is turned as it is.
+      objects.push(`\tDeformer: ${400 + b}, "SubDeformer::", "Cluster" {
+\t\t${list('Indexes', Array.from({ length: 8 }, (_, c) => b * 8 + c))}
+\t\t${list('Weights', Array(8).fill(1))}
+\t\t${list('Transform', [-1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1, 0, x, y, -z, 1])}
+\t\t${list('TransformLink', [-1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1, 0, x, y, z, 1])}
+\t}`);
+      connections.push(`"OO",${400 + b},300`, `"OO",${id.get(name)},${400 + b}`);
+    });
+  }
+  const second = 46186158000;
+  objects.push('\tAnimationStack: 10, "AnimStack::Scene", "" {\n\t}', '\tAnimationLayer: 11, "AnimLayer::Base", "" {\n\t}');
+  connections.push('"OO",11,10');
+  // The armature is keyed where it stands, the neck bows and the body bobs.
+  const tracks = [['Armature', 'Lcl Rotation', [0, 0, 180], [0, 0, 180]], ['neck', 'Lcl Rotation', [0, 0, 0], [40, 0, 0]], ['body', 'Lcl Translation', [0, 0, 80], [0, 0, 70]]];
+  tracks.forEach(([name, key, from, to], t) => {
+    const node = 20 + t * 10;
+    objects.push(`\tAnimationCurveNode: ${node}, "AnimCurveNode::${key.includes('Rotation') ? 'R' : 'T'}", "" {\n\t}`);
+    connections.push(`"OO",${node},11`, `"OP",${node},${id.get(name)}, "${key}"`);
+    ['X', 'Y', 'Z'].forEach((axis, i) => {
+      objects.push(`\tAnimationCurve: ${node + 1 + i}, "AnimCurve::", "" {
+\t\t${list('KeyTime', [0, second])}
+\t\t${list('KeyValueFloat', [from[i], to[i]])}
+\t}`);
+      connections.push(`"OP",${node + 1 + i},${node}, "d|${axis}"`);
+    });
+  });
+  return fbx(objects, connections).replace('Objects:', `GlobalSettings:  {
+\tProperties70:  {
+\t\tP: "UpAxis", "int", "Integer", "",2
+\t\tP: "UnitScaleFactor", "double", "Number", "",1
+\t}
+}
+Objects:`);
 }
 
 /** The skeleton of the knight, with every name changed by `name`, and one turn of an arm. No model. */
@@ -438,20 +522,20 @@ scenario('motion without a model is said once, and is added to the open characte
 
   await window.drop(wave);
   await window.until('the offer', () => !document.querySelector('#dialog').hidden && !!document.querySelector('#dialog-add'));
-  assert.match(await window.text('#dialog'), /holds only motion[\s\S]*Animations: Wave[\s\S]*1 of 1/);
+  assert.match(await window.text('#dialog'), /holds only motion[\s\S]*Animations: wave[\s\S]*1 of 1/);
   await window.click('Add motion', '#dialog');
-  await window.until('the animation under "From the model"', () => [...document.querySelectorAll('#clips button.lit')].some((b) => b.innerText.trim() === 'Wave'));
+  await window.until('the animation under "From the model"', () => [...document.querySelectorAll('#clips button.lit')].some((b) => b.innerText.trim() === 'wave'));
   assert.ok(existsSync(join(hero, 'motions/wave.glb')));
 
   // Only an added motion has the control, and its file goes only after a yes.
   assert.equal(await window.run(() => document.querySelectorAll('#clips .added').length), 1);
   await window.run(() => document.querySelector('#clips .added [aria-label="Remove the added motion"]').click());
-  assert.match(await window.text('#dialog'), /wave\.glb[\s\S]*Wave/);
+  assert.match(await window.text('#dialog'), /wave\.glb[\s\S]*wave/);
   await window.click('Cancel', '#dialog');
   assert.ok(existsSync(join(hero, 'motions/wave.glb')));
   await window.run(() => document.querySelector('#clips .added [aria-label="Remove the added motion"]').click());
   await window.click('Delete', '#dialog');
-  await window.until('the row to go', () => !document.querySelector('#clips .added') && ![...document.querySelectorAll('#clips button')].some((b) => b.innerText.trim() === 'Wave'));
+  await window.until('the row to go', () => !document.querySelector('#clips .added') && ![...document.querySelectorAll('#clips button')].some((b) => b.innerText.trim() === 'wave'));
   assert.ok(!existsSync(join(hero, 'motions/wave.glb')));
   await window.clean();
 });
@@ -489,4 +573,82 @@ scenario('the wrists are called wrists', (sandbox) => ({ fridge: join(sandbox.ex
   });
   await window.until('the joints', () => !!document.querySelector('#model [aria-label="Left wrist"]') && !!document.querySelector('#model [aria-label="Right wrist"]'));
   assert.equal(await window.run(() => !!document.querySelector('#model [aria-label$="fingers"]')), false);
+});
+
+/** Where every bone is in every frame of an animation that came with the model. */
+const played = (window, name) => window.runAsync(async (id) => {
+  const answer = await window.__TAURI__.core.invoke('clip', { id, version: null });
+  return JSON.stringify([answer.frames, answer.motion]);
+}, `own:${name}`);
+
+for (const kind of ['Object', 'Creature']) {
+  scenario(`motion from the armature alone plays on the Z-up mesh as its own does, as ${kind}`, (sandbox) => {
+    const file = (name, text) => {
+      const path = join(sandbox.root, name);
+      writeFileSync(path, text);
+      return path;
+    };
+    return { walk: file('walker.fbx', walker({ mesh: true })), step: file('step.fbx', walker({ mesh: false })) };
+  }, async (window, box, { walk, step }) => {
+    await window.launchScreen();
+    await dropped(window, walk);
+    await window.run((label) => [...document.querySelectorAll('#model button.version, #model button.i')]
+      .find((b) => (b.getAttribute('aria-label') ?? b.innerText).startsWith(label))?.click(), kind);
+    await window.until('the model of this kind', (label) => !document.querySelector('#model .working')
+      && document.querySelector(`#model button.i[aria-label="${label}"]`)?.getAttribute('aria-pressed') === 'true', kind);
+    await created(window, 'walker');
+
+    await window.drop(step);
+    await window.until('the offer', () => !document.querySelector('#dialog').hidden && !!document.querySelector('#dialog-add'));
+    const offer = await window.text('#dialog');
+    assert.match(offer, /Animations: step\n/);
+    assert.doesNotMatch(offer, /turned to fit/);
+    await window.click('Add motion', '#dialog');
+    // What the model's file left unnamed is called after it, and so is the added one.
+    await window.until('both animations', () => ['walker', 'step'].every((name) => [...document.querySelectorAll('#clips button')].some((b) => b.innerText.trim() === name)));
+    const [own, added] = [await played(window, 'walker'), await played(window, 'step')];
+    assert.ok(own.length > 1000, own.slice(0, 200));
+    const numbers = (text) => text.match(/-?\d+(\.\d+)?(e-?\d+)?/g).map(Number);
+    const [a, b] = [numbers(own), numbers(added)];
+    assert.equal(a.length, b.length);
+    const far = Math.max(...a.map((v, i) => Math.abs(v - b[i])));
+    assert.ok(far < 1e-3, `the two are ${far} apart`);
+    await window.clean();
+  });
+}
+
+/** What a linear number of light is for a colour as it is seen. */
+const linear = (v) => ((v + 0.055) / 1.055) ** 2.4;
+
+scenario('an FBX keeps the colours that it is seen in', (sandbox) => {
+  const file = (name, options) => {
+    const path = join(sandbox.root, `${name}.fbx`);
+    writeFileSync(path, box(options));
+    return path;
+  };
+  const colour = [0.35, 0.5, 0.8];
+  const dimmed = colour.map((v) => v * 0.8);
+  return {
+    files: {
+      textured: file('textured', { named: 'T_Skin', inside: png(), material: { DiffuseColor: [0.8, 0.8, 0.8], DiffuseFactor: 0.8, Diffuse: [0.64, 0.64, 0.64] } }),
+      plain: file('plain', { material: { DiffuseColor: colour } }),
+      factor: file('factor', { material: { DiffuseColor: colour, DiffuseFactor: 0.8, Diffuse: dimmed } }),
+      blender: file('blender', { material: { DiffuseColor: colour }, creator: 'Blender (stable FBX IO) - 4.2.0' }),
+    },
+    colour,
+  };
+}, async (window, kept, { files, colour }) => {
+  await window.launchScreen();
+  const expected = { textured: [1, 1, 1], plain: colour.map(linear), factor: colour.map(linear), blender: colour };
+  for (const [name, path] of Object.entries(files)) {
+    await dropped(window, path);
+    await is(window, 'Object');
+    await created(window, name);
+    const glb = json(readFileSync(join(kept.env.HOME, 'Animwright', name, `${name}.glb`)));
+    const factor = glb.materials[0].pbrMetallicRoughness.baseColorFactor ?? [1, 1, 1, 1];
+    expected[name].forEach((v, i) => assert.ok(Math.abs(factor[i] - v) < 1e-3, `${name}: ${factor} for ${expected[name]}`));
+    await window.click('Animwright', 'header');
+    await window.until('the launch screen', () => !document.querySelector('#first').hidden);
+  }
+  await window.clean();
 });

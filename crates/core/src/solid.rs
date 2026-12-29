@@ -20,14 +20,18 @@ struct Node {
     right: usize,
 }
 
+/// Whether a triangle is more than a line or a point.
+pub fn has_area(t: &[DVec3; 3]) -> bool {
+    (t[1] - t[0]).cross(t[2] - t[0]).length() > 1e-14
+}
+
 const LEAF: usize = 4;
 /// Points on the surface of one part. Enough to find an edge that cuts into another.
 const POINTS: usize = 1200;
 
 impl Solid {
     pub fn new(triangles: &[[DVec3; 3]]) -> Option<Self> {
-        let flat = |t: &&[DVec3; 3]| (t[1] - t[0]).cross(t[2] - t[0]).length() > 1e-14;
-        let triangles: Vec<_> = triangles.iter().filter(flat).copied().collect();
+        let triangles: Vec<_> = triangles.iter().filter(|t| has_area(t)).copied().collect();
         if triangles.is_empty() {
             return None;
         }
