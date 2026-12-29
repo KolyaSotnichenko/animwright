@@ -92,6 +92,7 @@ function refresh() {
   return refreshing;
 }
 let refreshing;
+let unsettled;
 
 async function readAll() {
   const turn = ++latest;
@@ -101,6 +102,9 @@ async function readAll() {
   const moved = before?.root !== data.root;
   skew = Date.now() - data.now;
   S.data = data;
+  // A clip that cannot be read and was written a moment ago may still be on its way.
+  clearTimeout(unsettled);
+  if (data.clips.some((c) => c.unsettled)) unsettled = setTimeout(() => refresh().catch(failed), 700);
   if (moved || before.read !== data.read || !stage.model) {
     kept.clear();
     // The old clip does not fit the new body.
@@ -382,13 +386,48 @@ let picking = false;
 async function addModel(carry = false, file = null) {
   if (picking) return;
   picking = true;
+  let motion;
   try {
-    await character.pick(leaveModel, () => { S.tab = 'model'; render(); }, S.data && !S.home && !S.data.flat && { name: S.data.name, count: S.data.clips.length, kind: S.data.kind }, carry, file);
+    motion = await character.pick(leaveModel, () => { S.tab = 'model'; render(); }, S.data && !S.home && !S.data.flat && { name: S.data.name, count: S.data.clips.length, kind: S.data.kind }, carry, file);
   } catch (error) {
     failed(error, t('The model could not be opened'));
   } finally {
     picking = false;
   }
+  if (motion) await offerMotion(motion).catch((error) => failed(error, t('The motion could not be added')));
+}
+
+/** A file with motion and no model, dropped or chosen while a character is open. */
+async function offerMotion({ motion, file }) {
+  const fit = await invoke('motion_fit', { path: motion });
+  const close = () => { $('dialog').hidden = true; };
+  const names = (list) => list.length > 12 ? `${list.slice(0, 12).join(', ')}, … (${list.length})` : list.join(', ');
+  const add = async () => {
+    close();
+    try {
+      const added = await invoke('add_motion', { name: file.replace(/\.[^.]+$/, '') });
+      await refresh();
+      S.tab = 'clip';
+      select(`own:${added[0]}`);
+      render();
+      toast(t('Added to “From the model”: {names}.', { names: names(added) }));
+    } catch (error) {
+      failed(error, t('The motion could not be added'));
+    }
+  };
+  fill($('dialog'), h('section', { role: 'dialog', 'aria-label': t('Add motion'), 'aria-modal': true },
+    h('h2', {}, t('Add to “{name}”?', { name: S.data.name })),
+    h('p', {}, t('“{file}” holds only motion, without a model.', { file })),
+    h('p', {}, t('Animations: {names}', { names: names(fit.animations) })),
+    h('p', { cls: fit.refused ? 'warn' : '' }, t('Bones that it moves and the character has: {matched} of {moved}.', { matched: fit.matched, moved: fit.moved })),
+    fit.unknown.length > 0 && h('p', { cls: 'm' }, t('Not in the character, and left out: {names}', { names: names(fit.unknown) })),
+    fit.absent.length > 0 && h('p', { cls: 'm' }, t('Not in the file, and will stay still: {names}', { names: names(fit.absent) })),
+    fit.refused && h('p', { cls: 'warn', role: 'alert' }, t('The skeletons do not fit, so this motion cannot be added.')),
+    h('div', { cls: 'buttons', style: { justifyContent: 'flex-end', marginTop: '16px' } },
+      h('button', { type: 'button', cls: 'b', id: 'dialog-close', onclick: close }, fit.refused ? t('Done') : t('Cancel')),
+      !fit.refused && h('button', { type: 'button', cls: 'b p', id: 'dialog-add', onclick: add }, t('Add motion')))));
+  $('dialog').hidden = false;
+  $(fit.refused ? 'dialog-close' : 'dialog-add').focus();
 }
 
 /** `fresh` says whether a new character was made. It is null when nothing was saved. */

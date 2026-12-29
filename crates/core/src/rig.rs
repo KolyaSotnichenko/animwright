@@ -3,6 +3,7 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use glam::DVec3;
+use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::anatomy::{self, Forward};
@@ -209,7 +210,10 @@ impl Character {
     pub fn load(path: &Path) -> Result<(Self, Rig)> {
         let mut character = Self::read(path)?;
         character.model = path.parent().unwrap_or(Path::new("")).join(&character.model);
-        let rig = Rig::from_glb(&crate::read(&character.model)?, &character)?;
+        let model = crate::read(&character.model)?;
+        let folder = character.model.parent().unwrap_or(Path::new(""));
+        let whole = crate::textures::embed(&model, folder)?.0;
+        let rig = Rig::from_glb(whole.as_deref().unwrap_or(&model), &character)?;
         Ok((character, rig))
     }
 }
@@ -494,9 +498,7 @@ impl Rig {
                 (biped::bones(&names), biped::feet(&joints), biped::channels())
             }
         };
-        for points in surface.values_mut() {
-            *points = outline(points);
-        }
+        surface.par_iter_mut().for_each(|(_, points)| *points = outline(points));
         let mut found = skeleton.found.clone();
         for chain in &found.fingers {
             if let Some(tip) = chain.tip {

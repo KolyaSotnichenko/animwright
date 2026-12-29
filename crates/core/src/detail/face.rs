@@ -111,7 +111,9 @@ pub(crate) fn build(rig: &Rig, found: &Found, character: &Character) -> Result<O
         }
     }
     let mut known: HashMap<&'static str, [Option<usize>; 2]> = HashMap::new();
-    for (base, sided, others) in SHAPES {
+    // An object has no face. Its shapes move only by their own names.
+    let shapes = if rig.kind == crate::rig::Kind::Object { &[] } else { SHAPES };
+    for (base, sided, others) in shapes {
         let place = |side: Side| {
             let word = if side == Side::Left { "Left" } else { "Right" };
             let arkit = if *sided { format!("{base}{word}") } else { (*base).to_owned() };
@@ -163,7 +165,7 @@ fn shape_channel(name: &str) -> String {
 
 pub(crate) fn channels(rig: &Rig) -> Vec<Channel> {
     let Some(face) = &rig.details.face else { return Vec::new() };
-    let row = Some("face".to_owned());
+    let row = Some(if rig.kind == crate::rig::Kind::Object { "shapes" } else { "face" }.to_owned());
     let mut out: Vec<Channel> = CHANNELS
         .iter()
         .filter(|(name, _, _, needs)| {
@@ -272,14 +274,14 @@ pub(crate) fn solve_frame(pose: &dyn Fn(&str) -> Vec<f64>, at: f64, clip: &Clip,
     }
 }
 
-fn parent(rig: &Rig, bone: Bone) -> Bone {
-    rig.bones.iter().find(|b| b.bone == bone).and_then(|b| b.parent).unwrap_or(Bone::Head)
+fn parent(rig: &Rig, bone: Bone) -> Option<Bone> {
+    rig.bones.iter().find(|b| b.bone == bone).and_then(|b| b.parent)
 }
 
 pub(crate) fn check(clip: &Clip, rig: &Rig, frames: &[Frame], checks: &mut Vec<Check>) {
     let Some(face) = &rig.details.face else { return };
     if let Some((_, bone)) = face.eyes.first() {
-        let above = parent(rig, *bone);
+        let above = parent(rig, *bone).unwrap_or(rig.bones[0].bone);
         let turns: Vec<f64> = frames
             .iter()
             .map(|f| {
@@ -290,7 +292,7 @@ pub(crate) fn check(clip: &Clip, rig: &Rig, frames: &[Frame], checks: &mut Vec<C
         let limit = clip.require.max_eye_turn.unwrap_or(38.0);
         worst(Kind::Face, &turns, limit, "the eyes turn too far, turn the head as well".into(), checks);
     }
-    if rig.mesh.shapes.is_empty() {
+    if rig.mesh.shapes.is_empty() || rig.kind == crate::rig::Kind::Object {
         return;
     }
     // Shapes are made to be used alone. Several strong ones on the same skin tear it.

@@ -412,11 +412,12 @@ fn drawn(
 /// How `look` is told to show an animation of the model file itself.
 const OWN: &str = "own:";
 
-fn player(character: &Path) -> Result<Player> {
-    let (character, _) = Character::load(character).with_context(|| format!("character {}", character.display()))?;
+fn player(path: &Path) -> Result<Player> {
+    let (character, _) = Character::load(path).with_context(|| format!("character {}", path.display()))?;
     let model =
         std::fs::read(&character.model).with_context(|| format!("cannot read {}", character.model.display()))?;
-    Ok(Player::new(&model, &character)?)
+    let folder = path.parent().unwrap_or(Path::new(""));
+    Ok(Player::with_motions(&model, &character, folder)?)
 }
 
 /// Shows a clip, or with `own:<name>` an animation that the model came with.

@@ -267,8 +267,8 @@ fn run(mut args: Vec<String>) -> Result<bool> {
         (Some("guide"), [topic]) => println!("{}", work::guide(topic.to_str())?),
         (Some("version"), []) => println!("{}", env!("CARGO_PKG_VERSION")),
         (Some("mcp"), []) => mcp::serve()?,
-        (Some("show"), [character]) => println!("{}", window::show(character, None)?),
-        (Some("show"), [character, clip]) => println!("{}", window::show(character, Some(clip))?),
+        (Some("show"), [character]) => show_window(character, None)?,
+        (Some("show"), [character, clip]) => show_window(character, Some(clip))?,
         (Some("connect"), []) => connect(None)?,
         (Some("connect"), [_]) => connect(Some(&args[1]))?,
         (Some("disconnect"), [_]) => computer()?.disconnect(Kind::named(&args[1])?)?,
@@ -407,6 +407,17 @@ fn look(
             println!("{}", advice.trim_start());
         }
     }
+    Ok(())
+}
+
+/// The `show` command: the character is also offered on the launch screen from now on.
+fn show_window(character: &Path, clip: Option<&Path>) -> Result<()> {
+    if let Some(project) = Project::of_character(&animwright_project::character_file(character)) {
+        let name = clip.and_then(|clip| project.clip_name(clip));
+        // Only a convenience for the launch screen.
+        let _ = shelf::shown(project.root(), "", name.as_deref());
+    }
+    println!("{}", window::show(character, clip)?);
     Ok(())
 }
 

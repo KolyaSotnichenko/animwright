@@ -1,4 +1,7 @@
 //! What agents made lately and where, so that the window can offer it although it has never opened it.
+//!
+//! A character in a folder that goes away, such as an agent's throwaway test, is offered only when
+//! the agent asked for the person to see it.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -20,6 +23,9 @@ pub struct Made {
     pub at: u64,
     pub agent: String,
     pub clip: Option<String>,
+    /// The agent asked for the person to see it.
+    #[serde(default)]
+    pub shown: bool,
 }
 
 fn list() -> Option<PathBuf> {
@@ -35,18 +41,35 @@ pub fn made() -> Vec<Made> {
     list().map(|list| read(&list)).unwrap_or_default()
 }
 
-/// Puts a character at the top of the list.
+/// Puts a character that an agent worked on at the top of the list. One in a temporary folder gets
+/// there only through `shown`.
 pub fn note(root: &Path, agent: &str, clip: Option<&str>) -> Result<()> {
+    put(root, agent, clip, false)
+}
+
+/// Like `note`, for a character that the agent shows to the person.
+pub fn shown(root: &Path, agent: &str, clip: Option<&str>) -> Result<()> {
+    put(root, agent, clip, true)
+}
+
+fn put(root: &Path, agent: &str, clip: Option<&str>, shown: bool) -> Result<()> {
     let list = list().context("this computer has no folder for settings")?;
-    note_in(&list, Made { root: root.into(), at: now(), agent: agent.into(), clip: clip.map(Into::into) })
+    note_in(&list, Made { root: root.into(), at: now(), agent: agent.into(), clip: clip.map(Into::into), shown })
 }
 
+/// Those that are still there and that the person should be offered.
 fn read(list: &Path) -> Vec<Made> {
-    fs::read(list).ok().and_then(|text| serde_json::from_slice(&text).ok()).unwrap_or_default()
+    let all: Vec<Made> = fs::read(list).ok().and_then(|text| serde_json::from_slice(&text).ok()).unwrap_or_default();
+    all.into_iter().filter(|made| made.root.is_dir() && (made.shown || !temporary(&made.root))).collect()
 }
 
-fn note_in(list: &Path, new: Made) -> Result<()> {
+fn note_in(list: &Path, mut new: Made) -> Result<()> {
     let mut all = read(list);
+    // Once shown, later work on it is news too.
+    new.shown |= all.iter().any(|made| made.root == new.root && made.shown);
+    if !new.shown && temporary(&new.root) {
+        return Ok(());
+    }
     all.retain(|made| made.root != new.root);
     all.insert(0, new);
     all.truncate(MOST);
@@ -120,17 +143,49 @@ pub fn characters_in(folder: &Path) -> Vec<PathBuf> {
 mod tests {
     use super::*;
 
+    fn made_of(root: &Path, at: u64, shown: bool) -> Made {
+        Made { root: root.into(), at, agent: "x".into(), clip: Some("jump.toml".into()), shown }
+    }
+
     #[test]
     fn the_latest_work_is_first_and_listed_once() {
         let place = tempfile::tempdir().unwrap();
         let list = place.path().join("settings/made.json");
         assert!(read(&list).is_empty());
         for (at, name) in ["a", "b", "a"].into_iter().enumerate() {
-            let new = Made { root: name.into(), at: at as u64, agent: "x".into(), clip: Some("jump.toml".into()) };
-            note_in(&list, new).unwrap();
+            let root = place.path().join(name);
+            fs::create_dir_all(&root).unwrap();
+            note_in(&list, made_of(&root, at as u64, true)).unwrap();
         }
         let roots: Vec<_> = read(&list).into_iter().map(|made| (made.root, made.at)).collect();
-        assert_eq!(roots, [("a".into(), 2), ("b".into(), 1)]);
+        assert_eq!(roots, [(place.path().join("a"), 2), (place.path().join("b"), 1)]);
+        // A folder that is gone is not offered any more.
+        fs::remove_dir(place.path().join("a")).unwrap();
+        assert_eq!(read(&list).len(), 1);
+    }
+
+    #[test]
+    fn a_temporary_folder_is_listed_only_when_shown() {
+        let place = tempfile::tempdir().unwrap();
+        let list = place.path().join("settings/made.json");
+        // Something in the repository's own target folder counts as lasting.
+        let lasting = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let passing = dunce::canonicalize(place.path()).unwrap().join("zoo");
+        fs::create_dir_all(&passing).unwrap();
+        assert!(temporary(&passing) && !temporary(lasting));
+        let roots = || read(&list).into_iter().map(|made| made.root).collect::<Vec<_>>();
+        note_in(&list, made_of(lasting, 1, false)).unwrap();
+        note_in(&list, made_of(&passing, 2, false)).unwrap();
+        assert_eq!(roots(), [lasting]);
+        note_in(&list, made_of(&passing, 3, true)).unwrap();
+        assert_eq!(roots(), [passing.as_path(), lasting]);
+        // Work on it afterwards keeps it there.
+        note_in(&list, made_of(&passing, 4, false)).unwrap();
+        assert_eq!(read(&list)[0].at, 4);
+        // What an older version wrote about a temporary folder says nothing of showing.
+        let old = serde_json::json!([{ "root": passing, "at": 1, "agent": "x", "clip": null }]);
+        fs::write(&list, old.to_string()).unwrap();
+        assert!(roots().is_empty());
     }
 
     #[test]

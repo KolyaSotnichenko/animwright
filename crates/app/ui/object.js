@@ -106,7 +106,9 @@ function set(character, pieces, piece, way) {
 
 /** The list of pieces and, under the chosen one, how it moves. `at` is the node of the chosen piece. */
 export function movement({ found, character, at, choose, change }) {
-  const pieces = found.pieces ?? [];
+  // Only an answer about an object lists its pieces.
+  const { pieces } = found;
+  if (!pieces) return [];
   const depth = (p) => (p.parent === null ? 0 : 1 + depth(pieces[p.parent]));
   const parts = character.part ?? [];
   if (!pieces.length) return [h('h2', {}, t('Moving parts')), h('p', { cls: 'm' }, t('The model is one solid piece, so it can move only as a whole.'))];

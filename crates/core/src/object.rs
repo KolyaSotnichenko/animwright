@@ -391,7 +391,9 @@ pub fn posed(rig: &Rig, channel: &str, value: f64) -> Frame {
         Some(c) => c.default.clone(),
         None => vec![0.0; 3],
     };
-    solve_frame(&pose, rig)
+    let mut frame = solve_frame(&pose, rig);
+    crate::detail::hold(rig, &mut frame);
+    frame
 }
 
 /// Reads a model that `prepare` has seen: every part is a joint, and one joint carries all others.
@@ -620,6 +622,17 @@ pub(crate) fn plan(
     let whole = places().fold(DVec3::MIN, DVec3::max) - places().fold(DVec3::MAX, DVec3::min);
     // Small parts of a large object need no more detail than the whole.
     let least = whole.length() / 150.0;
+    // Sorted by bone in one pass, and then each bone by itself: a large model has many of both.
+    let mut moved = triangles_of(mesh);
+    let of_bones: Vec<(Bone, Vec<[DVec3; 3]>)> = build
+        .parts
+        .iter()
+        .flat_map(|p| &p.nodes)
+        .chain([&build.root])
+        .map(|n| (of[n], moved.remove(&of[n]).unwrap_or_default()))
+        .collect();
+    let mut hulls: HashMap<Bone, Option<Filled>> =
+        of_bones.into_par_iter().map(|(bone, triangles)| (bone, hull(triangles, least))).collect();
     let mut pieces: Vec<Piece> = Vec::new();
     for (i, (part, own)) in given.iter().zip(&drives).enumerate() {
         let nodes = i.checked_sub(1).map_or(vec![build.root], |p| build.parts[p].nodes.clone());
@@ -655,7 +668,7 @@ pub(crate) fn plan(
         } else {
             None
         };
-        let hulls: Vec<Option<(Vec<[DVec3; 3]>, Hull)>> = bones.iter().map(|b| hull(*b, mesh, least)).collect();
+        let hulls: Vec<Option<Filled>> = bones.iter().map(|b| hulls.remove(b).flatten()).collect();
         let corners = || hulls.iter().flatten().flat_map(|(t, _)| t.iter().flatten().copied());
         let tip =
             corners().max_by(|a, b| a.distance_squared(pivot).total_cmp(&b.distance_squared(pivot))).unwrap_or(pivot);
@@ -711,15 +724,25 @@ fn joined(pieces: &[Piece], mesh: &Mesh) -> HashSet<(usize, usize)> {
     pairs
 }
 
+/// The triangles that move with a bone, and the simple shape around them.
+type Filled = (Vec<[DVec3; 3]>, Hull);
+
+/// The triangles that each bone moves as a whole.
+fn triangles_of(mesh: &Mesh) -> HashMap<Bone, Vec<[DVec3; 3]>> {
+    let strongest: Vec<Option<Bone>> =
+        mesh.vertices.iter().map(|v| v.weights.iter().max_by(|a, b| a.1.total_cmp(&b.1)).map(|w| w.0)).collect();
+    let mut out: HashMap<Bone, Vec<[DVec3; 3]>> = HashMap::new();
+    for triangle in &mesh.triangles {
+        let [a, b, c] = triangle.vertices.map(|i| strongest[i]);
+        if let Some(bone) = a.filter(|_| a == b && a == c) {
+            out.entry(bone).or_default().push(triangle.vertices.map(|i| mesh.vertices[i].position));
+        }
+    }
+    out
+}
+
 /// The triangles that a bone moves, and points spread over them.
-fn hull(bone: Bone, mesh: &Mesh, least: f64) -> Option<(Vec<[DVec3; 3]>, Hull)> {
-    let strongest = |i: usize| mesh.vertices[i].weights.iter().max_by(|a, b| a.1.total_cmp(&b.1)).map(|w| w.0);
-    let triangles: Vec<[DVec3; 3]> = mesh
-        .triangles
-        .iter()
-        .filter(|t| t.vertices.iter().all(|i| strongest(*i) == Some(bone)))
-        .map(|t| t.vertices.map(|i| mesh.vertices[i].position))
-        .collect();
+fn hull(triangles: Vec<[DVec3; 3]>, least: f64) -> Option<(Vec<[DVec3; 3]>, Hull)> {
     let solid = Solid::new(&triangles)?;
     let points = sample(&triangles, least);
     Some((triangles, Hull { solid, points }))

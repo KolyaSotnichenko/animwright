@@ -22,6 +22,7 @@ pub mod rig;
 mod skeleton;
 mod solid;
 pub mod solve;
+pub mod textures;
 pub mod vary;
 
 pub use biped::{own_pose, upright};

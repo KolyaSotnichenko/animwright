@@ -1,7 +1,7 @@
 // Giving a skeleton to a model that has none: joints over the model, and how the body bends with them.
 import { h, icon, tool, working } from './dom.js';
 import { failed } from './errors.js';
-import { named, part } from './words.js';
+import { JOINTS, named, part } from './words.js';
 import { t } from './language.js';
 
 const { invoke } = window.__TAURI__.core;
@@ -108,7 +108,7 @@ export class Rig {
     };
     const dots = joints.list.map((j) => {
       const dot = draw('circle', {
-        r: 1.1, tabindex: 0, role: 'button', 'aria-label': part(j.name), 'data-tip': j.doubts.length ? t('Check this place. Drag it or use the arrow keys') : t('Drag it or use the arrow keys'),
+        r: 1.1, tabindex: 0, role: 'button', 'aria-label': JOINTS[j.name] ?? part(j.name), 'data-tip': j.doubts.length ? t('Check this place. Drag it or use the arrow keys') : t('Drag it or use the arrow keys'),
         class: `${j.doubts.length ? 'doubt' : ''} ${this.chosen === j.name ? 'chosen' : ''}`,
       });
       const send = () => this.move(j.name, across === 0 ? j.at[0] : null, across === 1 ? j.at[1] : null, j.at[2]);
@@ -172,7 +172,7 @@ export class Rig {
         h('p', {}, t('The joints are in place already. If one is off, drag it.')),
         this.view.joints.backwards && h('p', { cls: 'warn' }, t('The model seems to stand with its back to you. Turn it.')),
         doubts.length > 0 && h('h2', { cls: 'warn' }, t('Check these places')),
-        doubts.map((j) => h('button', { type: 'button', cls: `version ${this.chosen === j.name ? 'lit' : ''}`, onclick: () => { this.chosen = j.name; this.changed(); } }, part(j.name))),
+        doubts.map((j) => h('button', { type: 'button', cls: `version ${this.chosen === j.name ? 'lit' : ''}`, onclick: () => { this.chosen = j.name; this.changed(); } }, JOINTS[j.name] ?? part(j.name))),
       ],
       error, wait,
       h('div', { cls: 'buttons end' }, button(t('Cancel'), cancel), this.view && button(t('Attach the body'), () => this.bind(), true)),

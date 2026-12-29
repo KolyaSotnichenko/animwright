@@ -297,3 +297,72 @@ fn an_agent_that_asks_is_told_how_far_the_variants_are() {
     }
     assert!(told > 0, "no progress was told");
 }
+
+/// What an agent tries out in a temporary folder is not offered on the person's launch screen, unless
+/// the agent shows it.
+#[cfg(unix)]
+#[test]
+fn a_temporary_character_is_listed_only_when_shown() {
+    use std::os::unix::fs::PermissionsExt;
+    let folder = copy();
+    let place = folder.path();
+    // Beside a copy of the program stands a window that only says that it shows.
+    let program = place.join("animwright");
+    std::fs::copy(env!("CARGO_BIN_EXE_animwright"), &program).unwrap();
+    let window = place.join("animwright-app");
+    std::fs::write(
+        &window,
+        "#!/bin/sh\nmkdir -p \"$1/.animwright\"\necho 99999999999999 > \"$1/.animwright/shown.json\"\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&window, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let listed = || {
+        let text = std::fs::read_to_string(place.join("settings/made.json")).unwrap_or_default();
+        text.contains("\"shown\":true")
+    };
+    let nothing = || !place.join("settings/made.json").exists();
+    let command = |args: &[&str]| {
+        let done = Command::new(&program)
+            .args(args)
+            .current_dir(place)
+            .env("ANIMWRIGHT_SETTINGS", place.join("settings"))
+            .output()
+            .unwrap();
+        assert!(done.status.success(), "{}", String::from_utf8_lossy(&done.stderr));
+    };
+
+    let (mut agent, _) = Agent::connect_in(place);
+    let looked = agent.call("look", json!({"character": "character.toml", "clip": "attack.toml"}));
+    assert_ne!(looked["isError"], true, "{looked}");
+    command(&["look", "character.toml", "attack.toml", "look.png"]);
+    assert!(nothing());
+    command(&["show", "character.toml", "attack.toml"]);
+    assert!(listed());
+
+    std::fs::remove_file(place.join("settings/made.json")).unwrap();
+    let mut shown = Command::new(&program)
+        .arg("mcp")
+        .current_dir(place)
+        .env("ANIMWRIGHT_SETTINGS", place.join("settings"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = shown.stdin.take().unwrap();
+    let mut output = BufReader::new(shown.stdout.take().unwrap());
+    for message in [
+        json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "test", "version": "1"}}}),
+        json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+        json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "show", "arguments": {"character": "character.toml"}}}),
+    ] {
+        writeln!(input, "{message}").unwrap();
+    }
+    let mut line = String::new();
+    while !line.contains("\"id\":2") {
+        line.clear();
+        assert!(output.read_line(&mut line).unwrap() > 0);
+    }
+    let _ = shown.kill();
+    let _ = shown.wait();
+    assert!(listed(), "{line}");
+}

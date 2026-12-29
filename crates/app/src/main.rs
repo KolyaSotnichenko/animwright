@@ -21,7 +21,7 @@ use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use animwright_cli::commands;
-use animwright_core::Character;
+use animwright_core::{Character, own, textures};
 use animwright_project::{Mark, Taste, shelf};
 use animwright_sprites::Settings;
 use anyhow::{Context, Result, bail};
@@ -54,6 +54,10 @@ struct App {
     asked: Mutex<Option<Asked>>,
     /// The model that gets a skeleton now.
     rigging: Mutex<Option<Rigging>>,
+    /// The motion file that the person is asked about.
+    motion: Mutex<Option<Vec<u8>>>,
+    /// What is known about the models that are being added or changed.
+    examined: adopt::Examined,
     /// The open character. The lock is only held to take or to replace it, never while work is done on it.
     session: Mutex<Option<Arc<Session>>>,
     watcher: Mutex<Option<RecommendedWatcher>>,
@@ -382,6 +386,46 @@ async fn read_model(app: AppHandle, path: PathBuf) -> Answer<Response> {
     .await
 }
 
+/// The file of a picture that an FBX names, if it is there, and where it was looked for.
+#[tauri::command]
+async fn find_texture(app: AppHandle, model: PathBuf, names: Vec<String>) -> Answer<Value> {
+    slow(&app, move |_| {
+        let (path, looked) = textures::find(model.parent().unwrap_or(Path::new("")), &names);
+        Ok(serde_json::json!({ "path": path, "looked": looked }))
+    })
+    .await
+}
+
+/// Whether a GLB holds animations and no model.
+#[tauri::command]
+async fn motion_only(app: AppHandle, path: PathBuf) -> Answer<bool> {
+    slow(&app, move |_| Ok(std::fs::read(&path).is_ok_and(|bytes| own::motion_only(&bytes)))).await
+}
+
+/// How the animations of a motion file suit the open character. The file is kept for `add_motion`.
+#[tauri::command]
+async fn motion_fit(app: AppHandle, path: PathBuf) -> Answer<Value> {
+    slow(&app, move |app| {
+        let bytes = std::fs::read(&path).with_context(|| format!("cannot read {}", path.display()))?;
+        let state = app.state::<App>();
+        let fit = state.current()?.motion_fit(&bytes)?;
+        *locked(&state.motion) = Some(bytes);
+        Ok(serde_json::to_value(fit)?)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn add_motion(app: AppHandle, name: String) -> Answer<Vec<String>> {
+    slow(&app, move |app| {
+        let state = app.state::<App>();
+        let bytes = locked(&state.motion).take().context("no motion file was chosen")?;
+        let _one = locked(&state.writing);
+        state.current()?.add_motion(&bytes, &name)
+    })
+    .await
+}
+
 /// Keeps a GLB that the window made until the person has decided about it. Returns its place.
 #[tauri::command]
 async fn keep_model(app: AppHandle, request: tauri::ipc::Request<'_>) -> Answer<PathBuf> {
@@ -411,7 +455,7 @@ async fn new_place(app: AppHandle, name: String, inside: Option<PathBuf>) -> Ans
 
 #[tauri::command]
 async fn examine(app: AppHandle, model: PathBuf, character: Character, part: Option<String>) -> Answer<Value> {
-    slow(&app, move |_| adopt::examine(&model, &character, part.as_deref())).await
+    slow(&app, move |app| aside(|| app.state::<App>().examined.examine(&model, &character, part.as_deref()))).await
 }
 
 /// Makes a folder with the model in it, and opens it. With `carry` the clips of the open character
@@ -737,6 +781,10 @@ fn main() -> ExitCode {
             choose_place,
             read_model,
             keep_model,
+            find_texture,
+            motion_only,
+            motion_fit,
+            add_motion,
             new_place,
             examine,
             adopt_model,

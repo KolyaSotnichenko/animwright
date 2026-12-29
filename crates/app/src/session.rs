@@ -8,11 +8,11 @@ use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use animwright_cli::work::Figure;
 use animwright_core::check::{Kind, strike_path};
-use animwright_core::own::Player;
+use animwright_core::own::{Fit, MOTIONS, Player};
 use animwright_core::{Bone, Character, Clip, Motion, Report, Rig, check, solve};
 use animwright_project::{Author, Project, Version, shelf};
 use animwright_sprites::{Atlas, Settings, bake};
@@ -34,13 +34,16 @@ pub struct Session {
     /// Plays the animations that the model came with.
     player: Arc<Option<Player>>,
     /// Of `character.toml` and of the model, as they were when they were read.
-    sources: [Option<Stamp>; 2],
+    sources: [Option<Stamp>; 3],
     // Every change of a file asks for the whole list again, and solving every clip takes seconds.
     /// Name and checks of each clip file.
     measured: Mutex<HashMap<PathBuf, (Stamp, Value)>>,
     /// Which version each clip file holds.
     current: Mutex<HashMap<PathBuf, Found>>,
 }
+
+/// A file that cannot be read and has not been written for this long is as it was meant to be.
+const SETTLED: Duration = Duration::from_secs(3);
 
 /// A new number for every reading.
 fn reading() -> u64 {
@@ -66,7 +69,8 @@ const OWN: &str = "own:";
 /// None for a character of parts, whose file has another form.
 fn player(project: &Project) -> Option<Player> {
     let character = Character::read(&project.character()).ok()?;
-    Player::new(&std::fs::read(project.root().join(&character.model)).ok()?, &character).ok()
+    let model = std::fs::read(project.root().join(&character.model)).ok()?;
+    Player::with_motions(&model, &character, project.root()).ok()
 }
 
 impl Session {
@@ -78,7 +82,7 @@ impl Session {
         Ok(Self::new(project, Arc::new(figure), Arc::new(player), sources))
     }
 
-    fn new(project: Project, figure: Arc<Figure>, player: Arc<Option<Player>>, sources: [Option<Stamp>; 2]) -> Self {
+    fn new(project: Project, figure: Arc<Figure>, player: Arc<Option<Player>>, sources: [Option<Stamp>; 3]) -> Self {
         let (measured, current) = Default::default();
         Self { project, read: reading(), figure, player, sources, measured, current }
     }
@@ -145,10 +149,14 @@ impl Session {
         {
             return value.clone();
         }
-        let value = self
+        let mut value = self
             .measure(path)
             .unwrap_or_else(|error| json!({ "name": id.trim_end_matches(".toml"), "error": format!("{error:#}") }));
-        if let Some(now) = now {
+        // What was written a moment ago may be only half there. The window looks again, and nothing is kept.
+        let fresh = now.is_some_and(|(time, _)| time.elapsed().map_or(true, |age| age < SETTLED));
+        if value["error"].is_string() && fresh {
+            value["unsettled"] = true.into();
+        } else if let Some(now) = now {
             kept(&self.measured).insert(path.to_owned(), (now, value.clone()));
         }
         value
@@ -222,6 +230,35 @@ impl Session {
         let root = self.project.root();
         let atlas = self.atlas(id, version, &Settings::load(root)?)?;
         Ok(atlas.save(&root.join("sprites"))?.image)
+    }
+
+    /// How the animations of a motion file suit the open character.
+    pub fn motion_fit(&self, motion: &[u8]) -> Result<Fit> {
+        Ok(self.player()?.fit(motion)?)
+    }
+
+    /// Keeps a motion file beside the character, where its animations are found from then on.
+    /// Returns the names that they got.
+    pub fn add_motion(&self, motion: &[u8], name: &str) -> Result<Vec<String>> {
+        let character = Character::read(&self.project.character())?;
+        let model = std::fs::read(self.project.root().join(&character.model))?;
+        // From the disk, so that the names are free also when another file was added a moment ago.
+        let mut player = Player::with_motions(&model, &character, self.project.root())?;
+        let (fit, file) = player.add(motion)?;
+        let folder = self.project.root().join(MOTIONS);
+        std::fs::create_dir_all(&folder).with_context(|| format!("cannot create {}", folder.display()))?;
+        let free = std::iter::once(format!("{name}.glb")).chain((2..).map(|n| format!("{name}-{n}.glb")));
+        let path = free.map(|f| folder.join(f)).find(|p| !p.exists()).context("no free name")?;
+        // In one step, because the window reads the folder when it changes.
+        let temporary = path.with_extension(format!("new{}", std::process::id()));
+        std::fs::write(&temporary, file)
+            .and_then(|()| std::fs::rename(&temporary, &path))
+            .with_context(|| format!("cannot write {}", path.display()))?;
+        Ok(fit.animations)
+    }
+
+    fn player(&self) -> Result<&Player> {
+        self.player.as_ref().as_ref().context("this character cannot play animations of a file")
     }
 
     pub fn variant(&self, id: &str, index: usize) -> Result<Value> {
@@ -449,7 +486,7 @@ fn belonging(rig: &Rig) -> serde_json::Map<String, Value> {
     }
     for hand in &rig.details.hands {
         for joint in hand.fingers.iter().flat_map(|f| &f.joints) {
-            put(joint.bone, json!(["row", format!("hand_{}", hand.side.suffix())]));
+            put(joint.bone, json!(["row", format!("fingers_{}", hand.side.suffix())]));
         }
     }
     for bone in rig.details.face.iter().flat_map(|f| f.jaw.into_iter().chain(f.eyes.iter().map(|e| e.1))) {
@@ -544,9 +581,9 @@ fn stamp(path: &Path) -> Option<Stamp> {
     Some((file.modified().ok()?, file.len()))
 }
 
-fn sources(project: &Project) -> [Option<Stamp>; 2] {
+fn sources(project: &Project) -> [Option<Stamp>; 3] {
     let model = Character::read(&project.character()).ok().map(|c| project.root().join(c.model));
-    [stamp(&project.character()), model.and_then(|m| stamp(&m))]
+    [stamp(&project.character()), model.and_then(|m| stamp(&m)), stamp(&project.root().join(MOTIONS))]
 }
 
 #[cfg(test)]
@@ -588,6 +625,27 @@ mod tests {
         assert_eq!(clip["passed"], true);
         assert_eq!(clip["current"], 3);
         assert_eq!(session.clip("attack.toml", None).unwrap()["motion"].as_array().unwrap().len(), 27);
+    }
+
+    #[test]
+    fn a_half_written_clip_is_listed_at_once_and_looked_at_again() {
+        let (folder, session) = session();
+        let path = folder.path().join("walk.toml");
+        let good = std::fs::read_to_string(folder.path().join("attack.toml")).unwrap();
+        std::fs::write(&path, "name = \"wal").unwrap();
+        let listed = || session.overview().unwrap()["clips"][1].clone();
+        let clip = listed();
+        assert!(clip["error"].is_string() && clip["unsettled"] == true, "{clip}");
+        // The rest arrives.
+        std::fs::write(&path, good.replacen("attack", "walk", 1)).unwrap();
+        let clip = listed();
+        assert!(clip["error"].is_null() && clip["unsettled"].is_null() && clip["name"] == "walk", "{clip}");
+        // One that has been broken for a while is not waited for.
+        std::fs::write(&path, "name = \"wal").unwrap();
+        let old = SystemTime::now() - SETTLED * 2;
+        std::fs::File::options().write(true).open(&path).unwrap().set_modified(old).unwrap();
+        let clip = listed();
+        assert!(clip["error"].is_string() && clip["unsettled"].is_null(), "{clip}");
     }
 
     /// Writes a file and leaves its time as it was, so that only the cache can hide the change.

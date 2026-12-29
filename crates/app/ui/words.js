@@ -12,7 +12,16 @@ export const PARTS = {
 };
 
 export const ROWS = { arm_r: t('Right arm'), weapon: t('Weapon'), arm_l: t('Left arm'), foot_r: t('Right foot'), foot_l: t('Left foot'),
-  hand_r: t('Right fingers'), hand_l: t('Left fingers'), face: t('Face'), cloth: t('Cloth') };
+  hand_r: t('Right hand'), hand_l: t('Left hand'), fingers_r: t('Right fingers'), fingers_l: t('Left fingers'), face: t('Face'), cloth: t('Cloth'), shapes: t('Shapes') };
+
+/** A joint of a body is a place, and is not called like the part that hangs from it. */
+export const JOINTS = {
+  hips: t('Hips'), chest: t('Chest'), head: t('Head'),
+  upper_arm_r: t('Right shoulder'), lower_arm_r: t('Right elbow'), hand_r: t('Right wrist'),
+  upper_arm_l: t('Left shoulder'), lower_arm_l: t('Left elbow'), hand_l: t('Left wrist'),
+  upper_leg_r: t('Right hip'), lower_leg_r: t('Right knee'), foot_r: t('Right ankle'), toes_r: t('Right toes'),
+  upper_leg_l: t('Left hip'), lower_leg_l: t('Left knee'), foot_l: t('Left ankle'), toes_l: t('Left toes'),
+};
 
 // Creatures are built in many ways, so their parts are named by the engine: leg_front_l, wing_r_2, tail.
 const GROUPS = {

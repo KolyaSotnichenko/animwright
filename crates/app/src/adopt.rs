@@ -2,47 +2,150 @@
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use animwright_cli::carry::carry_set;
 use animwright_core::adopt::inspect;
 use animwright_core::anatomy::PartKind;
 use animwright_core::object::{Drive, candidates, posed};
+use animwright_core::rig::Kind;
+use animwright_core::textures::{self, Missing};
 use animwright_core::{Bone, Character, Motion, Rig};
 use animwright_project::{CHARACTER, Project};
 use animwright_view::{Renderer, View};
 use anyhow::{Context, Result, bail};
 use glam::DVec3;
+use rayon::prelude::*;
 use serde_json::{Value, json};
 
 use crate::session;
 
-/// What the window shows about a model: its joints, which bones they are, its pieces, and a picture
-/// as soon as every needed bone is known. An object shows how its part called `part` moves.
-pub fn examine(model: &Path, character: &Character, part: Option<&str>) -> Result<Value> {
-    let bytes = std::fs::read(model).with_context(|| format!("cannot read {}", model.display()))?;
-    let found = inspect(&bytes, character)?;
-    let complete = found.missing().next().is_none();
-    let mut out = json!({
-        "joints": found.joints,
-        "roles": found.roles.iter().map(|r| json!({"name": r.name, "node": r.node, "optional": r.optional})).collect::<Vec<_>>(),
-        "kind": found.kind,
-        "limbs": found.limbs.iter().map(|l| json!({"name": l.name, "kind": l.kind, "joints": l.joints})).collect::<Vec<_>>(),
-        "parts": found.parts.iter().map(|p| json!({"name": p.name, "triangles": p.triangles, "held": p.held.map(|s| s.suffix())})).collect::<Vec<_>>(),
-        "height": found.height,
-        "scale": found.scale,
-        "complete": complete,
-    });
-    if complete {
-        let rig = Rig::from_glb(&bytes, character)?;
-        if rig.object.is_some() {
-            out["pieces"] = pieces(&bytes, character)?;
-            out["channels"] = json!(channels(&rig));
+/// What the window asked about models before. The person goes back and forth between pieces and
+/// settings, and a large model takes seconds to examine.
+#[derive(Default)]
+pub struct Examined {
+    /// The answers, the latest last. Without the pictures of moving parts.
+    known: Mutex<Vec<(String, Arc<Value>)>>,
+    /// Pictures of moving parts, by the same key and the name of the part.
+    moving: Mutex<Vec<(String, String)>>,
+    /// The pieces of an object and its picture at rest, which no motion of a part changes.
+    objects: Mutex<Vec<(String, Arc<Object>)>>,
+    /// How many times a model was really examined, and a part drawn.
+    #[cfg(test)]
+    work: [std::sync::atomic::AtomicUsize; 2],
+}
+
+struct Object {
+    pieces: Value,
+    picture: String,
+}
+
+/// How many answers of each sort are kept.
+const KEPT: usize = 16;
+
+fn recall<T: Clone>(all: &Mutex<Vec<(String, T)>>, key: &str) -> Option<T> {
+    let all = all.lock().unwrap_or_else(PoisonError::into_inner);
+    all.iter().find(|(k, _)| k == key).map(|(_, value)| value.clone())
+}
+
+fn remember<T>(all: &Mutex<Vec<(String, T)>>, key: String, value: T) {
+    let mut all = all.lock().unwrap_or_else(PoisonError::into_inner);
+    all.retain(|(k, _)| *k != key);
+    all.push((key, value));
+    let too_many = all.len().saturating_sub(KEPT);
+    all.drain(..too_many);
+}
+
+impl Examined {
+    /// What the window shows about a model: its joints, which bones they are, its pieces, and a
+    /// picture as soon as every needed bone is known. For an object it also shows how its part
+    /// called `part` moves, under `moving`.
+    pub fn examine(&self, model: &Path, character: &Character, part: Option<&str>) -> Result<Value> {
+        let stamp = std::fs::metadata(model).map(|m| (m.modified().ok(), m.len()));
+        let stamp = stamp.with_context(|| format!("cannot read {}", model.display()))?;
+        let file = format!("{} {stamp:?}", model.display());
+        let key = format!("{file} {}", serde_json::to_string(character)?);
+        let mut out = match recall(&self.known, &key) {
+            Some(known) => Value::clone(&known),
+            None => {
+                let found = self.look(&file, model, character)?;
+                // A missing picture may be put in its place any moment.
+                if found["missing"].is_null() {
+                    remember(&self.known, key.clone(), Arc::new(found.clone()));
+                }
+                found
+            }
+        };
+        let object = character.kind == Kind::Object && out["complete"] == true;
+        if let Some(part) = part.filter(|_| object) {
+            let key = format!("{key} {part}");
+            let picture = match recall(&self.moving, &key) {
+                Some(picture) => picture,
+                None => {
+                    #[cfg(test)]
+                    self.work[1].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let bytes = read(model)?.0;
+                    let step = out["height"].as_f64().unwrap_or(1.0) * character.scale.unwrap_or(1.0) * 0.1;
+                    let picture = moves(&bytes, character, part, step)?;
+                    remember(&self.moving, key, picture.clone());
+                    picture
+                }
+            };
+            out["moving"] = json!(picture);
         }
-        let moving = part.filter(|_| rig.object.is_some());
-        out["picture"] =
-            json!(moving.map(|p| moves(&bytes, character, p, rig.height * 0.1)).unwrap_or_else(|| picture(&rig))?);
+        Ok(out)
     }
-    Ok(out)
+
+    fn look(&self, file: &str, model: &Path, character: &Character) -> Result<Value> {
+        #[cfg(test)]
+        self.work[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let (bytes, missing) = read(model)?;
+        let found = inspect(&bytes, character)?;
+        let complete = found.missing().next().is_none();
+        let mut out = json!({
+            "joints": found.joints,
+            "roles": found.roles.iter().map(|r| json!({"name": r.name, "node": r.node, "optional": r.optional})).collect::<Vec<_>>(),
+            "kind": found.kind,
+            "limbs": found.limbs.iter().map(|l| json!({"name": l.name, "kind": l.kind, "joints": l.joints})).collect::<Vec<_>>(),
+            "parts": found.parts.iter().map(|p| json!({"name": p.name, "triangles": p.triangles, "held": p.held.map(|s| s.suffix())})).collect::<Vec<_>>(),
+            "height": found.height,
+            "scale": found.scale,
+            "complete": complete,
+        });
+        if !missing.is_empty() {
+            out["missing"] = json!(missing);
+        }
+        if complete {
+            let rig = Rig::from_glb(&bytes, character)?;
+            if rig.object.is_none() {
+                out["picture"] = json!(picture(&rig)?);
+                return Ok(out);
+            }
+            out["channels"] = json!(channels(&rig));
+            let bare = format!("{file} {:?} {:?} {:?}", character.hide, character.scale, character.forward);
+            let object = match recall(&self.objects, &bare) {
+                Some(object) => object,
+                None => {
+                    let (pieces, picture) = rayon::join(|| pieces(&bytes, character), || picture(&rig));
+                    let object = Arc::new(Object { pieces: pieces?, picture: picture? });
+                    if out["missing"].is_null() {
+                        remember(&self.objects, bare, object.clone());
+                    }
+                    object
+                }
+            };
+            out["pieces"] = object.pieces.clone();
+            out["picture"] = json!(object.picture);
+        }
+        Ok(out)
+    }
+}
+
+/// The model with the pictures that lie beside it, and those that it names and that are not there.
+fn read(model: &Path) -> Result<(Vec<u8>, Vec<Missing>)> {
+    let bytes = std::fs::read(model).with_context(|| format!("cannot read {}", model.display()))?;
+    let (whole, missing) = textures::embed(&bytes, model.parent().unwrap_or(Path::new("")))?;
+    Ok((whole.unwrap_or(bytes), missing))
 }
 
 /// `[left, forward, up]`, as `character.toml` has it.
@@ -112,13 +215,24 @@ fn moves(model: &[u8], character: &Character, name: &str, step: f64) -> Result<S
     let views = [View::ThreeQuarter, best];
     let (across, down) = if way.is_some() { (columns, 2) } else { (2, 1) };
     let mut all = image::RgbaImage::new((SIZE * across) as u32, (SIZE * down) as u32);
-    for (row, view) in views.into_iter().enumerate() {
-        let framing = renderer.framing(view, &[&motion]);
-        for (column, frame) in motion.frames.iter().take(columns).enumerate() {
-            let cell = renderer.cutout(&framing, frame, SIZE as u32, false, None);
-            let (x, y) = if way.is_some() { (column, row) } else { (row, 0) };
-            image::imageops::replace(&mut all, &cell, (x * SIZE) as i64, (y * SIZE) as i64);
-        }
+    let cells: Vec<_> = views
+        .into_iter()
+        .enumerate()
+        .flat_map(|(row, view)| {
+            let framing = renderer.framing(view, &[&motion]);
+            let moving = way.is_some();
+            motion.frames.iter().take(columns).enumerate().map(move |(column, frame)| {
+                let (x, y) = if moving { (column, row) } else { (row, 0) };
+                (framing, frame, x, y)
+            })
+        })
+        .collect();
+    let drawn: Vec<_> = cells
+        .into_par_iter()
+        .map(|(framing, frame, x, y)| (renderer.cutout(&framing, frame, SIZE as u32, false, None), x, y))
+        .collect();
+    for (cell, x, y) in drawn {
+        image::imageops::replace(&mut all, &cell, (x * SIZE) as i64, (y * SIZE) as i64);
     }
     session::picture(&all)
 }
@@ -151,8 +265,10 @@ fn picture(rig: &Rig) -> Result<String> {
     let motion = Motion::at_rest(rig);
     let renderer = Renderer::new(rig)?;
     let mut both = image::RgbaImage::new(SIZE as u32 * 2, SIZE as u32);
-    for (i, view) in [View::Front, View::Right].into_iter().enumerate() {
-        let cell = renderer.cutout(&renderer.framing(view, &[&motion]), &motion.frames[0], SIZE as u32, false, None);
+    let [front, side] = [View::Front, View::Right].map(|view| (renderer.framing(view, &[&motion]), &motion.frames[0]));
+    let draw = |(framing, frame): (_, &_)| renderer.cutout(&framing, frame, SIZE as u32, false, None);
+    let (front, side) = rayon::join(|| draw(front), || draw(side));
+    for (i, cell) in [front, side].into_iter().enumerate() {
         image::imageops::replace(&mut both, &cell, (i * SIZE) as i64, 0);
     }
     session::picture(&both)
@@ -177,7 +293,7 @@ pub fn create(folder: &Path, model: &Path, name: &str, mut character: Character)
     let file = format!("{name}.glb");
     character.model = file.clone().into();
     // The model is read once more with the final choice, so that a folder that cannot be opened is never made.
-    let bytes = std::fs::read(model).with_context(|| format!("cannot read {}", model.display()))?;
+    let bytes = read(model)?.0;
     Rig::from_glb(&bytes, &character)?;
     std::fs::create_dir_all(folder).with_context(|| format!("cannot create {}", folder.display()))?;
     let target = folder.join(&file);
@@ -210,7 +326,8 @@ pub fn bring_model(from: &Path, folder: &Path) -> Result<()> {
         return Ok(());
     }
     let name = model.file_name().context("the character has no model")?;
-    std::fs::copy(&model, folder.join(name)).with_context(|| format!("cannot copy {}", model.display()))?;
+    let to = folder.join(name);
+    std::fs::write(&to, read(&model)?.0).with_context(|| format!("cannot write {}", to.display()))?;
     character.model = name.into();
     write(folder, &character)
 }
@@ -227,6 +344,10 @@ fn write(folder: &Path, character: &Character) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn examine(model: &Path, character: &Character, part: Option<&str>) -> Result<Value> {
+        Examined::default().examine(model, character, part)
+    }
 
     #[test]
     fn a_model_becomes_a_project() {
@@ -287,13 +408,36 @@ mod tests {
         }
         let still = examine(&model, &turret, None).unwrap()["picture"].clone();
         let moving = examine(&model, &turret, Some("barrel_l")).unwrap();
-        assert_ne!(still, moving["picture"]);
+        assert_eq!(still, moving["picture"]);
+        assert_ne!(still, moving["moving"]);
         assert!(moving["channels"].as_array().unwrap().contains(&json!("body.forward")));
 
         let digger = Character::read(&example("digger/character.toml")).unwrap();
         for part in ["tread_l", "wheel_l_1", "boom_rod", "boom"] {
             examine(&example("digger/Digger.glb"), &digger, Some(part)).unwrap();
         }
+    }
+
+    #[test]
+    fn what_has_not_changed_is_not_examined_again() {
+        let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/turret");
+        let turret = Character::read(&example.join("character.toml")).unwrap();
+        let model = example.join("Turret.glb");
+        let seen = Examined::default();
+        let work = || [0, 1].map(|i| seen.work[i].load(std::sync::atomic::Ordering::Relaxed));
+        let first = seen.examine(&model, &turret, None).unwrap();
+        assert_eq!(work(), [1, 0]);
+        // Choosing a piece and going back.
+        assert_eq!(seen.examine(&model, &turret, None).unwrap(), first);
+        let barrel = seen.examine(&model, &turret, Some("barrel_l")).unwrap();
+        assert_eq!(seen.examine(&model, &turret, Some("barrel_l")).unwrap(), barrel);
+        seen.examine(&model, &turret, Some("barrel_r")).unwrap();
+        assert_eq!(work(), [1, 2]);
+        // A real change is looked at, and what was seen before stays.
+        let larger = Character { scale: Some(2.0), ..turret.clone() };
+        assert_ne!(seen.examine(&model, &larger, None).unwrap()["picture"], Value::Null);
+        seen.examine(&model, &turret, None).unwrap();
+        assert_eq!(work(), [2, 2]);
     }
 
     #[test]

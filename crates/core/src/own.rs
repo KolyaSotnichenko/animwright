@@ -1,12 +1,18 @@
-//! The animations that a model file already has, played on the engine's bones.
+//! The animations that a model file already has, and those of motion files kept beside the character,
+//! played on the engine's bones. A motion file is a GLB without a model: its bones are found in the
+//! model by their names.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::path::Path;
 
 use glam::{DMat3, DMat4, DQuat, DVec3, Quat, Vec3};
 use gltf::animation::{Interpolation, util::ReadOutputs};
+use serde::Serialize;
+use serde_json::{Value, json};
 
+use crate::export::glb;
 use crate::object;
-use crate::rig::{Bone, Character, Kind, Rig, engine, shape_name};
+use crate::rig::{Bone, Character, Kind, Rig, engine, plain, shape_name};
 use crate::skeleton::Skeleton;
 use crate::solve::{Frame, Motion, Placed};
 use crate::{Clip, Error, Result};
@@ -22,11 +28,38 @@ pub struct Own {
     pub seconds: f64,
 }
 
+/// Where the motion files of a character lie, beside its `character.toml`.
+pub const MOTIONS: &str = "motions";
+
+/// Whether the file holds animations and no model that they would move.
+pub fn motion_only(model: &[u8]) -> bool {
+    gltf::Gltf::from_slice(model).is_ok_and(|g| g.meshes().len() == 0 && g.animations().len() > 0)
+}
+
+/// How a motion file suits a character.
+#[derive(Debug, Clone, Serialize)]
+pub struct Fit {
+    /// The names that its animations get.
+    pub animations: Vec<String>,
+    /// Bones that the file moves and the character has, and all that the file moves.
+    pub matched: usize,
+    pub moved: usize,
+    /// Bones that the file moves and the character does not have. They are left out.
+    pub unknown: Vec<String>,
+    /// Bones of the character's body that the file does not have. They stay as they are.
+    pub absent: Vec<String>,
+    /// The skeletons are too different for the motion to mean anything.
+    pub refused: bool,
+}
+
+/// Every animation by its name.
+type Animations = Vec<(String, Vec<Track>)>;
+
 /// Reads the model once, and then plays any of its animations.
 pub struct Player {
     document: gltf::Document,
-    blob: Vec<u8>,
     skeleton: Skeleton,
+    animations: Animations,
 }
 
 enum Values {
@@ -59,18 +92,184 @@ impl Player {
         if lift.is_finite() && lift.abs() > skeleton.height * 0.1 {
             skeleton.world = DMat4::from_translation(DVec3::Y * lift) * skeleton.world;
         }
-        Ok(Self { document, blob, skeleton })
+        let animations = document
+            .animations()
+            .enumerate()
+            .map(|(i, a)| (a.name().map_or_else(|| format!("{}", i + 1), str::to_owned), tracks(&a, &blob)))
+            .collect();
+        Ok(Self { document, skeleton, animations })
+    }
+
+    /// `new`, with the animations of the motion files in the `motions` folder of the character's own
+    /// folder. A file that cannot be read or does not suit the model any more is passed over.
+    pub fn with_motions(model: &[u8], character: &Character, folder: &Path) -> Result<Self> {
+        let mut player = Self::new(model, character)?;
+        let mut files: Vec<_> = std::fs::read_dir(folder.join(MOTIONS))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| path.extension().is_some_and(|e| e.eq_ignore_ascii_case("glb")))
+            .collect();
+        files.sort();
+        for file in files {
+            if let Ok(bytes) = std::fs::read(file) {
+                let _ = player.add(&bytes);
+            }
+        }
+        Ok(player)
+    }
+
+    /// How a motion file suits this character. Nothing is taken in yet.
+    pub fn fit(&self, motion: &[u8]) -> Result<Fit> {
+        self.read_motion(motion).map(|read| read.0)
+    }
+
+    /// Takes in the animations of a motion file, unless it is for another skeleton. Returns how it
+    /// suits, and the file with its animations under the names that they got here.
+    pub fn add(&mut self, motion: &[u8]) -> Result<(Fit, Vec<u8>)> {
+        let (fit, animations) = self.read_motion(motion)?;
+        if fit.refused {
+            return Err(Error::Invalid(format!(
+                "the motion is for another skeleton: the character has {} of the {} bones that it moves",
+                fit.matched, fit.moved
+            )));
+        }
+        let file = gltf::Glb::from_slice(motion)?;
+        let mut json: Value =
+            serde_json::from_slice(&file.json).map_err(|e| Error::Invalid(format!("cannot copy the motion: {e}")))?;
+        // Only those that move something got a name.
+        let mut names = fit.animations.iter();
+        for (i, (_, tracks)) in animations.iter().enumerate() {
+            let name = (!tracks.is_empty()).then(|| names.next()).flatten();
+            json["animations"][i]["name"] = name.map_or_else(|| json!(format!("unused {}", i + 1)), |n| json!(n));
+        }
+        let named = glb(&json, &file.bin.unwrap_or_default());
+        self.animations.extend(animations.into_iter().filter(|(_, tracks)| !tracks.is_empty()));
+        Ok((fit, named))
+    }
+
+    /// The animations of a motion file, with every track on the node of the model that has the name
+    /// of its own.
+    fn read_motion(&self, motion: &[u8]) -> Result<(Fit, Animations)> {
+        let gltf::Gltf { document, blob } = gltf::Gltf::from_slice(motion)?;
+        let blob = blob.ok_or_else(|| Error::Invalid("the motion has to be a single .glb file".into()))?;
+        let parents = |document: &gltf::Document| {
+            let mut out = vec![None; document.nodes().len()];
+            for node in document.nodes() {
+                node.children().for_each(|c| out[c.index()] = Some(node.index()));
+            }
+            out
+        };
+        let theirs: Vec<&str> = document.nodes().map(|n| n.name().unwrap_or_default()).collect();
+        let ours: Vec<&str> = self.document.nodes().map(|n| n.name().unwrap_or_default()).collect();
+        // Bones first: a mesh or a group may be called like one.
+        let order: Vec<usize> = self
+            .skeleton
+            .joints
+            .iter()
+            .copied()
+            .chain((0..ours.len()).filter(|i| !self.skeleton.joints.contains(i)))
+            .collect();
+        let loose = |name: &str| {
+            let name = plain(name.rsplit(':').next().unwrap_or(name));
+            name.strip_prefix("mixamorig").map_or(name.clone(), |rest| rest.trim_start_matches(char::is_numeric).into())
+        };
+        let like: Vec<Option<usize>> = theirs
+            .iter()
+            .map(|name| {
+                let exact = order.iter().find(|i| ours[**i] == *name);
+                let near = || order.iter().find(|i| !loose(name).is_empty() && loose(ours[**i]) == loose(name));
+                exact.or_else(near).copied().filter(|_| !name.is_empty())
+            })
+            .collect();
+
+        let their_parents = parents(&document);
+        let (their_own, our_own) = (nodes(&document), nodes(&self.document));
+        let their_scene = in_scene(&their_own, &their_parents);
+        let our_scene = in_scene(&our_own, &self.skeleton.parents);
+        // How much longer the bones of the character are written than the same bones of the file.
+        let mut ratios: Vec<f64> = like
+            .iter()
+            .enumerate()
+            .filter_map(|(from, to)| {
+                let to = (*to)?;
+                (their_parents[from].and_then(|p| like[p]) == self.skeleton.parents[to]).then_some(())?;
+                let (there, here) = (their_own[from].2.length(), our_own[to].2.length());
+                (there > 1e-6 && here > 1e-6).then_some(here / there)
+            })
+            .collect();
+        ratios.sort_by(f64::total_cmp);
+        let ratio = ratios.get(ratios.len() / 2).copied().filter(|r| (r - 1.0).abs() > 0.02).unwrap_or(1.0);
+
+        let mut moved: BTreeSet<usize> = BTreeSet::new();
+        let mut taken: HashSet<String> = self.animations.iter().map(|a| a.0.clone()).collect();
+        let mut animations = Vec::new();
+        for (i, animation) in document.animations().enumerate() {
+            let mut own = Vec::new();
+            for mut track in tracks(&animation, &blob) {
+                let from = track.node;
+                if !track.times.iter().any(|t| *t > 0.0) || matches!(track.values, Values::Shapes(_)) {
+                    continue;
+                }
+                moved.insert(from);
+                let Some(to) = like[from] else { continue };
+                track.node = to;
+                let above = self.skeleton.parents[to];
+                if their_parents[from].and_then(|p| like[p]) == above && above.is_some() {
+                    if let Values::Place(all) = &mut track.values {
+                        all.iter_mut().for_each(|p| *p *= ratio);
+                    }
+                } else {
+                    // What it hangs from is not the same in the two files, so the way through the scene is.
+                    let there = their_parents[from].map_or(DMat4::IDENTITY, |p| their_scene[p]);
+                    let here = above.map_or(DMat4::IDENTITY, |p| our_scene[p]);
+                    track.hang(there, here, ratio);
+                }
+                own.push(track);
+            }
+            let asked = animation.name().map_or_else(|| format!("{}", i + 1), str::to_owned);
+            let mut name = asked.clone();
+            if !own.is_empty() {
+                for n in 2.. {
+                    if taken.insert(name.clone()) {
+                        break;
+                    }
+                    name = format!("{asked} {n}");
+                }
+            }
+            animations.push((name, own));
+        }
+        if moved.is_empty() {
+            return Err(Error::Invalid("the file has no animation that moves a bone".into()));
+        }
+
+        let body: BTreeSet<usize> =
+            self.skeleton.bones.values().copied().filter(|i| self.skeleton.joints.contains(i)).collect();
+        let present: HashSet<usize> = like.iter().flatten().copied().collect();
+        let absent: Vec<String> = body.iter().filter(|i| !present.contains(i)).map(|i| ours[*i].into()).collect();
+        let unknown: Vec<String> =
+            moved.iter().filter(|i| like[**i].is_none()).map(|i| theirs[*i].to_owned()).collect();
+        let matched = moved.len() - unknown.len();
+        let refused = matched * 2 < moved.len() || matched == 0 || absent.len() * 2 > body.len();
+        let fit = Fit {
+            animations: animations.iter().filter(|a| !a.1.is_empty()).map(|a| a.0.clone()).collect(),
+            matched,
+            moved: moved.len(),
+            unknown,
+            absent,
+            refused,
+        };
+        Ok((fit, animations))
     }
 
     /// Animations that move the skeleton for longer than an instant.
     pub fn list(&self) -> Vec<Own> {
-        let all = self.document.animations().enumerate();
-        all.map(|(i, animation)| {
-            let seconds = self.tracks(&animation).iter().filter_map(|t| t.times.last()).copied().fold(0.0, f64::max);
-            Own { name: animation.name().map_or_else(|| format!("{}", i + 1), str::to_owned), seconds }
-        })
-        .filter(|own| own.seconds > 0.0)
-        .collect()
+        let all = self.animations.iter().map(|(name, tracks)| {
+            let seconds = tracks.iter().filter_map(|t| t.times.last()).copied().fold(0.0, f64::max);
+            Own { name: name.clone(), seconds }
+        });
+        all.filter(|own| own.seconds > 0.0).collect()
     }
 
     /// The animation as a clip that has no poses of its own, for everything that shows clips.
@@ -88,16 +287,12 @@ impl Player {
     pub fn play(&self, rig: &Rig, name: &str, fps: f64) -> Result<Motion> {
         let own = self.list().into_iter().find(|o| o.name == name);
         let own = own.ok_or_else(|| Error::Invalid(format!("the model has no animation \"{name}\"")))?;
-        let animation = (self.document.animations().enumerate())
-            .find(|(i, a)| a.name().map_or_else(|| format!("{}", i + 1) == name, |n| n == name))
-            .map(|(_, a)| a)
-            .expect("just listed");
-        let tracks = self.tracks(&animation);
+        let tracks = &self.animations.iter().find(|a| a.0 == name).expect("just listed").1;
         let count = (own.seconds.min(LONGEST) * fps).round().max(1.0) as usize;
         let nodes: HashMap<Bone, usize> = self.skeleton.bones.clone();
         let mut frames: Vec<Frame> = Vec::with_capacity(count + 1);
         for i in 0..=count {
-            let places = self.pose(&tracks, i as f64 / fps);
+            let places = self.pose(tracks, i as f64 / fps);
             let mut bones: HashMap<Bone, Placed> = HashMap::new();
             // Parents come first, so a bone that the model lacks can go with the one above it.
             for bone in &rig.bones {
@@ -133,7 +328,7 @@ impl Player {
                 bones,
                 weapon_tip,
                 foot_missed_by: vec![0.0; rig.feet.len()],
-                shapes: self.shapes(rig, &tracks, i as f64 / fps),
+                shapes: self.shapes(rig, tracks, i as f64 / fps),
             });
         }
         let first = rig.bones[0].bone;
@@ -176,44 +371,44 @@ impl Player {
         }
         in_scene(&own, &self.skeleton.parents)
     }
+}
 
-    fn tracks(&self, animation: &gltf::Animation) -> Vec<Track> {
-        let vector = |v: [f32; 3]| Vec3::from(v).as_dvec3();
-        animation
-            .channels()
-            .filter_map(|channel| {
-                let reader = channel.reader(|buffer| (buffer.index() == 0).then_some(self.blob.as_slice()));
-                let times: Vec<f64> = reader.read_inputs()?.map(f64::from).collect();
-                let values = match reader.read_outputs()? {
-                    ReadOutputs::Translations(all) => Values::Place(all.map(vector).collect()),
-                    ReadOutputs::Scales(all) => Values::Size(all.map(vector).collect()),
-                    ReadOutputs::Rotations(all) => {
-                        Values::Turn(all.into_f32().map(|q| Quat::from_array(q).as_dquat()).collect())
-                    }
-                    ReadOutputs::MorphTargetWeights(all) => {
-                        let all: Vec<f64> = all.into_f32().map(f64::from).collect();
-                        let mesh = channel.target().node().mesh()?;
-                        let count = mesh.primitives().map(|p| p.morph_targets().count()).max().filter(|c| *c > 0)?;
-                        Values::Shapes(all.chunks_exact(count).map(<[f64]>::to_vec).collect())
-                    }
-                };
-                let how = channel.sampler().interpolation();
-                let parts = if how == Interpolation::CubicSpline { 3 } else { 1 };
-                let count = match &values {
-                    Values::Place(all) | Values::Size(all) => all.len(),
-                    Values::Turn(all) => all.len(),
-                    Values::Shapes(all) => all.len(),
-                };
-                // A track that is cut off would be read past its end.
-                (!times.is_empty() && count >= times.len() * parts).then(|| Track {
-                    node: channel.target().node().index(),
-                    times,
-                    how,
-                    values,
-                })
+fn tracks(animation: &gltf::Animation, blob: &[u8]) -> Vec<Track> {
+    let vector = |v: [f32; 3]| Vec3::from(v).as_dvec3();
+    animation
+        .channels()
+        .filter_map(|channel| {
+            let reader = channel.reader(|buffer| (buffer.index() == 0).then_some(blob));
+            let times: Vec<f64> = reader.read_inputs()?.map(f64::from).collect();
+            let values = match reader.read_outputs()? {
+                ReadOutputs::Translations(all) => Values::Place(all.map(vector).collect()),
+                ReadOutputs::Scales(all) => Values::Size(all.map(vector).collect()),
+                ReadOutputs::Rotations(all) => {
+                    Values::Turn(all.into_f32().map(|q| Quat::from_array(q).as_dquat()).collect())
+                }
+                ReadOutputs::MorphTargetWeights(all) => {
+                    let all: Vec<f64> = all.into_f32().map(f64::from).collect();
+                    let mesh = channel.target().node().mesh()?;
+                    let count = mesh.primitives().map(|p| p.morph_targets().count()).max().filter(|c| *c > 0)?;
+                    Values::Shapes(all.chunks_exact(count).map(<[f64]>::to_vec).collect())
+                }
+            };
+            let how = channel.sampler().interpolation();
+            let parts = if how == Interpolation::CubicSpline { 3 } else { 1 };
+            let count = match &values {
+                Values::Place(all) | Values::Size(all) => all.len(),
+                Values::Turn(all) => all.len(),
+                Values::Shapes(all) => all.len(),
+            };
+            // A track that is cut off would be read past its end.
+            (!times.is_empty() && count >= times.len() * parts).then(|| Track {
+                node: channel.target().node().index(),
+                times,
+                how,
+                values,
             })
-            .collect()
-    }
+        })
+        .collect()
 }
 
 /// Size, turn and place of every node beside its parent.
@@ -239,6 +434,26 @@ struct Between {
 }
 
 impl Track {
+    /// Moves the track from under a node that stands `there` in the scene to under one that stands
+    /// `here`, of a model that is `ratio` times as large as its bones are written.
+    fn hang(&mut self, there: DMat4, here: DMat4, ratio: f64) {
+        let (there_size, there_turn, _) = there.to_scale_rotation_translation();
+        let (here_size, here_turn, _) = here.to_scale_rotation_translation();
+        let size = there_size / here_size;
+        let world = ratio * (here_size.x / there_size.x).abs();
+        let across = here.inverse() * DMat4::from_scale(DVec3::splat(world)) * there;
+        // In a cubic track every second and third value is a slope, which has no place.
+        let cubic = self.how == Interpolation::CubicSpline;
+        match &mut self.values {
+            Values::Place(all) => all.iter_mut().enumerate().for_each(|(i, p)| {
+                *p = if cubic && i % 3 != 1 { across.transform_vector3(*p) } else { across.transform_point3(*p) };
+            }),
+            Values::Turn(all) => all.iter_mut().for_each(|q| *q = here_turn.inverse() * there_turn * *q),
+            Values::Size(all) => all.iter_mut().for_each(|s| *s *= size),
+            Values::Shapes(_) => {}
+        }
+    }
+
     fn between(&self, time: f64) -> Between {
         let b = self.times.partition_point(|t| *t <= time).min(self.times.len() - 1);
         let a = if self.times[b] <= time { b } else { b.saturating_sub(1) };
