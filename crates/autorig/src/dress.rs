@@ -23,7 +23,7 @@ const SMALL: f32 = 0.1;
 /// And one at least this far across can join in the voxels what is apart on the body.
 const BRIDGES: f32 = 0.2;
 /// How much a point of a garment listens to its neighbours, beside the body under it.
-const AGREE: f32 = 1.0;
+const AGREE: f32 = 0.5;
 /// Rounds of that. Each takes a say about one edge farther.
 const ROUNDS: usize = 30;
 
@@ -71,36 +71,30 @@ impl Dress<'_> {
         }
         let shells: Vec<HashSet<usize>> = self.layers.shells().map(|s| s.map(|p| p.0).collect()).collect();
         let edges: Vec<Vec<(usize, usize)>> = self.layers.edges().collect();
-        let of_plain = self.harm(&split(&plain), &shells.len(), &edges);
+        // The points of every shell, and last those of all the rest.
+        let mut units: Vec<HashSet<usize>> = shells.clone();
+        let worn_points: HashSet<usize> = shells.iter().flatten().copied().collect();
+        units.push(self.first.iter().copied().filter(|i| !worn_points.contains(i)).collect());
+        let joined = joined(&units, self.layers.joins());
+        let measure = |weights: &[Weights]| self.harm(&split(weights), &shells.len(), &edges);
+        let of_plain = measure(&plain);
         let unbridged = self.unbridge(&heat, &worn);
-        let mut best = None;
-        // With the body unbridged under its clothes, and if that does harm, with the body as it was.
+        let mut best: Option<(f32, Vec<Weights>)> = None;
+        // With the body unbridged under its clothes, and if that does the body harm, with the body as
+        // it was. Each keeps of every piece the weights that harm it less, and the better one is taken.
         for body in unbridged.iter().chain([&heat.clone()]) {
             heat.clone_from(body);
             let follows = self.follow(&worn, &mut heat);
-            let mut dressed = finish(&heat, &follows);
-            let mut harm = self.harm(&split(&dressed), &shells.len(), &edges);
-            // A shell that is worse dressed than plain goes back. That may show on another, so twice.
-            for _ in 0..2 {
-                let back: HashSet<usize> = (0..shells.len())
-                    .filter(|k| worse(&harm[*k], &of_plain[*k]))
-                    .flat_map(|k| shells[k].iter().copied())
-                    .collect();
-                if back.is_empty() {
-                    break;
-                }
-                for i in (0..dressed.len()).filter(|i| back.contains(&self.first[*i])) {
-                    dressed[i] = plain[i];
-                }
-                harm = self.harm(&split(&dressed), &shells.len(), &edges);
+            let dressed = finish(&heat, &follows);
+            let (dressed, left, body_back) = pick(dressed, &plain, self.first, &units, &joined, &of_plain, &measure);
+            if best.as_ref().is_none_or(|b| left < b.0) {
+                best = Some((left, dressed));
             }
-            let rest = shells.len();
-            if !worse(&harm[rest], &of_plain[rest]) && total(&harm) <= total(&of_plain) {
-                best = Some(dressed);
+            if !body_back {
                 break;
             }
         }
-        best.unwrap_or(plain)
+        best.map_or(plain, |b| b.1)
     }
 
     /// The weights of every point with those of loose small things set right.
@@ -120,9 +114,9 @@ impl Dress<'_> {
         ""
     }
 
-    /// What each shell is. One that lies on its own mesh is a part of the body, such as an ear or an
-    /// eye, and no piece of clothing: it stays as it is. So does one that is a marked region of its own, or has fingers of its own, stays as
-    /// it is, and so does a large one that heat gives nearly to one bone, such as a shield.
+    /// What each shell is. One that is a marked region of its own, or has fingers of its own, stays as
+    /// it is, and so does a large one that heat gives nearly to one bone, such as a shield. Whether it is
+    /// a mesh of its own or an island of one makes no difference to a garment.
     fn sort(&self, heat: &[Vec<f32>]) -> Vec<Worn> {
         let digit = |b: &Bone| ["l", "r"].iter().any(|s| fingers::is_finger(&b.name, s));
         let digits: Vec<bool> = self.bones.iter().map(digit).collect();
@@ -135,9 +129,7 @@ impl Dress<'_> {
                     .iter()
                     .map(|(p, ..)| heat.iter().zip(&digits).filter(|d| *d.1).map(|d| d.0[*p]).sum::<f32>())
                     .sum();
-                let own = under.first().map(|u| self.mesh(u.0)).unwrap_or_default();
-                let on_itself = under.iter().filter(|u| self.mesh(u.1[0].0) == own).count() * 2 > under.len();
-                if on_itself || under.iter().any(|(p, ..)| marked(*p)) || fingered > under.len() as f32 * 0.3 {
+                if under.iter().any(|(p, ..)| marked(*p)) || fingered > under.len() as f32 * 0.3 {
                     return Worn::No;
                 }
                 let first = under.first().map(|u| self.points[u.0]).unwrap_or_default();
@@ -145,7 +137,11 @@ impl Dress<'_> {
                     under.iter().fold((first, first), |(l, h), u| (l.min(self.points[u.0]), h.max(self.points[u.0])));
                 let across = low.distance(high) / self.model.height;
                 if across < SMALL {
-                    return Worn::Ornament;
+                    // A small one that lies on its own mesh may be a part of the body, such as an eye or a
+                    // brow. Loose small things are seen to afterwards.
+                    let own = under.first().map(|u| self.mesh(u.0)).unwrap_or_default();
+                    let on_itself = under.iter().filter(|u| self.mesh(u.1[0].0) == own).count() * 2 > under.len();
+                    return if on_itself { Worn::No } else { Worn::Ornament };
                 }
                 let mut sums = vec![0f32; self.bones.len()];
                 for (p, ..) in &under {
@@ -318,6 +314,60 @@ impl Dress<'_> {
     }
 }
 
+/// Which units have points whose borders are together with each.
+fn joined(units: &[HashSet<usize>], joins: impl Iterator<Item = (usize, usize)>) -> Vec<Vec<usize>> {
+    let unit: std::collections::HashMap<usize, usize> =
+        units.iter().enumerate().flat_map(|(k, u)| u.iter().map(move |p| (*p, k))).collect();
+    let mut out = vec![Vec::new(); units.len()];
+    for (a, b) in joins {
+        if let (Some(a), Some(b)) = (unit.get(&a), unit.get(&b))
+            && a != b
+        {
+            out[*a].push(*b);
+            out[*b].push(*a);
+        }
+    }
+    out
+}
+
+/// The dressed weights, with the plain ones for every unit that dressing does more harm than it does
+/// plain. The last unit is the body. Harm in one unit takes nothing from the others. Returns the
+/// weights, the harm that is left in all, and whether the body went back.
+fn pick(
+    mut dressed: Vec<Weights>,
+    plain: &[Weights],
+    first: &[usize],
+    units: &[HashSet<usize>],
+    joined: &[Vec<usize>],
+    of_plain: &[Harm],
+    measure: &dyn Fn(&[Weights]) -> Vec<Harm>,
+) -> (Vec<Weights>, f32, bool) {
+    let mut back = vec![false; units.len()];
+    loop {
+        let harm = measure(&dressed);
+        let bad: Vec<usize> = (0..units.len()).filter(|k| worse(&harm[*k], &of_plain[*k])).collect();
+        let mut next: Vec<usize> = bad.iter().copied().filter(|k| !back[*k]).collect();
+        // What is worse though it is plain already is so because of a neighbour.
+        if next.is_empty() {
+            next = bad.iter().flat_map(|k| &joined[*k]).copied().filter(|k| !back[*k]).collect();
+        }
+        if next.is_empty() && !bad.is_empty() {
+            next = (0..units.len()).filter(|k| !back[*k]).collect();
+        }
+        if next.is_empty() {
+            return (dressed, total(&harm), back[units.len() - 1]);
+        }
+        for k in next {
+            back[k] = true;
+            for (i, weights) in dressed.iter_mut().enumerate() {
+                if units[k].contains(&first[i]) {
+                    *weights = plain[i];
+                }
+            }
+        }
+    }
+}
+
 fn total(harm: &[Harm]) -> f32 {
     harm.iter().flatten().map(|h| h.1).sum()
 }
@@ -351,4 +401,28 @@ fn agree(edges: &[(usize, usize)], held: &[f32], weights: &mut [Vec<f32>]) {
             beside.keys().zip(next).for_each(|(p, v)| w[*p] = v);
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn harm_in_one_piece_takes_nothing_from_the_others() {
+        // Three shells and the body, a point each. The second one is torn when dressed, the third one
+        // gains by it, and the body has one harm either way.
+        let w = |bone: u16| [(bone, 1.0), (0, 0.0), (0, 0.0), (0, 0.0)];
+        let (plain, dressed) = (vec![w(0); 4], vec![w(1); 4]);
+        let first = [0, 1, 2, 3];
+        let units: Vec<HashSet<usize>> = first.iter().map(|p| HashSet::from([*p])).collect();
+        let joined = vec![Vec::new(); 4];
+        let measure = |weights: &[Weights]| -> Vec<Harm> {
+            let harm = |yes: bool| if yes { vec![((0, 1), 5.0)] } else { Vec::new() };
+            vec![harm(false), harm(weights[1][0].0 == 1), harm(weights[2][0].0 == 0), harm(true)]
+        };
+        let of_plain = measure(&plain);
+        let (picked, left, body_back) = pick(dressed, &plain, &first, &units, &joined, &of_plain, &measure);
+        assert_eq!(picked, [w(1), w(0), w(1), w(1)]);
+        assert_eq!((left, body_back), (5.0, false));
+    }
 }

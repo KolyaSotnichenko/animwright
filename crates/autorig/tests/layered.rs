@@ -4,7 +4,8 @@
 
 use std::path::Path;
 
-use animwright_autorig::{AutoRig, Joint, Kind, RigFile};
+use animwright_autorig::{AutoRig, Joint, Kind, RigFile, Why};
+use animwright_core::{Character, Clip, check, solve};
 use glam::DVec3;
 
 mod common;
@@ -238,6 +239,9 @@ fn strap(x: f64) -> Mesh {
 }
 
 /// The shirt and its two sleeves. The sleeves begin at the very places of the side faces of the shirt.
+/// How far the sleeve begins beside the shirt.
+const APART: f64 = 0.15;
+
 fn shirt() -> (Mesh, Mesh) {
     let rows = [(34.0, 11.0, 8.6), (42.0, 10.8, 8.8), (50.0, 12.0, 9.4), (56.0, 10.0, 8.0), (58.5, 6.0, 5.4)];
     let mut body = up(8, &rows, false);
@@ -265,7 +269,8 @@ fn shirt() -> (Mesh, Mesh) {
     let mut sleeve = Mesh::default();
     let first: Vec<DVec3> = (0..8).map(|k| (hole[k / 2] + hole[(k / 2 + k % 2) % 4]) / 2.0).collect();
     let middle: DVec3 = hole.iter().sum::<DVec3>() / 4.0;
-    sleeve.points.extend(&first);
+    // As some exporters write it, the sleeve begins a hair beside the shirt and not in the same places.
+    sleeve.points.extend(first.iter().map(|p| *p + v(APART, 0.0, 0.0)));
     for (x, r) in [(14.0, 4.6), (18.0, 4.3)] {
         for p in &first {
             let out = (*p - middle) * v(0.0, 1.0, 1.0);
@@ -408,6 +413,52 @@ pub fn character(folder: &Path, one_mesh: bool, hands: Hands) -> AutoRig {
     AutoRig::open(&path, Kind::Biped).unwrap()
 }
 
+const RUN: &str = include_str!("layered-run.toml");
+
+/// In a run the clothes stay on the body, and nothing else is wrong with it either.
+#[test]
+fn the_character_runs_with_its_clothes_in_place() {
+    let mut wrong = Vec::new();
+    for one_mesh in [false, true] {
+        let folder = tempfile::tempdir().unwrap();
+        let rig = character(folder.path(), one_mesh, Hands::Stubs);
+        rig.save(&rig.bind(&|_| ()).unwrap()).unwrap();
+        let (_, saved) = Character::load(&folder.path().join("character.toml")).unwrap();
+        let clip = folder.path().join("run.toml");
+        std::fs::write(&clip, RUN).unwrap();
+        let clip = Clip::load(&clip, &saved).unwrap();
+        let report = check(&clip, &saved, &solve(&clip, &saved));
+        let failed = report.checks.iter().filter(|c| !c.passed());
+        wrong.extend(failed.map(|c| format!("one mesh {one_mesh}: {}", c.what)));
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Where the sleeve begins beside the shirt, both move alike, so no seam gapes or turns jagged.
+#[test]
+fn a_seam_of_two_pieces_moves_as_one() {
+    let folder = tempfile::tempdir().unwrap();
+    let rig = character(folder.path(), false, Hands::Stubs);
+    let bound = bound(&rig, false);
+    let all = pieces(Hands::Stubs);
+    let of = |name: &str| all.iter().position(|p| p.name == name).unwrap();
+    let shirt = of("zk_shirt_32");
+    for sleeve in ["zk_sleeve_38", "zk_sleeve_52"] {
+        // The first ring of the sleeve has a place at every corner of the arm hole of the shirt.
+        for k in (0..8).step_by(2) {
+            let at = all[of(sleeve)].mesh.points[k];
+            let points = &all[shirt].mesh.points;
+            let near = |p: &usize, q: &usize| points[*p].distance(at).total_cmp(&points[*q].distance(at));
+            let corner = (0..points.len()).min_by(near).unwrap();
+            assert!(points[corner].distance(at) < 0.3);
+            let (a, b) = (&bound[of(sleeve)].1[k], &bound[shirt].1[corner]);
+            let has = |bone: &str| a.iter().filter(|w| w.0 == bone).map(|w| w.1).sum::<f32>();
+            let apart: f32 = b.iter().map(|w| (w.1 - has(&w.0)).max(0.0)).sum();
+            assert!(apart < 0.05, "{sleeve} at {k} is {apart} apart from the shirt: {a:?} {b:?}");
+        }
+    }
+}
+
 /// Writes the character where `LAYERED_OUT` says, to look at it with the program.
 #[test]
 #[ignore = "writes files to look at"]
@@ -420,6 +471,7 @@ fn write_the_character() {
         _ => Hands::Stubs,
     };
     character(Path::new(&folder), std::env::var("ONE_MESH").is_ok(), hands);
+    std::fs::write(Path::new(&folder).join("run.toml"), RUN).unwrap();
 }
 
 /// The bones that move one point, by name, and how much each.
@@ -515,4 +567,16 @@ fn a_finger_of_its_own_mesh_follows_its_own_chain() {
     }
     let fists = rig.bind(&|_| ()).unwrap().poses.into_iter().find(|p| p.name == "fists").unwrap();
     assert!(fists.fingers.is_empty() && fists.open.is_empty(), "{:?} {:?}", fists.fingers, fists.open);
+}
+
+/// Fingers in one block are none: the hand is said to be whole, and nothing is taken and thrown away.
+#[test]
+fn a_block_is_not_taken_for_fingers_that_tear_it() {
+    for hands in [Hands::Fused, Hands::Mitten] {
+        let folder = tempfile::tempdir().unwrap();
+        let bound = character(folder.path(), true, hands).bind(&|_| ()).unwrap();
+        let whole: Vec<_> = bound.whole.iter().map(|w| (w.side, w.why)).collect();
+        assert_eq!(whole, [("l", Why::NotFound), ("r", Why::NotFound)]);
+        assert!(!bound.regions.iter().any(|line| line.contains("tore the skin")), "{:?}", bound.regions);
+    }
 }

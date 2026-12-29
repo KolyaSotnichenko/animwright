@@ -163,7 +163,7 @@ export class Rig {
         h('h2', {}, t('How the body bends')),
         this.poses.map((pose, i) => {
           const still = pose.open.map((hand) => t('{hand} hardly closes, its knuckles may be too far out', { hand: hand === 'hand_l' ? t('Left hand') : t('Right hand') }));
-          const found = [pose.torn.length > 0 && t('Stretches: {bones}', { bones: bones(pose.torn) }), ...still, ...pose.damage.map(harmed)].filter(Boolean);
+          const found = [pose.torn.length > 0 && t('Stretches: {bones}', { bones: bones(pose.torn) }), ...still, ...pose.fingers.map(faulty), ...pose.damage.map(harmed)].filter(Boolean);
           return h('button', { type: 'button', cls: `version ${this.pose === i ? 'lit' : ''}`, 'aria-pressed': this.pose === i, onclick: () => { this.pose = i; this.changed(); } },
             h('span', { cls: 'grow' }, POSES[pose.name] ?? pose.name, found.map((line) => [h('br'), h('span', { cls: 'warn' }, line)])),
             h('span', { cls: found.length ? 'warn' : 'good' }, icon(found.length ? 'bad' : 'ok')));
@@ -197,6 +197,13 @@ function harmed({ harm, piece, at, other }) {
   if (harm === 'apart' && other.piece === piece && other.at === at) return t('Came apart in itself: {piece}', values);
   if (harm === 'apart') return t('Came apart: {piece} and {other}', values);
   return t('Crushed: {piece}', values);
+}
+
+/** What is wrong with one finger in a fist, from `thumb_l hardly moves` or `thumb_l goes into the palm`. */
+function faulty(line) {
+  const [name, ...what] = line.split(' ');
+  const values = { finger: bones([name]) };
+  return what.join(' ') === 'hardly moves' ? t('Hardly moves: {finger}', values) : t('Goes into the palm: {finger}', values);
 }
 
 /** Why a hand got no fingers. */

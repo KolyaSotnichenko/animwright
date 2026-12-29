@@ -66,6 +66,8 @@ const NEAR_EDGE: f32 = 0.9;
 const WIDE_HAND: f32 = 1.3;
 /// The longest nail, in shares of how far the hand may reach.
 const NAIL: f32 = 0.12;
+/// A finger is at most this many times farther to one side of its middle line than to another.
+const ROUND: i32 = 3;
 /// How far the borders between the bones of a finger are evened out, in shares of its length.
 const BLUR: f32 = 0.05;
 
@@ -139,6 +141,8 @@ pub struct Hands {
     pub given: [bool; 2],
     /// The hands without any finger.
     pub whole: Vec<Whole>,
+    /// Whether what was taken for fingers lies inside a block, on each side.
+    pub block: [bool; 2],
     /// What was seen of each hand, and why it was taken or not.
     pub why: [Vec<String>; 2],
 }
@@ -215,6 +219,7 @@ pub fn all(file: &RigFile, model: &Model, marks: &[Mark], loose: &(dyn Fn(usize)
         out.sort_by_key(|f| f.digit);
     }
     let hands = [left.0, right.0];
+    let block = std::array::from_fn(|side| hands[side].as_ref().is_some_and(|h| !h.stand_apart(&out[side])));
     let whole = ["l", "r"]
         .into_iter()
         .enumerate()
@@ -230,7 +235,7 @@ pub fn all(file: &RigFile, model: &Model, marks: &[Mark], loose: &(dyn Fn(usize)
             Whole { side: name, why }
         })
         .collect();
-    Ok(Hands { fingers: out, own, hands, given: by_hand, whole, why: [left.2, right.2] })
+    Ok(Hands { fingers: out, own, hands, given: by_hand, whole, block, why: [left.2, right.2] })
 }
 
 impl Hands {
@@ -763,6 +768,25 @@ impl Hand {
             open.extend([(i + 1, j), (i - 1, j), (i, j + 1), (i, j - 1)]);
         }
         count as f32
+    }
+
+    /// Whether most of these have air around them near their tips, as fingers do. What is taken for
+    /// fingers inside the block of a mitten has much more of the block to one side than to the other.
+    fn stand_apart(&self, fingers: &[Finger]) -> bool {
+        let cell = self.volume.cell;
+        let free = |f: &&Finger| {
+            let along = (f.at[3] - f.at[1]).normalize_or(self.ahead);
+            let (u, v) = along.any_orthonormal_pair();
+            // How far the flesh goes from a place of the finger, in eight directions across it.
+            let reach = (0..8).map(|k| {
+                let turn = k as f32 * std::f32::consts::FRAC_PI_4;
+                let way = u * turn.cos() + v * turn.sin();
+                (1..60).find(|i| !self.volume.is_solid(f.at[2] + way * *i as f32 * cell)).unwrap_or(60)
+            });
+            let (near, far) = reach.fold((60, 0), |(near, far), d| (near.min(d), far.max(d)));
+            far <= near * ROUND
+        };
+        fingers.iter().filter(free).count() * 2 >= fingers.len()
     }
 
     /// Whether these fingers, which are limbs of their own, can be what they are called: none of them

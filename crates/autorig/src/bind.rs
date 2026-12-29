@@ -52,7 +52,8 @@ pub fn bind(
     let done = AtomicUsize::new(0);
     let count = bones.iter().filter(|b| !b.lines.is_empty()).count().max(1);
     let one_more = || progress((done.fetch_add(1, Ordering::Relaxed) + 1) as f32 / (count + 1) as f32);
-    let skin = Skin::new(model);
+    let mut skin = Skin::new(model);
+    skin.sew(model, |name| file.rigid.contains_key(name));
     let gate = Gate {
         passes: &|a, b| regions.is_none_or(|r| r.passes(volume, model.height, a, b)),
         feels: &|point, cube| regions.is_none_or(|r| r.feels(point, cube.0, cube.1)),
@@ -425,6 +426,11 @@ fn free_the_belt(height: f32, bones: &[Bone], points: &[Vec3], names: &[u16], he
     }
 }
 
+/// Borders this near to each other are one seam, in parts of the height.
+const SEAM: f32 = 0.002;
+/// Only meshes this far across at least are sewn, so that a badge stays a thing of its own.
+const LARGE: f32 = 0.1;
+
 /// The surface as one skin, whatever pieces the file cuts it into.
 pub struct Skin {
     /// For every point, the first one in the same place. The file lists a point again at every seam.
@@ -477,6 +483,60 @@ impl Skin {
             group[a] = b;
         }
         (0..group.len()).map(|i| find(&mut group, i)).collect()
+    }
+
+    /// Makes one place of two where the open borders of two large meshes run a hair beside each other,
+    /// as a sleeve begins at a shirt. Then both move alike and are smoothed as one.
+    fn sew(&mut self, model: &Model, rigid: impl Fn(&str) -> bool) {
+        let points: Vec<Vec3> = model.parts.iter().flat_map(|p| p.points.iter().copied()).collect();
+        let near = model.height * SEAM;
+        let (mut held, mut sides) = (Vec::new(), std::collections::HashMap::<(usize, usize), usize>::new());
+        let mut base = 0;
+        for part in &model.parts {
+            held.resize(held.len() + part.points.len(), rigid(&part.name));
+            for t in &part.triangles {
+                let [a, b, c] = t.map(|i| self.first[base + i as usize]);
+                for (a, b) in [(a, b), (b, c), (c, a)] {
+                    *sides.entry((a.min(b), a.max(b))).or_default() += 1;
+                }
+            }
+            base += part.points.len();
+        }
+        // The pieces, and how far across each is.
+        let piece = self.pieces();
+        let mut bounds = std::collections::HashMap::<usize, (Vec3, Vec3)>::new();
+        for i in 0..points.len() {
+            let p = points[i];
+            let own = bounds.entry(piece[self.first[i]]).or_insert((p, p));
+            *own = (own.0.min(p), own.1.max(p));
+        }
+        let across = |p: usize| bounds.get(&piece[p]).map_or(0.0, |(low, high)| low.distance(*high));
+        let open = sides.into_iter().filter(|s| s.1 == 1).flat_map(|((a, b), _)| [a, b]);
+        let mut border: Vec<usize> = open.filter(|p| !held[*p] && across(*p) >= model.height * LARGE).collect();
+        // The larger piece leads, so what begins at it follows it.
+        border.sort_by(|a, b| across(*b).total_cmp(&across(*a)).then(piece[*a].cmp(&piece[*b])).then(a.cmp(b)));
+        border.dedup();
+        let cube = |p: Vec3| (p / near).floor().as_ivec3();
+        let mut cubes = std::collections::HashMap::<[i32; 3], Vec<usize>>::new();
+        let mut to: Vec<usize> = (0..points.len()).collect();
+        for &p in &border {
+            let around = (0..27).map(|k| cube(points[p]) + glam::IVec3::new(k % 3 - 1, k / 3 % 3 - 1, k / 9 - 1));
+            let others = around.flat_map(|c| cubes.get(&c.to_array()).into_iter().flatten().copied());
+            let close = others.filter(|q| piece[*q] != piece[p] && points[p].distance(points[*q]) <= near);
+            let far = |q: &usize| points[p].distance(points[*q]);
+            match close.min_by(|a, b| far(a).total_cmp(&far(b)).then(a.cmp(b))) {
+                Some(q) => to[p] = to[q],
+                None => cubes.entry(cube(points[p]).to_array()).or_default().push(p),
+            }
+        }
+        self.first.iter_mut().for_each(|p| *p = to[*p]);
+        for pair in &mut self.edges {
+            let (a, b) = (to[pair.0 as usize] as u32, to[pair.1 as usize] as u32);
+            *pair = (a.min(b), a.max(b));
+        }
+        self.edges.retain(|p| p.0 != p.1);
+        self.edges.sort_unstable();
+        self.edges.dedup();
     }
 
     pub fn new(model: &Model) -> Self {

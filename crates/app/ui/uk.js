@@ -204,6 +204,8 @@ export const uk = {
   'Two legs, two arms and a head': 'Дві ноги, дві руки, голова',
   'Another character with these clips': 'Інший персонаж із цими рухами',
   '{hand} hardly closes, its knuckles may be too far out': '{hand}: пальці майже не стискаються, можливо, суглоби біля долоні стоять задалеко',
+  'Hardly moves: {finger}': 'Майже не рухається: {finger}',
+  'Goes into the palm: {finger}': 'Заходить у долоню: {finger}',
   'The file is damaged, or it is not a GLB.': 'Файл пошкоджений або це не GLB.',
   'This does not look like a biped': 'Не схоже на двоногого персонажа',
   'The model has to be a single GLB file.': 'Модель має бути одним файлом GLB.',

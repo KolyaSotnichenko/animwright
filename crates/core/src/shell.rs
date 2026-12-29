@@ -32,6 +32,10 @@ const APART: f32 = 0.012;
 /// A piece that keeps less than this share of its surface is crushed.
 const CRUSHED: f32 = 0.55;
 
+/// A piece this far across at most is small, in parts of the height.
+const SMALL: f32 = 0.1;
+/// Open borders of two meshes this near to each other are one seam, in parts of the height.
+const HAIR: f32 = 0.002;
 /// A piece without a border is a solid. One thicker than this is a thing of its own and no shell, in
 /// parts of the height.
 const THICK: f32 = 0.015;
@@ -77,6 +81,50 @@ fn weld(surfaces: &[Surface], points: &[Vec3], height: f32) -> (Vec<usize>, Vec<
             }
         }
         base += surface.points.len();
+    }
+    // Meshes whose open borders run a hair beside each other are one piece too.
+    let mut held = Vec::with_capacity(points.len());
+    let mut sides = HashMap::<(usize, usize), usize>::new();
+    let mut base = 0;
+    for surface in surfaces {
+        held.resize(held.len() + surface.points.len(), surface.held);
+        for t in &surface.triangles {
+            let [a, b, c] = t.map(|i| first[base + i as usize]);
+            for (a, b) in [(a, b), (b, c), (c, a)] {
+                *sides.entry((a.min(b), a.max(b))).or_default() += 1;
+            }
+        }
+        base += surface.points.len();
+    }
+    let piece: Vec<usize> = (0..group.len()).map(|i| find(&mut group, i)).collect();
+    let mut bounds = HashMap::<usize, (Vec3, Vec3)>::new();
+    for (i, p) in points.iter().enumerate() {
+        let own = bounds.entry(piece[first[i]]).or_insert((*p, *p));
+        *own = (own.0.min(*p), own.1.max(*p));
+    }
+    let large = |p: usize| bounds.get(&piece[p]).is_some_and(|(l, h)| l.distance(*h) >= height * SMALL);
+    let mut border: Vec<usize> = sides
+        .into_iter()
+        .filter(|s| s.1 == 1)
+        .flat_map(|((a, b), _)| [a, b])
+        .filter(|p| !held[*p] && large(*p))
+        .collect();
+    border.sort_unstable();
+    border.dedup();
+    let near = height * HAIR;
+    let cube = |p: Vec3| (p / near).floor().to_array().map(|v| v as i32);
+    let mut cubes = HashMap::<[i32; 3], Vec<usize>>::new();
+    for &p in &border {
+        let [x, y, z] = cube(points[p]);
+        for k in 0..27 {
+            for &q in cubes.get(&[x + k % 3 - 1, y + k / 3 % 3 - 1, z + k / 9 - 1]).into_iter().flatten() {
+                if points[p].distance(points[q]) <= near {
+                    let (a, b) = (find(&mut group, p), find(&mut group, q));
+                    group[a] = b;
+                }
+            }
+        }
+        cubes.entry(cube(points[p])).or_default().push(p);
     }
     let pieces = (0..group.len()).map(|i| find(&mut group, i)).collect();
     (first, pieces)

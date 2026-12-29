@@ -348,6 +348,11 @@ impl AutoRig {
         for (side, worst) in torn {
             let patched = bound.patch.iter_mut().flat_map(|p| &mut p.weights);
             fingers::fold(side, &mut bound.bones, bound.weights.iter_mut().flatten().chain(patched));
+            // What was taken for fingers with no air around it was none: the hand is a mitten or a block.
+            if hands.block[usize::from(side == "r")] {
+                bound.whole.push(Whole { side, why: Why::NotFound });
+                continue;
+            }
             bound.whole.push(Whole { side, why: Why::Torn });
             bound.regions.push(format!(
                 "? the fingers found on hand_{side} tore the skin (up to {worst:.0}x), so this hand moves as a whole: \
