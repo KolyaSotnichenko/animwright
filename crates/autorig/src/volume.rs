@@ -26,8 +26,17 @@ impl Volume {
     }
 
     pub fn of(parts: &[&Surface]) -> Self {
+        Self::cut(parts, FINE)
+    }
+
+    /// The same with half as many cubes along every side, for what only has to be compared.
+    pub fn coarse(parts: &[&Surface]) -> Self {
+        Self::cut(parts, FINE / 2.0)
+    }
+
+    fn cut(parts: &[&Surface], along: f32) -> Self {
         let (low, high) = bounds(parts.iter().flat_map(|p| &p.points));
-        let cell = (high - low).max_element() / FINE;
+        let cell = (high - low).max_element() / along;
         let volume = Self::with(parts, low, high, cell);
         let count = volume.solid.iter().filter(|s| **s).count();
         if count <= ENOUGH {

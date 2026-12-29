@@ -93,7 +93,9 @@ impl Rigging {
             let pictures = painter.pose(pose, &bound.cut, POSE_PIXELS).iter().map(jpeg).collect::<Result<Vec<_>>>()?;
             let torn: Vec<&str> = pose.torn.iter().map(|t| t.bone.as_str()).collect();
             let damage: Vec<Value> = pose.damage.iter().map(damage).collect();
-            poses.push(json!({ "name": pose.name, "pictures": pictures, "torn": torn, "damage": damage }));
+            let pose =
+                json!({ "name": pose.name, "pictures": pictures, "torn": torn, "damage": damage, "open": pose.open });
+            poses.push(pose);
         }
         let whole: Vec<Value> = bound.whole.iter().map(whole).collect();
         self.bound = Some(bound);

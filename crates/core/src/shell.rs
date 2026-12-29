@@ -189,15 +189,22 @@ impl Damage {
         }
     }
 
-    /// What is wrong, without how much.
+    /// The piece that a line of a clip is about.
+    fn subject(&self) -> String {
+        Self::name((&self.piece, &self.at))
+    }
+
+    /// What is wrong with it, without how much.
     fn what(&self) -> String {
-        let pieces = self.pieces();
         match self.harm {
-            Harm::Through => format!("the body comes through {pieces}"),
-            Harm::Lifted => format!("{pieces} stands off the body"),
-            Harm::Apart if self.within_itself() => format!("parts of {pieces} come apart"),
-            Harm::Apart => format!("{pieces} come apart"),
-            Harm::Crushed => format!("{pieces} is crushed"),
+            Harm::Through => "the body comes through it".into(),
+            Harm::Lifted => "it stands off the body".into(),
+            Harm::Apart if self.within_itself() => "its parts come apart".into(),
+            Harm::Apart => {
+                let other = self.other.as_ref().map(|(piece, at)| Self::name((piece, at))).unwrap_or_default();
+                format!("it comes apart from {other}")
+            }
+            Harm::Crushed => "it is crushed".into(),
         }
     }
 
@@ -278,23 +285,37 @@ pub(crate) fn check(clip: &Clip, rig: &Rig, frames: &[Frame], checks: &mut Vec<C
             layers.damage(&posed, &Vec::new(), &bone, &alone, &swings)
         })
         .collect();
-    // One line for each thing that goes wrong, with how bad it is in every frame.
-    let mut all: BTreeMap<String, (Harm, Vec<f64>)> = BTreeMap::new();
+    // One line for each piece: all that goes wrong with it, and in every frame the worst of that, as
+    // a share of what is allowed.
+    let mut all: BTreeMap<String, (Vec<String>, Vec<f64>)> = BTreeMap::new();
     for (frame, damage) in seen.iter().enumerate() {
         for d in damage {
             let value = match d.harm {
                 Harm::Crushed => 1.0 - f64::from(d.worst) / 100.0,
                 _ => f64::from(d.worst) / 100.0 * rig.height,
             };
-            let line = all.entry(d.what()).or_insert_with(|| (d.harm, vec![0.0; frames.len()]));
-            line.1[frame] = line.1[frame].max(value);
+            let share = value / limit(d.harm, clip, rig).max(1e-9);
+            let line = all.entry(d.subject()).or_insert_with(|| (Vec::new(), vec![0.0; frames.len()]));
+            line.1[frame] = line.1[frame].max(share);
+            let what = d.what();
+            if !line.0.contains(&what) {
+                line.0.push(what);
+            }
         }
     }
     if all.is_empty() {
-        all.insert("the pieces over the body stay in place".into(), (Harm::Through, vec![0.0; frames.len()]));
+        checks.push(Check {
+            kind: Kind::Pieces,
+            what: "the pieces over the body stay in place".into(),
+            frames: 0..=0,
+            value: 0.0,
+            limit: 1.0,
+        });
     }
-    for (what, (harm, values)) in all {
-        worst(Kind::Pieces, &values, limit(harm, clip, rig), what, checks);
+    for (piece, (harms, values)) in all {
+        let peak = (0..values.len()).max_by(|a, b| values[*a].total_cmp(&values[*b])).unwrap_or(0);
+        let what = format!("{piece}: {} (worst at frame {peak})", harms.join(", "));
+        worst(Kind::Pieces, &values, 1.0, what, checks);
     }
 }
 
@@ -450,7 +471,10 @@ impl Layers {
         }
         let mut layers = Self { pieces, triangles, points, first, seams: Vec::new(), height };
         layers.lay();
-        layers.sew();
+        // Borders matter only where something lies over something.
+        if layers.any() {
+            layers.sew();
+        }
         layers
     }
 
@@ -483,13 +507,26 @@ impl Layers {
         for (i, piece) in self.pieces.iter().enumerate() {
             piece.triangles.iter().for_each(|t| of_triangle[*t] = i);
         }
-        let all = self.pieces.iter().flat_map(|p| p.triangles.iter().copied());
+        // What may lie on something: all but the largest and the solid things. Only the triangles
+        // that are within reach of one of them are looked through, for a model may have very many.
+        let may: Vec<usize> = (1..self.pieces.len()).filter(|i| !self.thick_solid(&self.pieces[*i])).collect();
+        let bounds = |of: &[usize]| {
+            let all = of.iter().map(|p| points[*p]);
+            all.fold((Vec3::MAX, Vec3::MIN), |(l, h), p| (l.min(p), h.max(p)))
+        };
+        let around: Vec<(Vec3, Vec3)> = may
+            .iter()
+            .map(|i| bounds(&self.pieces[*i].points))
+            .map(|(l, h)| (l - Vec3::splat(near * 2.0), h + Vec3::splat(near * 2.0)))
+            .collect();
+        let within = |t: &usize| {
+            let (low, high) = bounds(&triangles[*t]);
+            around.iter().any(|(l, h)| high.cmpge(*l).all() && low.cmple(*h).all())
+        };
+        let all = self.pieces.iter().flat_map(|p| p.triangles.iter().copied()).filter(within);
         let grid = Grid::new(cell, points, triangles, all);
         let mut shell = vec![false; self.pieces.len()];
-        for i in 1..self.pieces.len() {
-            if self.thick_solid(&self.pieces[i]) {
-                continue;
-            }
+        for i in may {
             let facing =
                 |p: usize, t: usize| across[p].dot(triangles[t].iter().map(|c| across[*c]).sum::<Vec3>() / 3.0);
             let larger = |t: usize| {
@@ -505,6 +542,16 @@ impl Layers {
                     };
                     self.pieces[i].points.par_iter().filter_map(under).collect()
                 };
+            // A few points tell that most pieces lie on nothing.
+            let step = self.pieces[i].points.len().div_ceil(200);
+            let some: Vec<usize> = self.pieces[i].points.iter().step_by(step.max(1)).copied().collect();
+            let found = |p: &&usize| {
+                let scored = |t: usize, far: f32| larger(t).then_some(far);
+                grid.find(points[**p], near, points, triangles, scored).is_some()
+            };
+            if (some.par_iter().filter(found).count() as f32) < some.len() as f32 * (OVER - 0.2) {
+                continue;
+            }
             let plain = search(near, &|_, _, far| far);
             let lying = plain.iter().filter(|u| u.3 <= near).count();
             if (lying as f32) < self.pieces[i].points.len() as f32 * OVER {
@@ -663,16 +710,25 @@ impl Layers {
         self.height * NEAR
     }
 
-    /// What has gone wrong in a pose. `bone` names the bone of a point, `skip` tells which points
-    /// are meant to move by themselves, and `cut` which triangles are left out.
-    pub fn damage(
+    /// What is wrong with each shell, which are counted as `shells` gives them: the shell, the harm,
+    /// in how many places and how bad it is, as `Damage` says it.
+    pub fn by_shell(&self, posed: &[Vec3], cut: &Cut, skip: &dyn Fn(usize) -> bool) -> Vec<(usize, Harm, usize, f32)> {
+        let shells: Vec<usize> = (0..self.pieces.len()).filter(|i| self.pieces[*i].shell()).collect();
+        // Here a piece on one bone is looked at as well: it may be on the wrong one.
+        let found = self.harms(posed, cut, &|_| None, skip).into_iter();
+        found
+            .filter_map(|(i, harm, _, places, worst)| Some((shells.binary_search(&i).ok()?, harm, places, worst)))
+            .collect()
+    }
+
+    /// Each harm with the piece it is of, and the piece that one came apart from.
+    fn harms(
         &self,
         posed: &[Vec3],
         cut: &Cut,
-        bone: &dyn Fn(usize) -> String,
         alone: &dyn Fn(usize) -> Option<usize>,
         skip: &dyn Fn(usize) -> bool,
-    ) -> Vec<Damage> {
+    ) -> Vec<(usize, Harm, Option<usize>, usize, f32)> {
         let posed: Vec<Vec3> = (0..self.first.len()).map(|i| posed[self.first[i]]).collect();
         let left_out: Vec<bool> =
             if cut.is_empty() { vec![false; self.triangles.len()] } else { cut.iter().flatten().copied().collect() };
@@ -680,13 +736,6 @@ impl Layers {
         for (t, _) in left_out.iter().enumerate().filter(|(_, out)| **out) {
             self.triangles[t].iter().for_each(|p| torn_off[*p] = true);
         }
-        let name = |i: usize| {
-            let piece = &self.pieces[i];
-            let mut bones: BTreeMap<String, usize> = BTreeMap::new();
-            piece.points.iter().for_each(|p| *bones.entry(bone(*p)).or_default() += 1);
-            let most = bones.into_iter().max_by_key(|b| b.1).map(|b| b.0).unwrap_or_default();
-            (piece.name.clone(), most)
-        };
         // What one bone moves as a whole is a hard thing, such as a shield or a badge, and no cloth.
         let stiff: Vec<bool> = self
             .pieces
@@ -700,8 +749,7 @@ impl Layers {
         let percent = |v: f32| v / self.height * 100.0;
         let mut out = Vec::new();
         let mut note = |harm, piece: usize, other: Option<usize>, places: usize, worst: f32| {
-            let (piece, at) = name(piece);
-            out.push(Damage { harm, piece, at, other: other.map(name), places, worst });
+            out.push((piece, harm, other, places, worst));
         };
         for (i, piece) in self.pieces.iter().enumerate().filter(|(i, _)| soft(*i)) {
             let (mut through, mut lifted) = ((0, 0f32), (0, 0f32));
@@ -757,8 +805,32 @@ impl Layers {
                 note(Harm::Crushed, i, None, piece.points.len(), left * 100.0);
             }
         }
+        out
+    }
+
+    /// What has gone wrong in a pose. `bone` names the bone of a point, `skip` tells which points
+    /// are meant to move by themselves, and `cut` which triangles are left out.
+    pub fn damage(
+        &self,
+        posed: &[Vec3],
+        cut: &Cut,
+        bone: &dyn Fn(usize) -> String,
+        alone: &dyn Fn(usize) -> Option<usize>,
+        skip: &dyn Fn(usize) -> bool,
+    ) -> Vec<Damage> {
+        let name = |i: usize| {
+            let piece = &self.pieces[i];
+            let mut bones: BTreeMap<String, usize> = BTreeMap::new();
+            piece.points.iter().for_each(|p| *bones.entry(bone(*p)).or_default() += 1);
+            let most = bones.into_iter().max_by_key(|b| b.1).map(|b| b.0).unwrap_or_default();
+            (piece.name.clone(), most)
+        };
+        let out = self.harms(posed, cut, alone, skip).into_iter().map(|(piece, harm, other, places, worst)| {
+            let (piece, at) = name(piece);
+            Damage { harm, piece, at, other: other.map(name), places, worst }
+        });
         // Pieces of one name, such as the straps of a net, are spoken of once.
-        let mut out: Vec<Damage> = out.into_iter().fold(Vec::new(), |mut all: Vec<Damage>, one| {
+        let mut out: Vec<Damage> = out.fold(Vec::new(), |mut all: Vec<Damage>, one| {
             let same =
                 |d: &&mut Damage| (d.harm, &d.piece, &d.at, &d.other) == (one.harm, &one.piece, &one.at, &one.other);
             match all.iter_mut().find(same) {

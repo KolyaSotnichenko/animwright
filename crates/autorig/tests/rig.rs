@@ -1466,8 +1466,8 @@ fn dressed_cartoon(off: f64) -> (tempfile::TempDir, AutoRig) {
 
 #[test]
 fn clothes_that_lie_over_the_body_move_with_it() {
-    // Far enough off the body for a sleeve and the side of the shirt to be joined up in the voxels.
-    for off in [2.8, 3.0] {
+    // Close, far enough for a sleeve and the side of the shirt to be joined up in the voxels, and loose.
+    for off in [1.0, 2.8, 3.0] {
         let (_folder, rig) = dressed_cartoon(off);
         let bound = rig.bind(&|_| ()).unwrap();
         for pose in bound.poses.iter().filter(|p| p.name != "fists") {
@@ -1499,7 +1499,12 @@ fn a_clip_is_checked_for_what_lies_over_the_body() {
         vertex.weights.push((Bone::Hips, 0.5));
     }
     let wrong = lines(&new);
-    let through = wrong.iter().find(|c| !c.passed() && c.what.starts_with("the body comes through Shirt at "));
-    let through = through.unwrap_or_else(|| panic!("{wrong:?}"));
-    assert!(through.frames.contains(&10), "{through:?}");
+    let shirt: Vec<_> = wrong.iter().filter(|c| !c.passed() && c.what.starts_with("Shirt at ")).collect();
+    // One line for the piece, however many things are wrong with it and in however many frames.
+    let [shirt] = shirt.as_slice() else { panic!("{wrong:?}") };
+    assert!(shirt.what.contains("the body comes through it") && shirt.frames.contains(&10), "{shirt:?}");
+    // It is told and does not fail the clip, because nobody can repair skin from a clip.
+    let report = check(&clip, &new, &solve(&clip, &new));
+    assert!(report.warnings().any(|c| c.what == shirt.what));
+    assert!(report.issues().all(|c| c.kind != core::check::Kind::Pieces), "{:?}", report.issues().collect::<Vec<_>>());
 }

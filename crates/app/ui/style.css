@@ -274,6 +274,7 @@ header nav [aria-current=true] { background: var(--on); }
 .o, .f { background: var(--field); }
 .tiles button, #tests .yes { background: none; border: 1px solid var(--line); }
 .tiles .warn, #tests .no { background: var(--hot-dim); border-color: transparent; color: var(--hot); }
+.tiles .tell, #tests .tell { background: none; border: 1px dashed var(--hot); color: var(--hot); }
 .card { background: none; border: 1px solid var(--line); }
 #bar > div, #note, #toast, #tip, #dialog section { border: 1px solid var(--edge); }
 #first .starting .logo { padding: 0; text-align: center; }

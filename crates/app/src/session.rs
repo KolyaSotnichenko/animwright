@@ -585,7 +585,9 @@ fn checks(clip: &Clip, report: &Report) -> Vec<Value> {
             let hit = kind == Kind::Hit;
             Some(json!({
                 "kind": kind.name(),
-                "passed": worst.passed(),
+                // A warning fails nothing, so it counts as passed and is marked.
+                "passed": worst.passed() || !worst.counts(),
+                "warning": !worst.passed() && !worst.counts(),
                 "value": if hit { report.fastest?.0 as f64 } else { worst.value },
                 "limit": if hit { clip.require.hit_frame? as f64 } else { worst.limit },
                 "from": worst.frames.start(),

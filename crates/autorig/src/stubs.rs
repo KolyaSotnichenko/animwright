@@ -25,6 +25,8 @@ pub struct Stub {
     /// How far it stands out, and how wide it is.
     pub long: f32,
     pub width: f32,
+    /// Whether it stands out far enough for its width to be a finger.
+    pub stands: bool,
 }
 
 /// An island of cubes, the farthest from the wrist first.
@@ -114,25 +116,30 @@ pub fn stubs(volume: &Volume, wrist: Vec3, ahead: Vec3, reach: f32) -> Vec<Stub>
             continue;
         };
         let big = |k: &&usize| islands[**k].palm || stands_out(&islands[**k], level);
-        if near.iter().filter(big).count() >= 2 {
-            for &k in &near {
-                let island = &islands[k];
-                if !island.palm && stands_out(island, level) {
-                    let middle = island.top - (island.top - level) / 2;
-                    let mean = |from: u32, to: u32| {
-                        let some = island.cubes.iter().filter(|c| far[**c] >= from && far[**c] <= to);
-                        let (sum, count) = some.fold((Vec3::ZERO, 0), |(s, n), c| (s + at(*c), n + 1));
-                        (count > 0).then(|| sum / count as f32)
-                    };
-                    let tip = mean(island.top.saturating_sub(2 * STEPS[0]), island.top);
-                    let web = mean(level, level + 3 * STEPS[0]);
-                    let half = mean(middle.saturating_sub(2 * STEPS[0]), middle + 2 * STEPS[0]);
-                    if let (Some(tip), Some(middle), Some(web)) = (tip, half, web) {
-                        let long = cells(island.top - level) * volume.cell;
-                        out.push(Stub { tip, middle, web, long, width: width(island, level) * volume.cell });
-                    }
-                }
+        let meet = near.iter().filter(big).count() >= 2;
+        for (order, &k) in near.iter().enumerate() {
+            let island = &islands[k];
+            let stands = stands_out(island, level);
+            // What stands out ends where it meets another one. A bump ends wherever it is taken in.
+            let ends = !island.palm && if stands { meet } else { order > 0 };
+            if !ends || cells(island.top - level) < 3.0 {
+                continue;
             }
+            let middle = island.top - (island.top - level) / 2;
+            let mean = |from: u32, to: u32| {
+                let some = island.cubes.iter().filter(|c| far[**c] >= from && far[**c] <= to);
+                let (sum, count) = some.fold((Vec3::ZERO, 0), |(s, n), c| (s + at(*c), n + 1));
+                (count > 0).then(|| sum / count as f32)
+            };
+            let tip = mean(island.top.saturating_sub(2 * STEPS[0]), island.top);
+            let web = mean(level, level + 3 * STEPS[0]);
+            let half = mean(middle.saturating_sub(2 * STEPS[0]), middle + 2 * STEPS[0]);
+            if let (Some(tip), Some(middle), Some(web)) = (tip, half, web) {
+                let long = cells(island.top - level) * volume.cell;
+                out.push(Stub { tip, middle, web, long, width: width(island, level) * volume.cell, stands });
+            }
+        }
+        if meet {
             islands[keep].palm = true;
         }
         for &k in &near[1..] {

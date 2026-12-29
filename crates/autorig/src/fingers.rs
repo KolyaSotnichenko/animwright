@@ -23,9 +23,22 @@ const BENDS: [f32; 2] = [0.45, 0.74];
 const THUMB_BENDS: [f32; 2] = [0.4, 0.72];
 /// The part of a finger that lies in the palm, in shares of the part that sticks out.
 const HIDDEN: f32 = 0.3;
+/// A finger whose way turns more than this many degrees near its root is taken to go on straight.
+const TURNS: f32 = 20.0;
 /// The shortest finger and the usual one, in shares of the longest.
 const SHORTEST: f32 = 0.6;
 const USUAL: f32 = 0.85;
+/// A knuckle is this share of the way from the wrist to the tip of its finger at most, and this share
+/// of the way of the farthest knuckle at least. Fingers that are stubby or grown together stand free
+/// only near their tips, which would put their knuckles there.
+const KNUCKLES: [f32; 2] = [0.55, 0.85];
+/// And no knuckle is nearer to the wrist than this share of the way to its own tip.
+const DEEPEST: f32 = 0.42;
+/// A thumb leaves the palm before this share of the way of the other knuckles, or points this many
+/// degrees away from them.
+const THUMB_APART: (f32, f32) = (0.78, 30.0);
+/// What is thinner than this share of the usual finger of the hand is no finger.
+const THIN: f32 = 0.7;
 /// What leaves the palm before this share of the way to the farthest knuckle is no finger.
 const HEEL: f32 = 0.4;
 /// A finger ends where what is around it is this many times wider.
@@ -111,6 +124,8 @@ pub struct Hands {
     pub given: [bool; 2],
     /// The hands without any finger.
     pub whole: Vec<Whole>,
+    /// What was seen of each hand, and why it was taken or not.
+    pub why: [Vec<String>; 2],
 }
 
 /// Those that the file marks, and the others as they are found in the model. `loose` tells which
@@ -145,21 +160,22 @@ pub fn all(file: &RigFile, model: &Model, marks: &[Mark], loose: &(dyn Fn(usize)
     let found = |side: usize| {
         let suffix = ["l", "r"][side];
         let ends = of(format!("lower_arm_{suffix}")).zip(of(format!("hand_{suffix}")));
-        let Some((elbow, wrist)) = ends.filter(|_| !stiff[side]) else { return (None, Vec::new()) };
+        let Some((elbow, wrist)) = ends.filter(|_| !stiff[side]) else { return (None, Vec::new(), Vec::new()) };
         let look = |wider: f32| {
             let hand = Hand::new(model, |name| file.rigid.contains_key(name), loose, elbow, wrist, wider);
-            let fingers = hand.as_ref().map(Hand::fingers).unwrap_or_default();
-            (hand, fingers)
+            let (fingers, seen) = hand.as_ref().map(Hand::fingers).unwrap_or_default();
+            let why = hand.as_ref().map(|h| h.explain(model.height, &seen, &fingers)).unwrap_or_default();
+            (hand, fingers, why)
         };
-        let (hand, fingers) = look(1.0);
+        let (hand, fingers, why) = look(1.0);
         // A large hand on a short arm may end beyond where it was looked at, with its tips cut off.
         let cut_off = |h: &Hand| fingers.iter().any(|f| f.at[3].distance(h.wrist) > h.reach * NEAR_EDGE);
-        if hand.as_ref().is_some_and(cut_off) { look(WIDE_HAND) } else { (hand, fingers) }
+        if hand.as_ref().is_some_and(cut_off) { look(WIDE_HAND) } else { (hand, fingers, why) }
     };
     let (left, right) = rayon::join(|| found(0), || found(1));
     let mut out = [left.1.clone(), right.1.clone()];
     // Most bodies are alike on both sides, so the better seen hand helps the other one.
-    for (side, (hand, own), other) in [(0, &left, &right.1), (1, &right, &left.1)] {
+    for (side, (hand, own, _), other) in [(0, &left, &right.1), (1, &right, &left.1)] {
         let mirrored: Vec<Finger> = other.iter().map(Finger::mirrored).collect();
         let fits = |hand: &Hand| mirrored.iter().flat_map(|f| &f.at[1..]).all(|p| hand.volume.is_solid(*p));
         if other.len() > own.len() && hand.as_ref().is_some_and(fits) {
@@ -189,7 +205,7 @@ pub fn all(file: &RigFile, model: &Model, marks: &[Mark], loose: &(dyn Fn(usize)
             Whole { side: name, why }
         })
         .collect();
-    Ok(Hands { fingers: out, hands, given: by_hand, whole })
+    Ok(Hands { fingers: out, hands, given: by_hand, whole, why: [left.2, right.2] })
 }
 
 /// Adds the bones of the fingers. They come last, and `share` gives them their skin.
@@ -406,31 +422,49 @@ impl Hand {
         out
     }
 
-    fn fingers(&self) -> Vec<Finger> {
+    fn fingers(&self) -> (Vec<Finger>, Vec<Seen>) {
         let solid = self.volume.core.iter().zip(&self.volume.solid).map(|(core, solid)| *core && *solid).collect();
         let lean = Self { volume: Volume { solid, core: Vec::new(), ..self.volume }, ..*self };
-        let (lean, full) = rayon::join(|| lean.find(self), || self.find(self));
-        let reach = |all: &[Finger]| all.iter().map(|f| (f.at[3] - f.at[0]).dot(self.ahead)).sum::<f32>();
+        let (lean_limbs, full_limbs) = rayon::join(|| lean.find(self), || self.find(self));
+        let reach = |all: &[Stick]| all.iter().map(|s| (s.way[0].0 - s.web()).dot(self.ahead)).sum::<f32>();
         // As many fingers as there are, and among equals those that point away from the arm.
-        let limbs = if (lean.len(), reach(&lean)) > (full.len(), reach(&full)) { lean } else { full };
-        let lean = self.volume.core.iter().zip(&self.volume.solid).map(|(core, solid)| *core && *solid).collect();
-        let lean = Self { volume: Volume { solid: lean, core: Vec::new(), ..self.volume }, ..*self };
-        let (lean, full) = rayon::join(|| lean.find_stubby(self), || self.find_stubby(self));
-        let (stubby, width) = if lean.0.len() > full.0.len() { lean } else { full };
+        let count = |f: &Found| f.taken.len().min(5);
+        let lean_better =
+            (count(&lean_limbs), reach(&lean_limbs.taken)) > (count(&full_limbs), reach(&full_limbs.taken));
+        let limbs = if lean_better { lean_limbs } else { full_limbs };
+        let mut spare = limbs.spare.clone();
+        let mut seen = limbs.seen;
+        let named = self.name(limbs.taken.clone(), &spare);
+        let twice = |width: f32| {
+            let tips: Vec<Vec3> = named.iter().map(|f| f.at[3]).collect();
+            tips.iter().enumerate().any(|(i, a)| tips[..i].iter().any(|b| a.distance(*b) < width))
+        };
+        let thick = limbs.taken.iter().map(|s| s.thick).fold(0.0, f32::max);
+        // Five fingers that are apart need no second look, which takes long.
+        if named.len() == 5 && !twice(thick * 2.0) {
+            return (named, seen);
+        }
+        let (lean_stubs, full_stubs) = rayon::join(|| lean.find_stubby(self), || self.find_stubby(self));
+        let (stubby, width) = if lean_stubs.0.taken.len() > full_stubs.0.taken.len() { lean_stubs } else { full_stubs };
+        spare.extend(stubby.spare);
+        seen.extend(stubby.seen);
         // Fingers that are too short to be limbs are missed, or one is taken for several. So a hand that
         // is stubby is better seen as such, unless that would lose fingers that are really apart.
-        let twice = |(i, a): (usize, &Finger)| limbs[..i].iter().any(|b| a.at[3].distance(b.at[3]) < width);
-        if !stubby.is_empty() && (stubby.len() >= limbs.len() || limbs.iter().enumerate().any(twice)) {
-            stubby
+        let as_stubs = !stubby.taken.is_empty() && (stubby.taken.len() >= named.len() || twice(width));
+        let fingers = if as_stubs {
+            self.name(stubby.taken, &spare)
+        } else if named.len() < 5 {
+            self.name(limbs.taken, &spare)
         } else {
-            limbs
-        }
+            named
+        };
+        (fingers, seen)
     }
 
     /// The fingers of a hand whose fingers are all short and thick, and how wide they are. None for
     /// any other hand. A thumb and one other thing are a mitten, which is found as a limb.
-    fn find_stubby(&self, whole: &Self) -> (Vec<Finger>, f32) {
-        let mut found: Vec<Stub> = stubs(&self.volume, self.wrist, self.ahead, self.reach);
+    fn find_stubby(&self, whole: &Self) -> (Found, f32) {
+        let stubs: Vec<Stub> = stubs(&self.volume, self.wrist, self.ahead, self.reach);
         let stick = |s: &Stub| {
             let half = s.tip.distance(s.middle);
             let long = half + s.middle.distance(s.web);
@@ -438,9 +472,24 @@ impl Hand {
                 vec![(s.tip, 0.0), (s.middle, half), (s.web, long), (self.wrist, long + s.web.distance(self.wrist))];
             Stick { way, long, thick: s.width / 2.0 }
         };
-        found.retain(|s| whole.has(&stick(s)));
+        let mut out = Found::default();
+        let mut found = Vec::new();
+        for s in stubs {
+            let stick = stick(&s);
+            if !whole.has(&stick) {
+                out.note("stub", stick, "air between it and the wrist");
+            } else if !s.stands {
+                out.note("stub", stick.clone(), "sticks out less than 0.8 of its width");
+                out.spare.push(stick);
+            } else {
+                found.push(s);
+            }
+        }
         let farthest = found.iter().map(|s| s.web.distance(self.wrist)).fold(0.0, f32::max);
-        found.retain(|s| s.web.distance(self.wrist) > farthest * HEEL);
+        for s in found.extract_if(.., |s| s.web.distance(self.wrist) <= farthest * HEEL) {
+            out.note("stub", stick(&s), "leaves at the heel of the hand");
+            out.spare.push(stick(&s));
+        }
         let usual = |of: fn(&Stub) -> f32| {
             let mut all: Vec<f32> = found.iter().map(of).collect();
             all.sort_by(f32::total_cmp);
@@ -448,23 +497,52 @@ impl Hand {
         };
         let (width, ratio) = (usual(|s| s.width), usual(|s| s.long / s.width));
         let alike = |s: &Stub| s.width < width * ALIKE && s.width * ALIKE > width && s.long < s.width * STUBBY[1];
-        if !(3..=5).contains(&found.len()) || ratio > STUBBY[0] || !found.iter().all(alike) {
-            return (Vec::new(), 0.0);
+        let few = !(3..=5).contains(&found.len());
+        let long = ratio > STUBBY[0];
+        let odd = !found.iter().all(alike);
+        let why = match (few, long, odd) {
+            (true, ..) => "not 3 to 5 stubs",
+            (_, true, _) => "the usual one is over 2.4 widths long, not stubby",
+            (.., true) => "they are not alike in width or length",
+            _ => "",
+        };
+        for s in &found {
+            out.note("stub", stick(s), if why.is_empty() { "taken" } else { why });
         }
-        (self.name(found.iter().map(stick).collect()), width)
+        if why.is_empty() {
+            out.taken = found.iter().map(stick).collect();
+        } else {
+            out.spare.extend(found.iter().map(stick));
+        }
+        (out, width)
     }
 
     /// `whole` is the same hand with its skin.
-    fn find(&self, whole: &Self) -> Vec<Finger> {
+    fn find(&self, whole: &Self) -> Found {
         let depth = limbs::depth(&self.volume);
         let limbs = limbs::limbs(&self.volume, &depth);
-        let mut found: Vec<Stick> =
-            (0..limbs.len()).filter_map(|i| self.stick(&limbs, i)).filter(|s| whole.has(s)).collect();
+        let mut out = Found::default();
+        for (stick, fault) in (0..limbs.len()).map(|i| self.stick(&limbs, i)) {
+            if !whole.has(&stick) {
+                out.note("limb", stick, "air between it and the wrist");
+            } else if let Some(fault) = fault {
+                out.note("limb", stick.clone(), fault);
+                out.spare.push(stick);
+            } else {
+                out.taken.push(stick);
+            }
+        }
         // Even a thumb leaves the palm well beyond the heel of the hand.
         let far = |s: &Stick| s.web().distance(self.wrist);
-        let farthest = found.iter().map(far).fold(0.0, f32::max);
-        found.retain(|s| far(s) > farthest * HEEL);
-        self.name(found)
+        let farthest = out.taken.iter().map(far).fold(0.0, f32::max);
+        for stick in out.taken.extract_if(.., |s| far(s) <= farthest * HEEL).collect::<Vec<_>>() {
+            out.note("limb", stick.clone(), "leaves at the heel of the hand");
+            out.spare.push(stick);
+        }
+        for stick in out.taken.clone() {
+            out.note("limb", stick, "taken");
+        }
+        out
     }
 
     /// Whether a stick grows out of the palm. Only flesh lies between a knuckle and the wrist, but air
@@ -478,7 +556,7 @@ impl Hand {
     }
 
     /// The part of a limb that is as thin as its tip.
-    fn stick(&self, limbs: &[Limb], limb: usize) -> Option<Stick> {
+    fn stick(&self, limbs: &[Limb], limb: usize) -> (Stick, Option<&'static str>) {
         let way = limbs::inwards(limbs, limb);
         let mut arc = vec![0.0];
         way.windows(2).for_each(|w| arc.push(arc[arc.len() - 1] + w[0].0.distance(w[1].0)));
@@ -509,11 +587,17 @@ impl Hand {
         let thick = thick[thick.len() / 2];
         let long = arc[web];
         let out = (way[0].0 - way[web].0).dot(self.ahead);
-        if (way[0].0 - self.wrist).dot(self.ahead) < 0.0 || out < long * 0.15 || long < thick * 2.5 {
-            return None;
-        }
+        let fault = if (way[0].0 - self.wrist).dot(self.ahead) < 0.0 {
+            Some("its tip is behind the wrist")
+        } else if out < long * 0.15 {
+            Some("points across the arm or back")
+        } else if long < thick * 2.5 {
+            Some("too short for its width")
+        } else {
+            None
+        };
         let way = way.into_iter().map(|w| w.0).zip(arc).collect();
-        Some(Stick { way, long, thick })
+        (Stick { way, long, thick }, fault)
     }
 
     /// How much is solid around a place, in the plane across a direction.
@@ -540,33 +624,159 @@ impl Hand {
         count as f32
     }
 
-    fn name(&self, mut found: Vec<Stick>) -> Vec<Finger> {
+    /// Which finger each stick is. `spare` were not taken, and one of them may still be the thumb.
+    fn name(&self, mut found: Vec<Stick>, spare: &[Stick]) -> Vec<Finger> {
         found.sort_by(|a, b| b.long.total_cmp(&a.long));
+        // A corner of the palm is much thinner than the fingers beside it.
+        let mut thick: Vec<f32> = found.iter().take(4).map(|s| s.thick).collect();
+        thick.sort_by(f32::total_cmp);
+        let usual = thick.get(thick.len() / 2).copied().unwrap_or(0.0);
+        found.retain(|s| s.thick >= usual * THIN);
         found.truncate(5);
-        let along = |p: Vec3| (p - self.wrist).dot(self.ahead);
-        let Some(thumb) = (0..found.len()).min_by(|a, b| along(found[*a].web()).total_cmp(&along(found[*b].web())))
-        else {
-            return Vec::new();
-        };
         // One stick alone could be anything.
         if found.len() < 2 {
             return Vec::new();
         }
-        let thumb = found.remove(thumb);
-        if let [mitten] = found.as_slice() {
+        let along = |s: &Stick| (s.web() - self.wrist).dot(self.ahead);
+        let nearest = (0..found.len()).min_by(|a, b| along(&found[*a]).total_cmp(&along(&found[*b]))).unwrap_or(0);
+        let thumb = found.remove(nearest);
+        let mean = |all: &[Stick], of: &dyn Fn(&Stick) -> Vec3| all.iter().map(of).sum::<Vec3>() / all.len() as f32;
+        let way = |s: &Stick| (s.way[0].0 - s.web()).normalize_or(self.ahead);
+        let aside = way(&thumb).angle_between(mean(&found, &way).normalize_or(self.ahead)).to_degrees();
+        let mut usual: Vec<f32> = found.iter().map(along).collect();
+        usual.sort_by(f32::total_cmp);
+        // Of two one is the thumb of a mitten. Of five it may stand in the row, at the front of it. Else
+        // it has to look like a thumb.
+        let front = if self.ahead.z.abs() < 0.9 { Vec3::Z } else { Vec3::Y };
+        let side = (front - self.ahead * front.dot(self.ahead)).normalize_or_zero();
+        // What leaves early at the back of the hand is the little finger, seen too deep.
+        let behind = (thumb.way[0].0 - mean(&found, &|s| s.way[0].0)).dot(side) < 0.0;
+        let looks = along(&thumb) < usual[usual.len() / 2] * THUMB_APART.0 || aside > THUMB_APART.1;
+        let is_thumb = found.len() == 1 || aside > THUMB_APART.1 * 1.5 || !behind && (looks || found.len() == 4);
+        let thumb = if is_thumb {
+            Some(thumb)
+        } else {
+            found.push(thumb);
+            // Four fingers stand in a row, so a fifth one in it is something else.
+            if found.len() == 5 {
+                found.sort_by(|a, b| b.long.total_cmp(&a.long));
+                found.truncate(4);
+            }
+            self.spare_thumb(&found, spare)
+        };
+        if let (Some(thumb), [mitten]) = (&thumb, found.as_slice()) {
             return vec![thumb.finger(0), mitten.finger(MITTEN)];
         }
-        let mean = found.iter().map(|f| f.web()).sum::<Vec3>() / found.len() as f32;
-        let ahead = (mean - self.wrist).normalize_or(self.ahead);
-        // From the thumb to the little finger.
-        let across =
-            found.iter().max_by(|a, b| a.web().distance(thumb.web()).total_cmp(&b.web().distance(thumb.web())));
-        let across = across.map_or(Vec3::Y, |far| far.web() - thumb.web());
+        let ahead = (mean(&found, &Stick::web) - self.wrist).normalize_or(self.ahead);
+        // From the thumb to the little finger. Without a thumb, it is on the side that the body's front
+        // is, as on an arm that hangs or is held out with the palm down.
+        let across = match &thumb {
+            Some(thumb) => {
+                let from = |s: &Stick| s.web().distance(thumb.web());
+                let far = found.iter().max_by(|a, b| from(a).total_cmp(&from(b)));
+                far.map_or(Vec3::Y, |far| far.web() - thumb.web())
+            }
+            None => {
+                let front = if ahead.z.abs() < 0.9 { Vec3::Z } else { Vec3::Y };
+                -front
+            }
+        };
         let across = (across - ahead * across.dot(ahead)).normalize_or_zero();
         found.sort_by(|a, b| a.web().dot(across).total_cmp(&b.web().dot(across)));
         self.lengthen(&mut found);
-        let mut out = vec![thumb.finger(0)];
-        out.extend(found.iter().enumerate().map(|(i, f)| f.finger(i + 1)));
+        let mut out: Vec<Finger> = found.iter().enumerate().map(|(i, f)| f.finger(i + 1)).collect();
+        self.place_knuckles(&mut out);
+        out.splice(0..0, thumb.map(|t| t.finger(0)));
+        out
+    }
+
+    /// What sticks out of the palm before the other fingers, towards the front, though it was not sure
+    /// enough to be taken on its own.
+    fn spare_thumb(&self, row: &[Stick], spare: &[Stick]) -> Option<Stick> {
+        let along = |p: Vec3| (p - self.wrist).dot(self.ahead);
+        let middle = row.iter().map(|s| s.web()).sum::<Vec3>() / row.len() as f32;
+        let front = if self.ahead.z.abs() < 0.9 { Vec3::Z } else { Vec3::Y };
+        let side = (front - self.ahead * front.dot(self.ahead)).normalize_or_zero();
+        let apart = |s: &Stick| {
+            row.iter().all(|r| {
+                let near = r.way.iter().take_while(|w| w.1 <= r.long).map(|w| w.0.distance(s.way[0].0));
+                near.fold(f32::INFINITY, f32::min) > r.thick * 1.5
+            })
+        };
+        let fits = |s: &&Stick| {
+            along(s.web()) < along(middle) * THUMB_APART.0
+                && along(s.way[0].0) > along(middle) * 0.3
+                && (s.way[0].0 - middle).dot(side) > 0.0
+                && s.long >= s.thick * 0.7
+                && apart(s)
+        };
+        spare.iter().filter(fits).max_by(|a, b| a.long.total_cmp(&b.long)).cloned()
+    }
+
+    /// Moves knuckles that are too far out, or too deep, along their fingers.
+    fn place_knuckles(&self, row: &mut [Finger]) {
+        let along = |p: Vec3| (p - self.wrist).dot(self.ahead);
+        let farthest = row.iter().map(|f| along(f.at[0]).min(along(f.at[3]) * KNUCKLES[0])).fold(0.0, f32::max);
+        for finger in row {
+            let [knuckle, first, _, tip] = finger.at;
+            let (from, to) = (along(knuckle), along(tip));
+            let wanted = from.max(farthest * KNUCKLES[1]).max(to * DEEPEST).min(to * KNUCKLES[0]);
+            if (wanted - from).abs() < self.volume.cell || to - from < self.volume.cell {
+                continue;
+            }
+            let knuckle = if wanted > from {
+                knuckle.lerp(tip, (wanted - from) / (to - from))
+            } else {
+                knuckle + (knuckle - first).normalize_or(-self.ahead) * (from - wanted)
+            };
+            let line = Limb { parent: None, line: vec![knuckle, first, finger.at[2], tip], radius: vec![0.0; 4] };
+            finger.at = [knuckle, line.along(BENDS[0]), line.along(BENDS[1]), tip];
+        }
+    }
+
+    /// What was looked at and what became of it, in percent of the height, for someone who sees the
+    /// model when this cannot.
+    fn explain(&self, height: f32, seen: &[Seen], fingers: &[Finger]) -> Vec<String> {
+        let share = |v: f32| v / height * 100.0;
+        let size = self.volume.size.map(|s| share(s as f32 * self.volume.cell));
+        let [x, y, z] = size;
+        let mut out = vec![format!(
+            "cubes {:.2}% in a box {x:.0} x {y:.0} x {z:.0}%, looked {:.1}% from the wrist; fingers taken: {}",
+            share(self.volume.cell),
+            share(self.reach),
+            fingers.iter().map(|f| DIGITS[f.digit]).collect::<Vec<_>>().join(" "),
+        )];
+        let mut said = Vec::new();
+        for s in seen {
+            let stick = &s.stick;
+            let tip = stick.way[0].0;
+            let used = fingers.iter().any(|f| f.at[3] == tip);
+            let fate = match s.fate {
+                "taken" if !used => "left out, it is thinner or shorter than the others or stands where no finger does",
+                fate if used && fate != "taken" => "not sure on its own, taken as the thumb",
+                fate => fate,
+            };
+            let line = format!(
+                "{} long {:.1} wide {:.1}, {:.0} deg off the arm, leaves the palm {:.1} along it, tip {:.1} along and {:.1} to the front: {}",
+                s.finder,
+                share(stick.long),
+                share(stick.thick * 2.0),
+                (tip - stick.web()).angle_between(self.ahead).to_degrees(),
+                share((stick.web() - self.wrist).dot(self.ahead)),
+                share((tip - self.wrist).dot(self.ahead)),
+                share((tip - self.wrist).z),
+                fate,
+            );
+            // The two ways of filling a hand see most things alike.
+            if !said.contains(&line) {
+                said.push(line);
+            }
+        }
+        out.extend(said.into_iter().take(24));
+        out.push(format!(
+            "rules: a limb is taken if longer than 1.25 widths and more than 9 deg forward; stubs are taken if 3 to 5, alike within {ALIKE}x, at most {} widths long and usually {}; anything must leave the palm beyond {HEEL} of the farthest knuckle; thinner than {THIN} of the usual finger is none; a thumb leaves before {} of the others or {} deg aside, on the front side",
+            STUBBY[1], STUBBY[0], THUMB_APART.0, THUMB_APART.1,
+        ));
         out
     }
 
@@ -585,6 +795,28 @@ fn beside(volume: &Volume, p: Vec3) -> bool {
     let near = [-1.0, 0.0, 1.0];
     let solid = |x, y, z| volume.is_solid(p + Vec3::new(x, y, z) * volume.cell);
     near.iter().any(|x| near.iter().any(|y| near.iter().any(|z| solid(*x, *y, *z))))
+}
+
+/// Something seen on a hand, and what became of it.
+struct Seen {
+    finder: &'static str,
+    stick: Stick,
+    fate: &'static str,
+}
+
+/// What one way of looking found on a hand.
+#[derive(Default)]
+struct Found {
+    taken: Vec<Stick>,
+    /// Not sure enough, but one of them may be a thumb.
+    spare: Vec<Stick>,
+    seen: Vec<Seen>,
+}
+
+impl Found {
+    fn note(&mut self, finder: &'static str, stick: Stick, fate: &'static str) {
+        self.seen.push(Seen { finder, stick, fate });
+    }
 }
 
 /// What sticks out of a palm.
@@ -607,7 +839,13 @@ impl Stick {
     }
 
     fn finger(&self, digit: usize) -> Finger {
-        let (tip, middle, web) = (self.way[0].0, self.place(self.long * 0.5), self.web());
+        let (tip, middle, mut web) = (self.way[0].0, self.place(self.long * 0.5), self.web());
+        // Where fingers are grown together, the way inwards turns towards the middle of them all. The
+        // finger itself goes on straight.
+        let straight = (middle - tip).normalize_or_zero();
+        if (web - middle).angle_between(straight).to_degrees() > TURNS {
+            web = middle + straight * web.distance(middle);
+        }
         let knuckle = web + (web - middle).normalize_or_zero() * self.long * HIDDEN;
         let limb = Limb { parent: None, line: vec![knuckle, web, middle, tip], radius: vec![self.thick; 4] };
         let bends = if digit == 0 { THUMB_BENDS } else { BENDS };

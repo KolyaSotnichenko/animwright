@@ -690,7 +690,7 @@ const frames = (k) => t(k.to > k.from ? 'frames {from}–{to}' : 'frame {from}',
 
 function tile(check) {
   const [name, , picture] = CHECKS[check.kind];
-  return h('button', { type: 'button', cls: check.passed ? '' : 'warn', 'aria-label': `${name}: ${measured(check)}`, 'data-tip': t('Should be {wanted}. Worst place: {frames}.', { wanted: wanted(check), frames: frames(check) }), onclick: () => seek(check.from) },
+  return h('button', { type: 'button', cls: check.warning ? 'tell' : check.passed ? '' : 'warn', 'aria-label': `${name}: ${measured(check)}`, 'data-tip': check.warning ? t('A warning, the clip is not failed by it. Worst place: {frames}.', { frames: frames(check) }) : t('Should be {wanted}. Worst place: {frames}.', { wanted: wanted(check), frames: frames(check) }), onclick: () => seek(check.from) },
     icon(picture), h('span', { cls: 'num' }, measured(check, true)));
 }
 
@@ -795,7 +795,7 @@ function tests() {
   const cell = (c, kind) => {
     const check = c.checks?.find((k) => k.kind === kind);
     if (!check) return h('td', { cls: 'm' }, '');
-    return h('td', {}, h('button', { type: 'button', cls: `num ${check.passed ? 'yes' : 'no'}`, 'aria-label': `${CHECKS[kind][0]}: ${measured(check)}`, 'data-tip': t('Should be {wanted}', { wanted: wanted(check) }), onclick: async () => { S.side = 'over'; await select(c.id); seek(check.from); } }, measured(check, true)));
+    return h('td', {}, h('button', { type: 'button', cls: `num ${check.warning ? 'tell' : check.passed ? 'yes' : 'no'}`, 'aria-label': `${CHECKS[kind][0]}: ${measured(check)}`, 'data-tip': check.warning ? t('A warning, the clip is not failed by it. Worst place: {frames}.', { frames: frames(check) }) : t('Should be {wanted}', { wanted: wanted(check) }), onclick: async () => { S.side = 'over'; await select(c.id); seek(check.from); } }, measured(check, true)));
   };
   fill($('tests'),
     h('p', { cls: bad.length ? 'warn' : 'good', role: 'status' }, bad.length ? t('{n} of {all} passed. To fix: {names}.', { n: passed, all: all.length, names: bad.map((c) => c.name).join(', ') }) : t('All {n} passed.', { n: all.length })),

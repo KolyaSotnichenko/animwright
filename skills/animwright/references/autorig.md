@@ -24,7 +24,7 @@ up = 78.5
 forward = -1.0
 ```
 
-**Fingers** are found in the model from the wrist on, so put `hand` right first. `joints` says how many it found, and with `near = "hand_l"` shows them as white lines and prints their places. `bind` shows both hands closed in the row `fists`. Correct only what is wrong there, the rest is still found:
+**Fingers** are found in the model from the wrist on, so put `hand` right first. `joints` says how many it found, and with `near = "hand_l"` shows them as white lines, prints their places and, under `why`, what else was seen on the hand and why it was not taken for a finger. `bind` shows both hands closed in the row `fists`. Correct only what is wrong there, the rest is still found:
 
 ```toml
 [fingers]                         # knuckle, two bends, tip, each left, forward, up
@@ -35,7 +35,7 @@ pinky_r = []                      # leave this one out
 
 - The names are `thumb`, `index`, `middle`, `ring` and `pinky`, and `fingers` for a mitten. Both sides need their own line.
 - Fingers that touch are sometimes found as one. In the pictures from `top` and `front` read off where the missing one is and write all of them down.
-- Look at `fists` even when nothing is reported. Where a finger is torn, thin or stays behind, open that hand with `near = "hand_l"`: a white line that does not lie in a finger is the reason. Write the right places for that finger, or `[]` if it is none, and `bind` again.
+- Look at `fists` even when nothing is reported. Where a finger is torn, thin or stays behind, open that hand with `near = "hand_l"`: a white line that does not lie in a finger is the reason. Write the right places for that finger, or `[]` if it is none, and `bind` again. `fists: hand_l hardly closes` means the same: look whether its knuckles lie where the fingers leave the palm.
 - `bind` may say that the found fingers tore the skin and that this hand moves as a whole. The hand is usable then, but cannot close. If it should hold or grip something, write all its fingers in `[fingers]`: what you write is always used, even if it tears.
 - On a model in one piece, paint sleeves and things beside the hand as regions first. What belongs to a region with chains is never taken for a finger.
 - A closed fist, a stump or a hand of one block has no fingers to find. That is no mistake: it moves as a whole.

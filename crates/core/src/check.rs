@@ -90,11 +90,23 @@ impl Check {
     pub fn passed(&self) -> bool {
         self.value <= self.limit
     }
+
+    /// Whether going over the limit fails the clip. How the skin lies under clothes is only told:
+    /// no clip can mend it.
+    pub fn counts(&self) -> bool {
+        self.kind != Kind::Pieces
+    }
 }
 
 impl Report {
+    /// What fails the clip.
     pub fn issues(&self) -> impl Iterator<Item = &Check> {
-        self.checks.iter().filter(|c| !c.passed())
+        self.checks.iter().filter(|c| !c.passed() && c.counts())
+    }
+
+    /// What is wrong and does not fail it.
+    pub fn warnings(&self) -> impl Iterator<Item = &Check> {
+        self.checks.iter().filter(|c| !c.passed() && !c.counts())
     }
 
     pub fn passed(&self) -> bool {
@@ -109,7 +121,8 @@ impl Report {
 
     /// How much of the allowed limits is used up, for ranking variants.
     pub fn strain(&self) -> f64 {
-        self.checks.iter().map(|c| c.value / c.limit.max(1e-9)).map(|x| if x > 1.0 { 10.0 * x } else { x }).sum()
+        let shares = self.checks.iter().filter(|c| c.counts()).map(|c| c.value / c.limit.max(1e-9));
+        shares.map(|x| if x > 1.0 { 10.0 * x } else { x }).sum()
     }
 }
 

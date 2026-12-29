@@ -6,6 +6,7 @@
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use crate::dress::Dress;
 use animwright_core::shell::Layers;
 use anyhow::Result;
 use glam::Vec3;
@@ -23,7 +24,7 @@ pub type Weights = [(u16, f32); 4];
 
 const ROUNDS: usize = 220;
 /// How far the borders between bones are evened out, in parts of the height.
-const BLUR: f32 = 0.014;
+pub const BLUR: f32 = 0.014;
 /// How far above the hip sockets the legs still move the skin, in parts of the height.
 const BELT: f32 = 0.05;
 const NOBODY: u16 = u16::MAX;
@@ -50,68 +51,51 @@ pub fn bind(
     let points: Vec<Vec3> = model.parts.iter().flat_map(|p| p.points.iter().copied()).collect();
     let done = AtomicUsize::new(0);
     let count = bones.iter().filter(|b| !b.lines.is_empty()).count().max(1);
-    // A dressed model is warmed a second time, without its clothes. What is small, such as a brow,
-    // joins nothing, and that time is saved.
-    let across = |shell: Vec<Vec3>| {
-        let first = shell.first().copied().unwrap_or_default();
-        let (low, high) = shell.iter().fold((first, first), |(a, b), p| (a.min(*p), b.max(*p)));
-        low.distance(high) >= model.height * BRIDGES
-    };
-    let wide: Vec<bool> = layers.shells().map(|s| across(s.map(|p| points[p.0]).collect())).collect();
-    let passes = if wide.contains(&true) { 2 } else { 1 };
-    let one_more = || progress((done.fetch_add(1, Ordering::Relaxed) + 1) as f32 / (count * passes + 1) as f32);
+    let one_more = || progress((done.fetch_add(1, Ordering::Relaxed) + 1) as f32 / (count + 1) as f32);
     let skin = Skin::new(model);
-    let solve = |volume: &Volume| -> Result<Vec<Vec<f32>>> {
-        let gate = Gate {
-            passes: &|a, b| regions.is_none_or(|r| r.passes(volume, model.height, a, b)),
-            feels: &|point, cube| regions.is_none_or(|r| r.feels(point, cube.0, cube.1)),
-        };
-        let (names, mut heat) = warm(volume, bones, model.height * BLUR, &points, &gate, &one_more);
-        if file.kind == Kind::Biped {
-            free_the_belt(model.height, bones, &points, &names, &mut heat);
-        }
-        if let Some(regions) = regions {
-            stay_inside(regions, bones, &points, &names, &mut heat);
-        }
-        // From here on every bone has its list, in the order of the skeleton.
-        let mut by_bone = vec![Vec::new(); bones.len()];
-        names.iter().zip(heat).for_each(|(b, h)| by_bone[*b as usize] = h);
-        by_bone.iter_mut().filter(|h| h.is_empty()).for_each(|h| *h = vec![0.0; points.len()]);
-        if let Some(regions) = regions {
-            regions.hang(file, bones, &points, &mut by_bone);
-            knit(regions, model.height, &skin, &points, &mut by_bone);
-        }
-        fingers::share(hands, bones, &points, &mut by_bone);
-        soften(file, model, regions, bones, &points, &mut by_bone)?;
-        Ok(by_bone)
+    let gate = Gate {
+        passes: &|a, b| regions.is_none_or(|r| r.passes(volume, model.height, a, b)),
+        feels: &|point, cube| regions.is_none_or(|r| r.feels(point, cube.0, cube.1)),
     };
-    let mut by_bone = solve(volume)?;
-    let worn = followers(layers, regions, bones, &by_bone);
-    let mut follows = vec![false; points.len()];
-    if worn.contains(&true) {
-        // Clothes join up in the voxels what is apart on the body, an arm and the side for one, and
-        // heat then crosses over. The body keeps of its weights what it would also have unclothed.
-        if wide.iter().zip(&worn).any(|(wide, worn)| *wide && *worn) {
-            let bare = solve(&without(file, model, &layers.triangles_of(&worn)))?;
-            for (p, _) in layers.under(&worn).iter().enumerate().filter(|p| *p.1) {
-                unbridge(p, &mut by_bone, &bare);
-            }
-        }
-        follows = follow(layers, &worn, &mut by_bone);
+    let (names, mut heat) = warm(volume, bones, model.height * BLUR, &points, &gate, &one_more);
+    if file.kind == Kind::Biped {
+        free_the_belt(model.height, bones, &points, &names, &mut heat);
     }
-    let mut weights: Vec<Weights> = (0..points.len())
-        .into_par_iter()
-        .map(|i| strongest(by_bone.iter().enumerate().map(|(b, at)| (b as u16, at[skin.first[i]]))))
-        .collect();
-    stiffen(file, model, bones, &skin, regions, &follows, &mut weights);
-    let cut = regions.map(|r| welds(r, model, &points, &weights)).unwrap_or_default();
-    let mut rest = weights.as_slice();
-    let split = |p: &crate::model::Surface| {
-        let (own, after) = rest.split_at(p.points.len());
-        rest = after;
-        own.to_vec()
+    if let Some(regions) = regions {
+        stay_inside(regions, bones, &points, &names, &mut heat);
+    }
+    // From here on every bone has its list, in the order of the skeleton.
+    let mut by_bone = vec![Vec::new(); bones.len()];
+    names.iter().zip(heat).for_each(|(b, h)| by_bone[*b as usize] = h);
+    by_bone.iter_mut().filter(|h| h.is_empty()).for_each(|h| *h = vec![0.0; points.len()]);
+    if let Some(regions) = regions {
+        regions.hang(file, bones, &points, &mut by_bone);
+        knit(regions, model.height, &skin, &points, &mut by_bone);
+    }
+    fingers::share(hands, bones, &points, &mut by_bone);
+    soften(file, model, regions, bones, &points, &mut by_bone)?;
+    let finish = |by_bone: &[Vec<f32>], follows: &[bool]| {
+        let mut weights: Vec<Weights> = (0..points.len())
+            .into_par_iter()
+            .map(|i| strongest(by_bone.iter().enumerate().map(|(b, at)| (b as u16, at[skin.first[i]]))))
+            .collect();
+        stiffen(file, model, bones, &skin, regions, follows, &mut weights);
+        weights
     };
-    let weights = model.parts.iter().map(split).collect();
+    let split = |weights: &[Weights]| -> Vec<Vec<Weights>> {
+        let mut rest = weights;
+        let own = |p: &crate::model::Surface| {
+            let (own, after) = rest.split_at(p.points.len());
+            rest = after;
+            own.to_vec()
+        };
+        model.parts.iter().map(own).collect()
+    };
+    let plain = finish(&by_bone, &vec![false; points.len()]);
+    let cut = regions.map(|r| welds(r, model, &points, &plain)).unwrap_or_default();
+    let dress = Dress { file, model, bones, regions, layers, points: &points, first: &skin.first, cut: &cut };
+    let weights = dress.choose(by_bone, plain, &finish, &split);
+    let weights = split(&weights);
     progress(1.0);
     Ok(Binding { weights, cut })
 }
@@ -256,117 +240,6 @@ fn stay_inside(regions: &Regions, bones: &[Bone], points: &[Vec3], names: &[u16]
             names.iter().zip(heat.iter_mut()).filter(|(b, _)| Some(*b) == nearest).for_each(|(_, h)| h[i] = 1.0);
         }
     }
-}
-
-/// How far across a shell is, in parts of the height, before it can join parts of the body.
-const BRIDGES: f32 = 0.2;
-
-/// Takes from a point under clothes what only the clothes gave it: of every bone it keeps the lesser
-/// of the two shares, with clothes and without them. A body that is open under its clothes leaks
-/// heat without them, and that is not taken up either.
-fn unbridge(p: usize, dressed: &mut [Vec<f32>], bare: &[Vec<f32>]) {
-    let all = |w: &[Vec<f32>]| w.iter().map(|w| w[p]).sum::<f32>();
-    let (of_dressed, of_bare) = (all(dressed), all(bare));
-    if of_dressed <= 0.0 || of_bare <= 0.0 {
-        return;
-    }
-    let less: Vec<f32> = dressed.iter().zip(bare).map(|(d, b)| (d[p] / of_dressed).min(b[p] / of_bare)).collect();
-    let kept: f32 = less.iter().sum();
-    // Two answers with next to nothing in common say nothing together.
-    if kept > 0.2 {
-        dressed.iter_mut().zip(less).for_each(|(w, less)| w[p] = less / kept * of_dressed);
-    }
-}
-
-/// The model's voxels without the worn triangles, which are counted through all its surfaces.
-fn without(file: &RigFile, model: &Model, worn: &[bool]) -> Volume {
-    let mut at = 0;
-    let bare: Vec<_> = model
-        .parts
-        .iter()
-        .map(|part| {
-            let mut bare = part.clone();
-            let kept = part.triangles.iter().zip(&worn[at..]).filter(|t| !*t.1);
-            bare.triangles = kept.map(|t| *t.0).collect();
-            at += part.triangles.len();
-            bare
-        })
-        .filter(|p| !file.rigid.contains_key(&p.name) && !p.triangles.is_empty())
-        .collect();
-    Volume::of(&bare.iter().collect::<Vec<_>>())
-}
-
-/// Which shells take the weights of the body under them. A shell that is a marked region of its own,
-/// or has fingers of its own, keeps its weights.
-fn followers(layers: &Layers, regions: Option<&Regions>, bones: &[Bone], weights: &[Vec<f32>]) -> Vec<bool> {
-    let digits: Vec<bool> = bones.iter().map(|b| ["l", "r"].iter().any(|s| fingers::is_finger(&b.name, s))).collect();
-    let marked = |p: usize| regions.is_some_and(|r| r.is_woven(p) || r.only(p).is_some());
-    // What heat already gives nearly to one bone, such as a shield or an ear, is a hard thing and
-    // stays so. Of the body under it, it would only get a part of the arm or the neck beside it.
-    let hard = |under: &[(usize, _, _)]| {
-        let mut sums = vec![0f32; bones.len()];
-        for (p, ..) in under {
-            let own = strongest(weights.iter().enumerate().map(|(b, w)| (b as u16, w[*p])));
-            own.iter().for_each(|(b, w)| sums[*b as usize] += w);
-        }
-        sums.into_iter().fold(0.0, f32::max) > HARD * under.len() as f32
-    };
-    layers
-        .shells()
-        .map(|shell| {
-            let under: Vec<_> = shell.collect();
-            let fingered: f32 = under
-                .iter()
-                .map(|(p, ..)| weights.iter().zip(&digits).filter(|d| *d.1).map(|d| d.0[*p]).sum::<f32>())
-                .sum();
-            !(hard(&under) || under.iter().any(|(p, ..)| marked(*p)) || fingered > under.len() as f32 * 0.3)
-        })
-        .collect()
-}
-
-/// Gives every one of those shells the weights of the body under it, so that the two move as one.
-/// Returns which points follow.
-fn follow(layers: &Layers, worn: &[bool], weights: &mut [Vec<f32>]) -> Vec<bool> {
-    let mut follows = vec![false; weights.first().map_or(0, Vec::len)];
-    let near = layers.near();
-    let mut beside = Vec::new();
-    for ((shell, edges), _) in layers.shells().zip(layers.edges()).zip(worn).filter(|s| *s.1) {
-        for (p, place, far) in shell {
-            // What hangs away from the body goes over to its own weights without a step.
-            let share = (2.0 - far / near).clamp(0.0, 1.0);
-            if share <= 0.0 {
-                continue;
-            }
-            follows[p] = true;
-            for bone in weights.iter_mut() {
-                let body: f32 = place.iter().map(|(corner, w)| bone[*corner] * w).sum();
-                bone[p] += (body - bone[p]) * share;
-            }
-        }
-        beside.extend(edges);
-    }
-    // Shells whose borders are together, such as a sleeve and a shirt, have to agree as well.
-    beside.extend(layers.joins().filter(|(a, b)| a != b && follows[*a] && follows[*b]));
-    even_out(&beside, weights);
-    follows
-}
-
-/// The nearest place under a shell jumps where two parts of the body meet, such as a neck and a
-/// shoulder. Each point meets its neighbours halfway, once: further spreading takes a shell off a
-/// body that it is to move with.
-fn even_out(edges: &[(usize, usize)], weights: &mut [Vec<f32>]) {
-    let mut beside: std::collections::BTreeMap<usize, Vec<usize>> = Default::default();
-    for (a, b) in edges {
-        beside.entry(*a).or_default().push(*b);
-        beside.entry(*b).or_default().push(*a);
-    }
-    weights.par_iter_mut().for_each(|w| {
-        let even = |(p, all): (&usize, &Vec<usize>)| {
-            0.5 * w[*p] + 0.5 * all.iter().map(|n| w[*n]).sum::<f32>() / all.len() as f32
-        };
-        let next: Vec<f32> = beside.iter().map(even).collect();
-        beside.keys().zip(next).for_each(|(p, v)| w[*p] = v);
-    });
 }
 
 /// How far the weights are evened out where a region grows out of its neighbour, in parts of the height.
@@ -624,10 +497,8 @@ impl Skin {
     }
 }
 
-/// The share of one bone at which a small separate piece moves as one hard thing with it, and the
-/// same for a wide one that follows the body under it.
-const HARD: f32 = 0.75;
-const HARD_SHELL: f32 = 0.8;
+/// The share of one bone at which a small separate piece moves as one hard thing with it.
+pub const HARD: f32 = 0.75;
 
 /// Separate small pieces, such as a buckle or an eye, move as one hard thing.
 fn stiffen(
@@ -660,16 +531,14 @@ fn stiffen(
     };
     // A loose lock of hair bends with its chain.
     let bends = |piece: &[usize]| regions.is_some_and(|r| piece.iter().any(|i| r.is_woven(*i)));
-    // A collar or a belt on a part of the body that bends has to bend with it, so more of it has to
-    // belong to one bone before it is made hard.
-    let wraps = |piece: &[usize]| piece.iter().any(|i| follows[skin.first[*i]]) && size(piece) >= model.height * 0.1;
-    let hard = |piece: &[usize]| if wraps(piece) { HARD_SHELL } else { HARD };
-    for piece in pieces.values().filter(|p| !bends(p)) {
+    // What goes with the body under it already has its weights.
+    let worn = |piece: &[usize]| piece.iter().any(|i| follows[skin.first[*i]]);
+    for piece in pieces.values().filter(|p| !bends(p) && !worn(p)) {
         let mut sums = vec![0f32; bones.len()];
         piece.iter().flat_map(|i| weights[*i]).for_each(|(b, w)| sums[b as usize] += w / piece.len() as f32);
         let (bone, share) =
             sums.iter().enumerate().max_by(|a, b| a.1.total_cmp(b.1)).map(|(b, s)| (b as u16, *s)).unwrap_or_default();
-        if share > hard(piece) && piece.len() * 4 < largest {
+        if share > HARD && piece.len() * 4 < largest {
             piece.iter().for_each(|i| weights[*i] = one(bone));
         } else if piece.len() * 4 < largest && size(piece) < model.height * 0.1 {
             // A badge between two bones follows both, but every point of it in the same way.

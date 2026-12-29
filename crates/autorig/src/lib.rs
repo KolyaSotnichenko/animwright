@@ -7,6 +7,7 @@
 mod bind;
 mod draft;
 mod draw;
+mod dress;
 mod file;
 mod fingers;
 mod joints;
@@ -84,6 +85,8 @@ pub struct Picture {
     pub regions: Vec<String>,
     /// The fingers in the words of the rig file, so that a wrong one can be copied and corrected.
     pub fingers: Vec<String>,
+    /// What was seen of the hand that was looked at closely, and why it was taken for a finger or not.
+    pub why: Vec<String>,
 }
 
 impl AutoRig {
@@ -182,6 +185,7 @@ impl AutoRig {
         let painter = Painter::new(&self.model)?;
         let mut chains = Vec::new();
         let mut fingers = Vec::new();
+        let mut why: [Vec<String>; 2] = Default::default();
         let (mut legend, mut lines) = (Vec::new(), Vec::new());
         // A stroke in the wrong place is easiest to correct on a picture that shows it.
         let regions = if sight.plain { Ok(None) } else { self.regions(&painter, &marks) };
@@ -209,6 +213,7 @@ impl AutoRig {
             chains.extend(soft);
             let loose = |i: usize| regions.as_ref().is_some_and(|r| r.is_woven(i));
             let hands = fingers::all(&self.file, &self.model, &marks, &loose)?;
+            why = hands.why;
             for (side, all) in ["l", "r"].iter().zip(&hands.fingers) {
                 fingers.extend(all.iter().map(|f| f.describe(side, &self.model)));
                 chains.extend(all.iter().flat_map(|f| f.at.windows(2)).map(|w| (w[0], w[1])));
@@ -229,7 +234,12 @@ impl AutoRig {
             legend: &legend,
         };
         let marks = if sight.plain { &[][..] } else { &marks };
-        Ok(Picture { image: painter.marks(marks, &shown), regions: lines, fingers })
+        let why = match sight.near.as_deref() {
+            Some("hand_l") => std::mem::take(&mut why[0]),
+            Some("hand_r") => std::mem::take(&mut why[1]),
+            _ => Vec::new(),
+        };
+        Ok(Picture { image: painter.marks(marks, &shown), regions: lines, fingers, why })
     }
 
     /// A stroke in space. Its depth means nothing.

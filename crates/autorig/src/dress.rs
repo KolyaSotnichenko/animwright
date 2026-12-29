@@ -1,0 +1,333 @@
+//! What lies over the body goes with it. A small ornament, such as a badge or a buckle, goes as one
+//! thing with one place of the body. A garment takes at every point the weights of the body under
+//! it, evened out along its own surface. Either stays as heat made it where that bends better.
+
+use std::collections::HashSet;
+
+use animwright_core::shell::{self, Layers};
+use glam::Vec3;
+use rayon::prelude::*;
+
+use crate::bind::{self, Cut, Gate, HARD, Weights, strongest};
+use crate::file::RigFile;
+use crate::fingers;
+use crate::joints::Bone;
+use crate::model::{Model, Surface};
+use crate::pose;
+use crate::region::Regions;
+use crate::volume::Volume;
+
+/// A piece this far across at most is an ornament, in parts of the height.
+const SMALL: f32 = 0.1;
+/// And one at least this far across can join in the voxels what is apart on the body.
+const BRIDGES: f32 = 0.2;
+/// How much a point of a garment listens to its neighbours, beside the body under it.
+const AGREE: f32 = 1.0;
+/// Rounds of that. Each takes a say about one edge farther.
+const ROUNDS: usize = 30;
+
+/// How a shell may be dressed.
+/// Makes the weights of the points of what each bone moves, and of which points follow something else.
+type Finish<'a> = dyn Fn(&[Vec<f32>], &[bool]) -> Vec<Weights> + 'a;
+
+#[derive(Clone, Copy, PartialEq)]
+enum Worn {
+    /// As it is.
+    No,
+    /// As one thing with one place of the body.
+    Ornament,
+    /// With the body under every point.
+    Garment { wide: bool },
+}
+
+pub struct Dress<'a> {
+    pub file: &'a RigFile,
+    pub model: &'a Model,
+    pub bones: &'a [Bone],
+    pub regions: Option<&'a Regions>,
+    pub layers: &'a Layers,
+    pub points: &'a [Vec3],
+    /// The first point in the same place as each.
+    pub first: &'a [usize],
+    pub cut: &'a Cut,
+}
+
+/// What goes wrong in the poses with one thing: in which pose, what, and how much.
+type Harm = Vec<((usize, usize), f32)>;
+
+impl Dress<'_> {
+    /// The weights of every point: `plain` ones, or those of a dressed body where they are no worse.
+    pub fn choose(
+        &self,
+        mut heat: Vec<Vec<f32>>,
+        plain: Vec<Weights>,
+        finish: &Finish,
+        split: &dyn Fn(&[Weights]) -> Vec<Vec<Weights>>,
+    ) -> Vec<Weights> {
+        let worn = self.sort(&heat);
+        if worn.iter().all(|w| *w == Worn::No) {
+            return plain;
+        }
+        let shells: Vec<HashSet<usize>> = self.layers.shells().map(|s| s.map(|p| p.0).collect()).collect();
+        let edges: Vec<Vec<(usize, usize)>> = self.layers.edges().collect();
+        let of_plain = self.harm(&split(&plain), &shells.len(), &edges);
+        let unbridged = self.unbridge(&heat, &worn);
+        let mut best = None;
+        // With the body unbridged under its clothes, and if that does harm, with the body as it was.
+        for body in unbridged.iter().chain([&heat.clone()]) {
+            heat.clone_from(body);
+            let follows = self.follow(&worn, &mut heat);
+            let mut dressed = finish(&heat, &follows);
+            let mut harm = self.harm(&split(&dressed), &shells.len(), &edges);
+            // A shell that is worse dressed than plain goes back. That may show on another, so twice.
+            for _ in 0..2 {
+                let back: HashSet<usize> = (0..shells.len())
+                    .filter(|k| worse(&harm[*k], &of_plain[*k]))
+                    .flat_map(|k| shells[k].iter().copied())
+                    .collect();
+                if back.is_empty() {
+                    break;
+                }
+                for i in (0..dressed.len()).filter(|i| back.contains(&self.first[*i])) {
+                    dressed[i] = plain[i];
+                }
+                harm = self.harm(&split(&dressed), &shells.len(), &edges);
+            }
+            let rest = shells.len();
+            if !worse(&harm[rest], &of_plain[rest]) && total(&harm) <= total(&of_plain) {
+                best = Some(dressed);
+                break;
+            }
+        }
+        best.unwrap_or(plain)
+    }
+
+    /// What each shell is. One that is a marked region of its own, or has fingers of its own, stays as
+    /// it is, and so does a large one that heat gives nearly to one bone, such as a shield.
+    fn sort(&self, heat: &[Vec<f32>]) -> Vec<Worn> {
+        let digit = |b: &Bone| ["l", "r"].iter().any(|s| fingers::is_finger(&b.name, s));
+        let digits: Vec<bool> = self.bones.iter().map(digit).collect();
+        let marked = |p: usize| self.regions.is_some_and(|r| r.is_woven(p) || r.only(p).is_some());
+        self.layers
+            .shells()
+            .map(|shell| {
+                let under: Vec<_> = shell.collect();
+                let fingered: f32 = under
+                    .iter()
+                    .map(|(p, ..)| heat.iter().zip(&digits).filter(|d| *d.1).map(|d| d.0[*p]).sum::<f32>())
+                    .sum();
+                if under.iter().any(|(p, ..)| marked(*p)) || fingered > under.len() as f32 * 0.3 {
+                    return Worn::No;
+                }
+                let first = under.first().map(|u| self.points[u.0]).unwrap_or_default();
+                let (low, high) =
+                    under.iter().fold((first, first), |(l, h), u| (l.min(self.points[u.0]), h.max(self.points[u.0])));
+                let across = low.distance(high) / self.model.height;
+                if across < SMALL {
+                    return Worn::Ornament;
+                }
+                let mut sums = vec![0f32; self.bones.len()];
+                for (p, ..) in &under {
+                    let own = strongest(heat.iter().enumerate().map(|(b, w)| (b as u16, w[*p])));
+                    own.iter().for_each(|(b, w)| sums[*b as usize] += w);
+                }
+                if sums.into_iter().fold(0.0, f32::max) > HARD * under.len() as f32 {
+                    return Worn::No;
+                }
+                Worn::Garment { wide: across >= BRIDGES }
+            })
+            .collect()
+    }
+
+    /// Gives the worn shells their weights, and returns which points have them.
+    fn follow(&self, worn: &[Worn], weights: &mut [Vec<f32>]) -> Vec<bool> {
+        let mut follows = vec![false; self.points.len()];
+        let near = self.layers.near();
+        // How much each point of a garment is held by the body under it.
+        let mut held = vec![0.0; self.points.len()];
+        let mut beside = Vec::new();
+        for ((shell, edges), worn) in self.layers.shells().zip(self.layers.edges()).zip(worn) {
+            let shell: Vec<_> = shell.collect();
+            let body = |bone: &[f32], place: &[(usize, f32); 3]| place.iter().map(|(c, w)| bone[*c] * w).sum::<f32>();
+            match worn {
+                Worn::No => {}
+                Worn::Ornament => {
+                    let sum: Vec3 = shell.iter().map(|s| self.points[s.0]).sum();
+                    let middle = sum / shell.len().max(1) as f32;
+                    let far = |s: &(usize, [(usize, f32); 3], f32)| self.points[s.0].distance_squared(middle);
+                    let on = shell.iter().filter(|s| s.2 <= near);
+                    let Some(anchor) = on.min_by(|a, b| far(a).total_cmp(&far(b))) else { continue };
+                    for bone in weights.iter_mut() {
+                        let one = body(bone, &anchor.1);
+                        shell.iter().for_each(|s| bone[s.0] = one);
+                    }
+                    shell.iter().for_each(|s| follows[s.0] = true);
+                }
+                Worn::Garment { .. } => {
+                    for (p, place, far) in &shell {
+                        // What hangs free of the body goes with the nearest of the garment that does not.
+                        held[*p] = (2.0 - far / near).clamp(0.0, 1.0);
+                        follows[*p] = true;
+                        if held[*p] > 0.0 {
+                            weights.iter_mut().for_each(|bone| bone[*p] = body(bone, place));
+                        }
+                    }
+                    beside.extend(edges);
+                }
+            }
+        }
+        // Garments whose borders are together, such as a sleeve and a shirt, have to agree as well.
+        beside.extend(self.layers.joins().filter(|(a, b)| a != b && follows[*a] && follows[*b]));
+        agree(&beside, &held, weights);
+        follows
+    }
+
+    /// Clothes join up in the voxels what is apart on the body, an arm and the side for one, and heat
+    /// then crosses over. Two quick solves in large cubes, with the clothes and without, show how
+    /// much of each bone a point under them has only thanks to them, and it loses that. A body that
+    /// is open under its clothes leaks without them, and that is not taken up. None when nothing
+    /// worn is wide enough to join anything.
+    fn unbridge(&self, heat: &[Vec<f32>], worn: &[Worn]) -> Option<Vec<Vec<f32>>> {
+        if !worn.contains(&Worn::Garment { wide: true }) {
+            return None;
+        }
+        let worn: Vec<bool> = worn.iter().map(|w| *w != Worn::No).collect();
+        let under = self.layers.under(&worn);
+        let under: Vec<usize> = (0..under.len()).filter(|p| under[*p]).collect();
+        let points: Vec<Vec3> = under.iter().map(|p| self.points[*p]).collect();
+        let rigid = |name: &str| self.file.rigid.contains_key(name);
+        let dressed: Vec<&Surface> = self.model.parts.iter().filter(|p| !rigid(&p.name)).collect();
+        let naked = self.without(&self.layers.triangles_of(&worn));
+        let solve = |parts: &[&Surface]| {
+            let volume = Volume::coarse(parts);
+            let gate = Gate {
+                passes: &|a, b| self.regions.is_none_or(|r| r.passes(&volume, self.model.height, a, b)),
+                feels: &|point, cube| self.regions.is_none_or(|r| r.feels(under[point], cube.0, cube.1)),
+            };
+            let (names, mut heat) =
+                bind::warm(&volume, self.bones, self.model.height * bind::BLUR, &points, &gate, &|| ());
+            let sums: Vec<f32> = (0..points.len()).map(|i| heat.iter().map(|h| h[i]).sum()).collect();
+            heat.iter_mut().for_each(|h| h.iter_mut().zip(&sums).for_each(|(h, s)| *h /= s.max(1e-6)));
+            (names, heat)
+        };
+        let naked: Vec<&Surface> = naked.iter().collect();
+        let ((names, dressed), (_, naked)) = rayon::join(|| solve(&dressed), || solve(&naked));
+        let mut out = heat.to_vec();
+        for (k, p) in under.iter().enumerate() {
+            let before: f32 = out.iter().map(|w| w[*p]).sum();
+            let kept: Vec<(usize, f32)> = names
+                .iter()
+                .enumerate()
+                .map(|(n, b)| {
+                    let (with, without) = (dressed[n][k], naked[n][k]);
+                    (usize::from(*b), if with > without { without / with } else { 1.0 })
+                })
+                .collect();
+            let after: f32 = kept.iter().map(|(b, f)| out[*b][*p] * f).sum::<f32>();
+            let others: f32 = before - kept.iter().map(|(b, _)| out[*b][*p]).sum::<f32>();
+            // What would lose nearly all says nothing.
+            if after + others > before * 0.2 {
+                let scale = before / (after + others);
+                kept.iter().for_each(|(b, f)| out[*b][*p] *= f);
+                out.iter_mut().for_each(|w| w[*p] *= scale);
+            }
+        }
+        Some(out)
+    }
+
+    /// The surfaces of the model without the worn triangles, which are counted through all of them.
+    fn without(&self, worn: &[bool]) -> Vec<Surface> {
+        let mut at = 0;
+        self.model
+            .parts
+            .iter()
+            .map(|part| {
+                let mut bare = part.clone();
+                let kept = part.triangles.iter().zip(&worn[at..]).filter(|t| !*t.1);
+                bare.triangles = kept.map(|t| *t.0).collect();
+                at += part.triangles.len();
+                bare
+            })
+            .filter(|p| !self.file.rigid.contains_key(&p.name) && !p.triangles.is_empty())
+            .collect()
+    }
+
+    /// What goes wrong in the poses: with each shell, and last with all the rest of the skin.
+    fn harm(&self, weights: &[Vec<Weights>], shells: &usize, edges: &[Vec<(usize, usize)>]) -> Vec<Harm> {
+        let mut shell_of = std::collections::HashMap::new();
+        for (k, edges) in edges.iter().enumerate() {
+            edges.iter().for_each(|(a, b)| {
+                shell_of.insert(*a, k);
+                shell_of.insert(*b, k);
+            });
+        }
+        let swings = |p: usize| self.regions.is_some_and(|r| p < r.of_point.len() && r.is_woven(p));
+        let mut out: Vec<Harm> = vec![Vec::new(); shells + 1];
+        for (pose, posed) in pose::postures(self.file, self.model, self.bones, weights).iter().enumerate() {
+            let posed: Vec<Vec3> = posed.iter().flatten().copied().collect();
+            let mut torn = vec![0.0; shells + 1];
+            let mut base = 0;
+            for (part, mesh) in self.model.parts.iter().enumerate() {
+                for (t, corners) in mesh.triangles.iter().enumerate() {
+                    if self.cut.get(part).is_some_and(|c| c[t]) {
+                        continue;
+                    }
+                    let [a, b, c] = corners.map(|i| base + i as usize);
+                    for (a, b) in [(a, b), (b, c), (c, a)] {
+                        let long = self.points[a].distance(self.points[b]);
+                        if pose::is_torn(long, posed[a].distance(posed[b]), self.model.height) {
+                            torn[shell_of.get(&self.first[a]).copied().unwrap_or(*shells)] += 1.0;
+                        }
+                    }
+                }
+                base += mesh.points.len();
+            }
+            for (k, edges) in torn.iter().enumerate().filter(|t| *t.1 >= 3.0) {
+                out[k].push(((pose, 0), *edges));
+            }
+            for (k, harm, places, worst) in self.layers.by_shell(&posed, self.cut, &swings) {
+                let amount = match harm {
+                    shell::Harm::Crushed => 100.0 - worst,
+                    _ => places as f32,
+                };
+                out[k].push(((pose, harm as usize + 1), amount));
+            }
+        }
+        out
+    }
+}
+
+fn total(harm: &[Harm]) -> f32 {
+    harm.iter().flatten().map(|h| h.1).sum()
+}
+
+/// Whether something new goes wrong, or more in all.
+fn worse(now: &Harm, before: &Harm) -> bool {
+    let new = now.iter().any(|(what, _)| !before.iter().any(|b| b.0 == *what));
+    let sum = |h: &Harm| h.iter().map(|h| h.1).sum::<f32>();
+    !now.is_empty() && (new || sum(now) > sum(before))
+}
+
+/// Evens out the weights along the surface of garments. A point gives its neighbours the more say,
+/// the less the body under it holds it.
+fn agree(edges: &[(usize, usize)], held: &[f32], weights: &mut [Vec<f32>]) {
+    let mut beside: std::collections::BTreeMap<usize, Vec<usize>> = Default::default();
+    for (a, b) in edges {
+        beside.entry(*a).or_default().push(*b);
+        beside.entry(*b).or_default().push(*a);
+    }
+    weights.par_iter_mut().for_each(|w| {
+        if beside.keys().all(|p| w[*p] == 0.0) {
+            return;
+        }
+        let under: Vec<f32> = beside.keys().map(|p| w[*p]).collect();
+        for _ in 0..ROUNDS {
+            let even = |((p, all), own): ((&usize, &Vec<usize>), &f32)| {
+                let around = all.iter().map(|n| w[*n]).sum::<f32>() / all.len() as f32;
+                (held[*p] * own + AGREE * around) / (held[*p] + AGREE)
+            };
+            let next: Vec<f32> = beside.iter().zip(&under).map(even).collect();
+            beside.keys().zip(next).for_each(|(p, v)| w[*p] = v);
+        }
+    });
+}

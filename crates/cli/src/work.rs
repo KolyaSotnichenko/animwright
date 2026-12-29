@@ -355,6 +355,10 @@ pub fn describe_report(clip: &Clip, rig: &Rig, report: &Report) -> String {
         let (from, to) = (i.frames.start(), i.frames.end());
         let _ = write!(out, "\n     frames {from}-{to}: {} ({:.3}, limit {:.3})", i.what, i.value, i.limit);
     }
+    for i in report.warnings() {
+        let (from, to) = (i.frames.start(), i.frames.end());
+        let _ = write!(out, "\n     ! clothes, does not fail the clip: frames {from}-{to}: {}", i.what);
+    }
     out
 }
 
@@ -364,7 +368,8 @@ pub fn report_json(clip: &Clip, report: &Report) -> Value {
         "passed": report.passed(),
         "fastest": report.fastest.map(|(frame, speed)| json!({"frame": frame, "speed": speed})),
         "checks": report.checks.iter().map(|i| json!({
-            "what": i.what, "passed": i.passed(), "from": i.frames.start(), "to": i.frames.end(),
+            "what": i.what, "passed": i.passed(), "warning": !i.counts() && !i.passed(),
+            "from": i.frames.start(), "to": i.frames.end(),
             "value": i.value, "limit": i.limit,
         })).collect::<Vec<_>>(),
     })

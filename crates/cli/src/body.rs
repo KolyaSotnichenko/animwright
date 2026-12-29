@@ -60,6 +60,9 @@ pub fn joints(path: &Path, kind: Option<Kind>, guess: bool, sight: &Sight) -> Re
         |side: &str| picture.fingers.iter().filter(|f| f.split(' ').next().unwrap_or("").ends_with(side)).count();
     if sight.near.as_deref().is_some_and(|n| n.starts_with("hand_")) {
         let _ = writeln!(text, "[fingers]\n{}", picture.fingers.join("\n"));
+        if !picture.why.is_empty() {
+            let _ = writeln!(text, "why, in percent of the height:\n  {}", picture.why.join("\n  "));
+        }
     } else if rig.file.kind == Kind::Biped && !sight.plain {
         let _ = writeln!(text, "fingers found: {} left, {} right", count("_l"), count("_r"));
     }
@@ -95,10 +98,13 @@ pub fn bind(path: &Path, progress: &(dyn Fn(f32) + Sync)) -> Result<Picture> {
         let torn: Vec<String> =
             pose.torn.iter().map(|t| format!("{} ({} edges, up to {:.1}x)", t.bone, t.edges, t.worst)).collect();
         let _ = match torn.as_slice() {
-            [] if pose.damage.is_empty() => writeln!(text, "{}: no torn skin", pose.name),
+            [] if pose.damage.is_empty() && pose.open.is_empty() => writeln!(text, "{}: no torn skin", pose.name),
             [] => Ok(()),
             _ => writeln!(text, "{}: skin stretched near {}", pose.name, torn.join(", ")),
         };
+        for hand in &pose.open {
+            let _ = writeln!(text, "{}: {hand} hardly closes, its knuckles may be too far out", pose.name);
+        }
         for damage in &pose.damage {
             let _ = writeln!(text, "{}: {}", pose.name, damage.describe());
         }

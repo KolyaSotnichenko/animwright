@@ -162,7 +162,8 @@ export class Rig {
       return [
         h('h2', {}, t('How the body bends')),
         this.poses.map((pose, i) => {
-          const found = [pose.torn.length > 0 && t('Stretches: {bones}', { bones: bones(pose.torn) }), ...pose.damage.map(harmed)].filter(Boolean);
+          const still = pose.open.map((hand) => t('{hand} hardly closes, its knuckles may be too far out', { hand: hand === 'hand_l' ? t('Left hand') : t('Right hand') }));
+          const found = [pose.torn.length > 0 && t('Stretches: {bones}', { bones: bones(pose.torn) }), ...still, ...pose.damage.map(harmed)].filter(Boolean);
           return h('button', { type: 'button', cls: `version ${this.pose === i ? 'lit' : ''}`, 'aria-pressed': this.pose === i, onclick: () => { this.pose = i; this.changed(); } },
             h('span', { cls: 'grow' }, POSES[pose.name] ?? pose.name, found.map((line) => [h('br'), h('span', { cls: 'warn' }, line)])),
             h('span', { cls: found.length ? 'warn' : 'good' }, icon(found.length ? 'bad' : 'ok')));

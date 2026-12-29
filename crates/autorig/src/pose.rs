@@ -30,6 +30,8 @@ pub struct TestPose {
     pub torn: Vec<Torn>,
     /// What goes wrong between the separate pieces of the model.
     pub damage: Vec<Damage>,
+    /// The hands, `hand_l` or `hand_r`, that a fist hardly closes.
+    pub open: Vec<&'static str>,
     /// Where to look at it from. Empty when the whole body matters.
     pub(crate) views: Vec<Frame>,
     /// Triangles that would stand in front of what the pose shows.
@@ -88,11 +90,25 @@ pub fn poses(
                 let alone = |p: usize| (flat[p][0].1 >= shell::ALONE).then_some(usize::from(flat[p][0].0));
                 layers.damage(&all, cut, &bone_of, &alone, &swings)
             };
-            TestPose { name, points, torn, damage, views: Vec::new(), hidden: Cut::new() }
+            TestPose { name, points, torn, damage, open: Vec::new(), views: Vec::new(), hidden: Cut::new() }
         })
         .collect();
     poses.extend(fists(model, bones, weights, cut));
     poses
+}
+
+/// Where every point of the model is in each pose of the whole body, without the swinging one.
+pub fn postures(file: &RigFile, model: &Model, bones: &[Bone], weights: &[Vec<Weights>]) -> Vec<Vec<Vec<Vec3>>> {
+    let named = match file.kind {
+        Kind::Biped => biped(bones),
+        Kind::Creature => creature(file, bones),
+    };
+    named.into_iter().map(|(_, turns)| skin(model, bones, weights, &place(bones, &turns)).0).collect()
+}
+
+/// Whether an edge of this length looks torn at that one.
+pub fn is_torn(before: f32, now: f32, height: f32) -> bool {
+    now / before.max(height * GRAIN) > TORN
 }
 
 /// Both hands closed, seen from close by with the arms held out, away from the body.
@@ -168,7 +184,58 @@ fn fists(model: &Model, bones: &[Bone], weights: &[Vec<Weights>], cut: &Cut) -> 
             part.triangles.iter().map(|t| !t.iter().all(|i| arm(&weights[*i as usize]))).collect()
         });
     let hidden = hidden.collect();
-    Some(TestPose { name: FISTS, points, torn, damage: Vec::new(), views, hidden })
+    let open = still_open(model, bones, weights, &points, &placed, sunk);
+    Some(TestPose { name: FISTS, points, torn, damage: Vec::new(), open, views, hidden })
+}
+
+/// The hands whose fingers did not close in a fist: their tips came less than a third of a finger
+/// closer to the palm, or they bend so near their tips that only those could.
+fn still_open(
+    model: &Model,
+    bones: &[Bone],
+    weights: &[Vec<Weights>],
+    posed: &[Vec<Vec3>],
+    placed: &[(Vec3, Quat)],
+    sunk: f32,
+) -> Vec<&'static str> {
+    /// A finger is this share of the way from the wrist to its tip, the palm reaches this far, and a
+    /// knuckle beyond that one is too far out.
+    const FINGER: f32 = 0.45;
+    const PALM: f32 = 0.35;
+    const KNUCKLE: f32 = 0.7;
+    let mut open = Vec::new();
+    for (side, hand_name) in [("l", "hand_l"), ("r", "hand_r")] {
+        let Some(hand) = bones.iter().position(|b| b.name == hand_name) else { continue };
+        let wrist = bones[hand].at;
+        let (at, turn) = placed[hand];
+        let (mut fingers, mut stiff) = (0, 0);
+        for digit in DIGITS.iter().filter(|d| **d != "thumb") {
+            let Some(first) = bones.iter().position(|b| b.name == format!("{digit}_01_{side}")) else { continue };
+            // The point of the skin of this finger that is farthest from the wrist is its tip.
+            let points = model.parts.iter().zip(weights).zip(posed);
+            let tip = points
+                .flat_map(|((part, weights), posed)| part.points.iter().zip(weights).zip(posed))
+                .filter(|((_, w), _)| (first..first + 3).contains(&(w[0].0 as usize)))
+                .map(|((rest, _), now)| (*rest, *now))
+                .max_by(|a, b| a.0.distance_squared(wrist).total_cmp(&b.0.distance_squared(wrist)));
+            fingers += 1;
+            let Some((rest, now)) = tip else {
+                stiff += 1;
+                continue;
+            };
+            let long = rest.distance(wrist);
+            let palm = (rest - wrist) * PALM;
+            let came = rest.distance(wrist + palm) - (now + Vec3::Y * sunk).distance(at + turn * palm);
+            let way = (rest - wrist).normalize_or_zero();
+            if came < long * FINGER / 3.0 || (bones[first].at - wrist).dot(way) > long * KNUCKLE {
+                stiff += 1;
+            }
+        }
+        if stiff * 2 > fingers {
+            open.push(hand_name);
+        }
+    }
+    open
 }
 
 fn pitch(degrees: f32) -> Quat {
