@@ -102,7 +102,19 @@ impl Dress<'_> {
         best.unwrap_or(plain)
     }
 
-    /// What each shell is. One that is a marked region of its own, or has fingers of its own, stays as
+    /// The name of the mesh that a point belongs to.
+    fn mesh(&self, mut point: usize) -> &str {
+        for part in &self.model.parts {
+            if point < part.points.len() {
+                return &part.name;
+            }
+            point -= part.points.len();
+        }
+        ""
+    }
+
+    /// What each shell is. One that lies on its own mesh is a part of the body, such as an ear or an
+    /// eye, and no piece of clothing: it stays as it is. So does one that is a marked region of its own, or has fingers of its own, stays as
     /// it is, and so does a large one that heat gives nearly to one bone, such as a shield.
     fn sort(&self, heat: &[Vec<f32>]) -> Vec<Worn> {
         let digit = |b: &Bone| ["l", "r"].iter().any(|s| fingers::is_finger(&b.name, s));
@@ -116,7 +128,9 @@ impl Dress<'_> {
                     .iter()
                     .map(|(p, ..)| heat.iter().zip(&digits).filter(|d| *d.1).map(|d| d.0[*p]).sum::<f32>())
                     .sum();
-                if under.iter().any(|(p, ..)| marked(*p)) || fingered > under.len() as f32 * 0.3 {
+                let own = under.first().map(|u| self.mesh(u.0)).unwrap_or_default();
+                let on_itself = under.iter().filter(|u| self.mesh(u.1[0].0) == own).count() * 2 > under.len();
+                if on_itself || under.iter().any(|(p, ..)| marked(*p)) || fingered > under.len() as f32 * 0.3 {
                     return Worn::No;
                 }
                 let first = under.first().map(|u| self.points[u.0]).unwrap_or_default();

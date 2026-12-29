@@ -83,6 +83,12 @@ impl Volume {
         inside.then_some([c.x as usize, c.y as usize, c.z as usize])
     }
 
+    /// Whether a cube has a neighbour on every side. The ones without are empty, so that a walk from
+    /// solid cube to solid cube never has to look where it is.
+    pub fn inner(&self, c: [usize; 3]) -> bool {
+        (0..3).all(|k| c[k] > 0 && c[k] + 1 < self.size[k])
+    }
+
     pub fn center(&self, c: [usize; 3]) -> Vec3 {
         self.origin + (Vec3::new(c[0] as f32, c[1] as f32, c[2] as f32) + 0.5) * self.cell
     }

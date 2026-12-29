@@ -336,12 +336,17 @@ fn all_five_fingers_of_chunky_hands_are_found() {
                 let p = found.iter().find(|f| f.digit == d).map(|f| f.at[0]).unwrap_or_default() / 0.017;
                 (p.x.abs(), p.z)
             };
-            let palm = shape.wide as f32 * 0.85;
-            // The thumb is the one near the wrist at the front, and the others go from front to back.
+            let (wide, palm) = (shape.wide as f32, shape.wide as f32 * 0.85);
+            let tip = |d: usize| found.iter().find(|f| f.digit == d).map_or(0.0, |f| f.at[3].x.abs() / 0.017);
+            let front = |d: usize| found.iter().find(|f| f.digit == d).map_or(0.0, |f| f.at[3].z);
+            // The thumb is the one near the wrist at the front, and the others go from front to back. Every
+            // one reaches out of the palm and bends no farther out than where it leaves it. Where fingers
+            // are limbs of their own, a knuckle may lie deeper in the palm than that, as it does on people.
             let named = digits == DIGITS
                 && at(0).0 < 30.0 + palm * 0.8
-                && (1..4).all(|d| at(d).1 > at(d + 1).1)
-                && (1..5).all(|d| (at(d).0 - 30.0 - palm).abs() < shape.wide as f32 * 0.3);
+                && (1..4).all(|d| front(d) > front(d + 1))
+                && (1..5).all(|d| tip(d) > 30.0 + palm + wide * shape.long as f32 * 0.5)
+                && (1..5).all(|d| at(d).0 < 30.0 + palm + wide * 0.3 && at(d).0 > 30.0 + palm * 0.15);
             if !named {
                 let knuckles: Vec<_> = found.iter().map(|f| (f.digit, at(f.digit))).collect();
                 wrong.push(format!("{name} {side}: {knuckles:?}"));

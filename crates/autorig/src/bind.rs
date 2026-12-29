@@ -129,7 +129,9 @@ pub fn warm(
             for i in 0..=steps {
                 let t = i as f32 / steps as f32;
                 // The end of a line is the next joint, which belongs to the next bone.
-                if let Some(c) = volume.cube(from.lerp(*to, t)) {
+                // A joint marked far outside the body leads its bone to the border, and the walks
+                // from cube to cube rely on nothing being there.
+                if let Some(c) = volume.cube(from.lerp(*to, t)).filter(|c| volume.inner(*c)) {
                     let i = volume.index(c);
                     volume_solid[i] = true;
                     if owner[i] == NOBODY || t < 0.98 {

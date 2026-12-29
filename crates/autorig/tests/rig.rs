@@ -101,6 +101,79 @@ fn human(change: impl Fn(&mut RigFile)) -> (tempfile::TempDir, AutoRig) {
     (folder, rig)
 }
 
+/// The example with joints marked by hand, while its sword was part of the model. `ahead` moves all of
+/// them forward, in percent of the height.
+fn marked_human(hide: &[&str], ahead: f64) -> (tempfile::TempDir, AutoRig) {
+    let folder = tempfile::tempdir().unwrap();
+    let model = folder.path().join("human.glb");
+    std::fs::copy(Path::new(HUMAN).join("human.glb"), &model).unwrap();
+    let mut file = RigFile::new(&model).unwrap();
+    file.replace_skeleton = true;
+    file.hide = hide.iter().map(|h| (*h).to_owned()).collect();
+    for (name, left, up, forward) in [
+        ("chest", 0.0, 70.8, None),
+        ("foot_l", 11.8, 5.4, Some(-22.4)),
+        ("foot_r", -11.2, 5.4, Some(-22.4)),
+        ("hand_l", 28.9, 61.4, Some(-11.2)),
+        ("hand_r", -28.8, 61.5, Some(-11.2)),
+        ("head", 0.0, 89.4, Some(-20.6)),
+        ("hips", 0.0, 54.2, None),
+        ("lower_arm_l", 21.2, 69.1, Some(-20.9)),
+        ("lower_arm_r", -21.2, 69.1, Some(-20.9)),
+        ("lower_leg_l", 9.4, 28.9, None),
+        ("lower_leg_r", -8.9, 28.9, None),
+        ("toes_l", 11.8, 1.5, Some(-14.8)),
+        ("toes_r", -11.5, 1.5, Some(-14.8)),
+        ("upper_arm_l", 11.2, 77.9, Some(-22.4)),
+        ("upper_arm_r", -11.2, 77.9, Some(-22.4)),
+        ("upper_leg_l", 7.0, 51.4, None),
+        ("upper_leg_r", -6.7, 51.4, None),
+    ] {
+        let forward = forward.map(|f: f64| f + ahead);
+        file.joints.insert(name.into(), Joint { left, up, forward, ..Joint::default() });
+    }
+    let path = RigFile::beside(&model);
+    file.save(&path).unwrap();
+    let rig = AutoRig::open(&path, Kind::Biped).unwrap();
+    (folder, rig)
+}
+
+/// Forward is counted from the middle of what is shown, so hiding the sword moves that far back.
+#[test]
+fn joints_left_behind_the_body_do_not_stop_the_binding() {
+    let (_folder, rig) = marked_human(&["Sword"], 0.0);
+    let bound = rig.bind(&|_| ()).unwrap();
+    assert_eq!(bound.whole.len(), 2);
+    // The same joints where the body is now.
+    let (_folder, rig) = marked_human(&["Sword"], 16.1);
+    let bound = rig.bind(&|_| ()).unwrap();
+    assert_eq!(bound.whole, []);
+    assert_eq!(bound.bones.len(), 53);
+    let fists = bound.poses.iter().find(|p| p.name == "fists").unwrap();
+    assert_eq!((&fists.torn, &fists.open), (&Vec::new(), &Vec::new()));
+}
+
+/// Hands whose fingers are limbs of their own are what rigs in use have. Nothing that is done for
+/// other hands may move them by a hair.
+#[test]
+fn the_fingers_of_a_usual_hand_stay_where_they_were() {
+    let (_folder, rig) = marked_human(&[], 0.0);
+    let found = rig.picture(&Sight { near: Some("hand_l".into()), ..Sight::default() }).unwrap().fingers;
+    let was = [
+        "thumb_l = [[28.5, -7.2, 60.4], [27.8, -5.7, 59.6], [27.3, -4.5, 59.1], [26.9, -3.4, 58.5]]",
+        "index_l = [[30.6, -6.0, 59.3], [30.9, -3.9, 57.8], [30.9, -2.5, 56.8], [30.9, -1.3, 56.0]]",
+        "middle_l = [[31.2, -6.7, 58.5], [31.9, -4.9, 56.5], [32.4, -3.6, 55.3], [32.7, -2.5, 54.2]]",
+        "ring_l = [[31.8, -7.6, 58.0], [32.7, -6.2, 56.0], [33.2, -5.4, 54.6], [33.7, -4.6, 53.4]]",
+        "pinky_l = [[32.2, -8.5, 57.4], [32.7, -7.8, 55.8], [33.0, -7.4, 54.8], [33.3, -7.0, 53.9]]",
+        "thumb_r = [[-28.6, -7.1, 60.3], [-27.9, -5.7, 59.6], [-27.2, -4.7, 59.1], [-26.6, -3.8, 58.5]]",
+        "index_r = [[-30.9, -4.0, 58.2], [-30.9, -2.6, 56.9], [-31.0, -1.6, 56.4], [-31.2, -0.5, 56.2]]",
+        "middle_r = [[-31.4, -6.4, 58.2], [-32.0, -4.7, 56.4], [-32.4, -3.6, 55.2], [-32.7, -2.5, 54.2]]",
+        "ring_r = [[-32.1, -7.2, 57.4], [-32.8, -6.0, 55.6], [-33.3, -5.3, 54.5], [-33.7, -4.5, 53.5]]",
+        "pinky_r = [[-32.3, -8.3, 57.0], [-32.7, -7.8, 55.6], [-33.0, -7.3, 54.7], [-33.2, -6.8, 54.0]]",
+    ];
+    assert_eq!(found, was);
+}
+
 #[test]
 fn fingers_are_found_and_close_without_tearing() {
     let (_folder, rig) = human(|_| ());
