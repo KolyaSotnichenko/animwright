@@ -7,7 +7,7 @@
    - A creature gets a draft, see below.
 4. Edit the file and call `joints` again until nothing is off. Leave out `forward` to put a joint in the middle of the body.
 5. Is it one piece with its hair, sleeves or skirt, or do limbs touch the body? Then mark regions before binding, see below. Models made from a picture or for printing usually need this.
-6. Call `bind`. Look at each test pose: does the elbow bend at the elbow, does the armpit or the hip collapse, does a hard part bend? Skin stretched near a bone usually means that this joint or its neighbour is off. Move it and bind again.
+6. Call `bind`. Look at each test pose: does the elbow bend at the elbow, does the armpit or the hip collapse, does a hard part bend? Skin stretched near a bone usually means that this joint or its neighbour is off. Move it and bind again. A thin separate piece that lies over the body, such as a shirt, a collar or a belt, moves with the body under it, unless it is a region of its own. `bind` also names a piece that the body comes through, that stands off it, that came apart from the one beside it, or that is crushed. Look at it in that pose.
 
 ```toml
 facing = "+z"
@@ -39,6 +39,7 @@ pinky_r = []                      # leave this one out
 - `bind` may say that the found fingers tore the skin and that this hand moves as a whole. The hand is usable then, but cannot close. If it should hold or grip something, write all its fingers in `[fingers]`: what you write is always used, even if it tears.
 - On a model in one piece, paint sleeves and things beside the hand as regions first. What belongs to a region with chains is never taken for a finger.
 - A closed fist, a stump or a hand of one block has no fingers to find. That is no mistake: it moves as a whole.
+- `bind` prints a line for each hand that got no fingers, and why. Short thick fingers, three or four of them beside a thumb, are found too.
 
 **A creature** starts with a draft: `pelvis`, `spine_1` and on, `leg_1_l_1` and on for what stands on the ground, the foremost pair first, `neck`, `tail`, and `limb` for everything else, such as arms, wings, fins and jaws. It knows where limbs are, not what they are, so go through it:
 

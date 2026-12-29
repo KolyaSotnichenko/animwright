@@ -8,6 +8,9 @@ const PATCHES = [
   // A picture inside the file is told by its bytes, whatever it is called.
   ['const extension = fileName.slice( fileName.lastIndexOf( \'.\' ) + 1 ).toLowerCase();',
     'const extension = this.manager.kindOf?.( content ) ?? fileName.slice( fileName.lastIndexOf( \'.\' ) + 1 ).toLowerCase();'],
+  // A TGA picture inside the file is kept as it is, and decoded by the program.
+  ['if ( this.manager.getHandler( \'.tga\' ) === null ) {',
+    'if ( this.manager.targa ) return this.manager.targa( content );\n\n\t\t\t\tif ( this.manager.getHandler( \'.tga\' ) === null ) {'],
   // A picture outside the file is fetched by the program, which can read the disk.
   ['loadTexture( textureNode, images ) {',
     `loadTexture( textureNode, images ) {

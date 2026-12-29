@@ -422,12 +422,37 @@ async function offerMotion({ motion, file }) {
     h('p', { cls: fit.refused ? 'warn' : '' }, t('Bones that it moves and the character has: {matched} of {moved}.', { matched: fit.matched, moved: fit.moved })),
     fit.unknown.length > 0 && h('p', { cls: 'm' }, t('Not in the character, and left out: {names}', { names: names(fit.unknown) })),
     fit.absent.length > 0 && h('p', { cls: 'm' }, t('Not in the file, and will stay still: {names}', { names: names(fit.absent) })),
+    fit.retargeted && !fit.refused && h('p', { cls: 'm' }, t('The bones of the file are set along other axes than the character’s, so the motion is turned to fit. Watch it before you use it.')),
     fit.refused && h('p', { cls: 'warn', role: 'alert' }, t('The skeletons do not fit, so this motion cannot be added.')),
     h('div', { cls: 'buttons', style: { justifyContent: 'flex-end', marginTop: '16px' } },
       h('button', { type: 'button', cls: 'b', id: 'dialog-close', onclick: close }, fit.refused ? t('Done') : t('Cancel')),
       !fit.refused && h('button', { type: 'button', cls: 'b p', id: 'dialog-add', onclick: add }, t('Add motion')))));
   $('dialog').hidden = false;
   $(fit.refused ? 'dialog-close' : 'dialog-add').focus();
+}
+
+/** The file of an added motion is deleted only after the person agreed. All animations in it go. */
+function askRemove({ name, file }) {
+  const names = S.data.own.filter((o) => o.file === file).map((o) => o.name);
+  const close = () => { $('dialog').hidden = true; };
+  const remove = async () => {
+    close();
+    try {
+      await invoke('remove_motion', { name });
+      await refresh();
+      toast(t('Removed: {names}.', { names: names.join(', ') }));
+    } catch (error) {
+      failed(error, t('The motion could not be removed'));
+    }
+  };
+  fill($('dialog'), h('section', { role: 'dialog', 'aria-label': t('Remove the added motion'), 'aria-modal': true },
+    h('h2', {}, t('Remove the added motion')),
+    h('p', {}, t('The file “{file}” is deleted, with: {names}', { file, names: names.join(', ') })),
+    h('div', { cls: 'buttons', style: { justifyContent: 'flex-end', marginTop: '16px' } },
+      h('button', { type: 'button', cls: 'b', id: 'dialog-close', onclick: close }, t('Cancel')),
+      h('button', { type: 'button', cls: 'b p', id: 'dialog-add', onclick: remove }, t('Delete')))));
+  $('dialog').hidden = false;
+  $('dialog-close').focus();
 }
 
 /** `fresh` says whether a new character was made. It is null when nothing was saved. */
@@ -578,7 +603,10 @@ function clips() {
     }),
     !S.data.clips.length && h('p', { cls: 'm' }, t('No clips yet.')),
     own.length > 0 && h('div', { cls: 'head' }, h('h2', {}, t('From the model')), sign('info', t('Animations in the model file'), 'm', t('You can watch them and make sprites of them. The agent sees them too and can use them as a reference.'))),
-    own.map((o) => h('button', { type: 'button', cls: o.id === S.id ? 'lit' : '', 'aria-pressed': o.id === S.id, onclick: () => select(o.id) }, sign('own', t('An animation of the model'), 'm'), h('span', { cls: 'grow' }, o.name))),
+    own.map((o) => {
+      const row = h('button', { type: 'button', cls: o.id === S.id ? 'lit' : '', 'aria-pressed': o.id === S.id, onclick: () => select(o.id) }, sign('own', t('An animation of the model'), 'm'), h('span', { cls: 'grow' }, o.name));
+      return o.file ? h('div', { cls: 'added' }, row, tool('close', t('Remove the added motion'), '', () => askRemove(o))) : row;
+    }),
   );
 }
 

@@ -22,10 +22,12 @@ pub enum Kind {
     Cloth,
     Limit,
     Through,
+    /// Clothes and other thin things over the body.
+    Pieces,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 11] = [
+    pub const ALL: [Kind; 12] = [
         Kind::Hit,
         Kind::Force,
         Kind::Slide,
@@ -35,6 +37,7 @@ impl Kind {
         Kind::Fingers,
         Kind::Face,
         Kind::Cloth,
+        Kind::Pieces,
         Kind::Limit,
         Kind::Through,
     ];
@@ -52,6 +55,7 @@ impl Kind {
             Kind::Cloth => "cloth",
             Kind::Limit => "limit",
             Kind::Through => "through",
+            Kind::Pieces => "pieces",
         }
     }
 }
@@ -156,6 +160,7 @@ pub fn check(clip: &Clip, rig: &Rig, motion: &Motion) -> Report {
     }
 
     detail::check(clip, rig, frames, &mut checks);
+    crate::shell::check(clip, rig, frames, &mut checks);
     for fault in object::faults(clip, rig, frames) {
         match fault {
             Fault::Limit(what, over) => worst(Kind::Limit, &over, 0.0, what, &mut checks),

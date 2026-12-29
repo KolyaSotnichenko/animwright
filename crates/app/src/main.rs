@@ -402,6 +402,17 @@ async fn motion_only(app: AppHandle, path: PathBuf) -> Answer<bool> {
     slow(&app, move |_| Ok(std::fs::read(&path).is_ok_and(|bytes| own::motion_only(&bytes)))).await
 }
 
+/// Deletes an added motion file, named by one of its animations.
+#[tauri::command]
+async fn remove_motion(app: AppHandle, name: String) -> Answer<()> {
+    slow(&app, move |app| {
+        let state = app.state::<App>();
+        let _one = locked(&state.writing);
+        state.current()?.remove_motion(&name)
+    })
+    .await
+}
+
 /// How the animations of a motion file suit the open character. The file is kept for `add_motion`.
 #[tauri::command]
 async fn motion_fit(app: AppHandle, path: PathBuf) -> Answer<Value> {
@@ -785,6 +796,7 @@ fn main() -> ExitCode {
             motion_only,
             motion_fit,
             add_motion,
+            remove_motion,
             new_place,
             examine,
             adopt_model,

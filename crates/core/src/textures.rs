@@ -41,7 +41,8 @@ fn picture(bytes: &[u8]) -> bool {
         || (bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP"))
 }
 
-/// Kinds of pictures that nothing here can read. They are found all the same, so that the person is
+/// Kinds of pictures that are found by their ending: nothing here reads them, or, as with TGA, only
+/// the window does. They are found all the same, so that the person is
 /// not told that a file which lies there is missing. Some have no first bytes to tell them by.
 const UNREADABLE: [&str; 4] = ["tga", "dds", "psd", "exr"];
 

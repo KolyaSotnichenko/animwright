@@ -310,6 +310,9 @@ pub struct Rig {
     pub mesh: Mesh,
     /// Fingers, face and cloth.
     pub details: Details,
+    /// What lies over what, found at the first check. Only for a model whose skeleton Animwright made
+    /// and that has thin things over its body.
+    pub(crate) layers: Option<std::sync::Arc<std::sync::OnceLock<crate::shell::Layers>>>,
 }
 
 /// Height of the example that the default limits were chosen on.
@@ -514,7 +517,11 @@ impl Rig {
             }
             false => surface.values().flatten().map(|p| p.z).fold(joints[&Bone::Head].z, f64::max),
         };
+        let marked = document.as_json().asset.extras.as_ref().is_some_and(|extras| {
+            serde_json::from_str::<serde_json::Value>(extras.get()).is_ok_and(|v| v[crate::shell::MARK] == true)
+        });
         let mut rig = Self {
+            layers: marked.then(Default::default),
             kind: character.kind,
             bones,
             feet,

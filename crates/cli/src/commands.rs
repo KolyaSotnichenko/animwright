@@ -15,7 +15,7 @@ use animwright_view::{View, Zoom};
 use anyhow::{Context, Result, bail};
 use serde_json::json;
 
-use crate::carry::carry_set;
+use crate::carry::{carry_motions, carry_set};
 use crate::progress::{Watch, heartbeat, say};
 use crate::work::{Figure, load_rig};
 use crate::{body, mcp, window, work};
@@ -456,7 +456,8 @@ fn vary(figure: &Figure, clip: &Path, out: &Path, count: usize, keep: usize, see
 fn carry(from: &Path, to: &Path) -> Result<bool> {
     let open =
         |path: &Path| Project::of_character(path).with_context(|| format!("{} is not a {CHARACTER}", path.display()));
-    let (rig, set) = carry_set(&open(from)?, &open(to)?)?;
+    let (from, to) = (open(from)?, open(to)?);
+    let (rig, set) = carry_set(&from, &to)?;
     let mut passed = true;
     for one in set {
         match one.report {
@@ -469,6 +470,10 @@ fn carry(from: &Path, to: &Path) -> Result<bool> {
                 println!("SKIP {}: {error:#}", one.clip);
             }
         }
+    }
+    for name in carry_motions(&from, &to)? {
+        passed = false;
+        println!("SKIP {name}: its motion is for other bones, or is there already");
     }
     Ok(passed)
 }

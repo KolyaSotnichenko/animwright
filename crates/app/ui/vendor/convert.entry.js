@@ -2,6 +2,7 @@
 import { LoadingManager, PropertyBinding, Texture } from 'three';
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
 import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
+import { TGALoader } from 'three/addons/loaders/TGALoader.js';
 
 /**
  * The animations of the file that move something in it, under names that a person can tell apart.
@@ -22,7 +23,29 @@ function moving(model, file) {
   return clips;
 }
 
-/** The kind of a picture by its first bytes, as the end of a file name. */
+/** Bytes of a picture inside the file, which is text in a file that is written in words. */
+const bytesOf = (content) => (typeof content === 'string' ? Uint8Array.from(atob(content), (c) => c.charCodeAt(0)) : new Uint8Array(content));
+
+/** TGA has no first bytes to tell it by. Newer files end with these words. */
+const FOOTER = 'TRUEVISION-XFILE.';
+const signed = (bytes) => String.fromCharCode(...bytes.subarray(-FOOTER.length - 1, -1)) === FOOTER;
+
+/** Whether the header is one of a TGA picture that can be decoded whole. */
+function sane(bytes) {
+  if (bytes.length < 19) return false;
+  const [id, map, type] = bytes;
+  const two = (at) => bytes[at] + 256 * bytes[at + 1];
+  const [colors, width, height, depth] = [two(5), two(12), two(14), bytes[16]];
+  const indexed = type === 1 || type === 9;
+  if (![1, 2, 3, 9, 10, 11].includes(type) || map !== (indexed ? 1 : 0) || (indexed && (colors > 256 || bytes[7] !== 24 || depth !== 8))) return false;
+  if (![8, 16, 24, 32].includes(depth) || !width || !height || width > 16384 || height > 16384) return false;
+  const start = 18 + id + (indexed ? colors * 3 : 0);
+  // A run of one colour takes less room than its pixels, but never less than one in 128 of them.
+  const least = type < 9 ? width * height * depth / 8 : width * height / 128;
+  return bytes.length >= start + least;
+}
+
+/** The kind of a picture by its first bytes, as the end of a file name. TGA is told by its last ones. */
 function kindOf(content) {
   // Text in a file that is written in words, bytes in one that is not.
   const start = typeof content === 'string' ? Uint8Array.from(atob(content.slice(0, 16)), (c) => c.charCodeAt(0)) : new Uint8Array(content, 0, Math.min(16, content.byteLength));
@@ -32,24 +55,49 @@ function kindOf(content) {
   if (begins(0x42, 0x4d)) return 'bmp';
   if (begins(0x52, 0x49, 0x46, 0x46, null, null, null, null, 0x57, 0x45, 0x42, 0x50)) return 'webp';
   if (begins(0x49, 0x49, 0x2a, 0) || begins(0x4d, 0x4d, 0, 0x2a)) return 'tif';
-  return null;
+  const end = typeof content === 'string' ? bytesOf(content.slice(-28)) : new Uint8Array(content);
+  return signed(end) ? 'tga' : null;
 }
 
-/** For a texture whose picture is not in the file: an empty one that says where to look. */
-function outside(node, video, image) {
+/**
+ * For a texture whose picture the loader of three.js does not read: an empty one that keeps a TGA
+ * picture from inside the file, or says where to look.
+ */
+function outside(node, video, image, pictures) {
   if (typeof image === 'string' && /^(blob|data):/.test(image)) return null;
   // The way from the FBX first, and then where its maker had it.
   const names = [video?.RelativeFilename, node.RelativeFilename, video?.Filename, node.FileName].filter(Boolean);
   const texture = new Texture();
+  if (pictures.has(image)) texture.userData.tga = pictures.get(image);
   texture.userData.names = [...new Set(names)];
+  // Something is in the file, and it is of a kind that nothing here reads.
+  texture.userData.inside = video?.Content?.length > 0 || video?.Content?.byteLength > 0;
   return texture;
 }
 
 const PICTURES = { png: 'image/png', jpg: 'image/jpeg', bmp: 'image/bmp', webp: 'image/webp', tif: 'image/tiff' };
 
-async function decoded(bytes) {
+/** A TGA picture drawn, or null. Without `alpha` it is opaque: a canvas would lose colour under what is clear. */
+function targa(bytes, alpha) {
+  if (!sane(bytes)) return null;
+  try {
+    const { data, width, height } = new TGALoader().parse(bytes.slice().buffer);
+    if (!alpha) for (let i = 3; i < data.length; i += 4) data[i] = 255;
+    const canvas = document.createElement('canvas');
+    Object.assign(canvas, { width, height });
+    canvas.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(data.buffer), width, height), 0, 0);
+    return canvas;
+  } catch {
+    return null;
+  }
+}
+
+async function decoded(bytes, name, alpha) {
+  const kind = kindOf(bytes);
+  // By the ending or by the words at the end, and then only with a sound header.
+  if (kind === 'tga' || (!kind && /\.tga$/i.test(name))) return targa(new Uint8Array(bytes), alpha);
   const image = new Image();
-  const url = URL.createObjectURL(new Blob([bytes], { type: PICTURES[kindOf(bytes)] ?? '' }));
+  const url = URL.createObjectURL(new Blob([bytes], { type: PICTURES[kind] ?? '' }));
   try {
     image.src = url;
     await image.decode();
@@ -77,15 +125,23 @@ async function textured(model, fetch) {
   });
   const missing = [];
   for (const texture of new Set(uses.map((use) => use.texture))) {
-    const { names } = texture.userData;
+    const { names, tga, inside } = texture.userData;
     delete texture.userData.names;
+    delete texture.userData.tga;
+    delete texture.userData.inside;
     if (names) {
-      const { bytes, looked } = names.length ? await fetch(names) : { looked: [] };
-      const image = bytes && await decoded(bytes);
+      // Whether anything is seen through it.
+      const alpha = uses.some((use) => use.texture === texture && (use.material.transparent || use.material.alphaTest > 0 || use.slot === 'alphaMap'));
+      let image = tga && targa(bytesOf(tga), alpha);
+      let found = {};
+      if (!image) {
+        found = names.length ? await fetch(names) : { looked: [] };
+        image = found.bytes && await decoded(found.bytes, baseName(names[0] ?? ''), alpha);
+      }
       if (image) {
         texture.image = image;
         texture.needsUpdate = true;
-      } else missing.push({ name: baseName(names[0] ?? texture.name), looked, unreadable: !!bytes });
+      } else missing.push({ name: baseName(names[0] ?? texture.name), looked: found.looked ?? [], unreadable: !!found.bytes || inside });
     } else if (!(texture.image?.width > 0)) missing.push({ name: texture.name, looked: [], unreadable: true });
   }
   for (const { material, slot, texture } of uses) if (!(texture.image?.width > 0)) material[slot] = null;
@@ -99,7 +155,17 @@ async function textured(model, fetch) {
  */
 export async function fbxToGlb(data, file, fetch) {
   const manager = new LoadingManager();
-  Object.assign(manager, { kindOf, outside });
+  // TGA pictures inside the file, under the names that the loader carries instead of them.
+  const targas = new Map();
+  Object.assign(manager, {
+    kindOf,
+    outside: (node, video, image) => outside(node, video, image, targas),
+    targa: (content) => {
+      const key = `tga:${targas.size}`;
+      targas.set(key, content);
+      return key;
+    },
+  });
   // Pictures inside the file are read later than the model itself.
   const pictures = new Promise((resolve) => { manager.onLoad = resolve; });
   let waiting = false;

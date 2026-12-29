@@ -16,6 +16,7 @@ mod model;
 mod patch;
 mod pose;
 mod region;
+mod stubs;
 mod volume;
 mod write;
 
@@ -27,15 +28,17 @@ use anyhow::{Context, Result, bail};
 use glam::Vec3;
 use image::RgbImage;
 
+pub use animwright_core::shell::{Damage, Harm};
 pub use bind::{Cut, Weights};
 pub use draw::{Painter, Plain, Shown, describe};
 pub use file::{Facing, Joint, Kind, Part, Region, RigFile, Side, Soft, Stroke, Up};
-pub use fingers::Finger;
+pub use fingers::{Finger, Whole, Why};
 pub use joints::{BIPED, Bone, Mark};
 pub use limbs::Limb;
 pub use model::Model;
 pub use pose::{TestPose, Torn};
 
+use animwright_core::shell::{Layers, Surface};
 use region::Regions;
 use volume::Volume;
 
@@ -58,6 +61,10 @@ pub struct Bound {
     patch: Option<patch::Patch>,
     /// What the regions of the file became, and what is odd about them and the hands.
     pub regions: Vec<String>,
+    /// The hands that move as a whole, and why.
+    pub whole: Vec<Whole>,
+    /// Whether thin pieces lie over the body, which the checks of clips then watch.
+    shells: bool,
 }
 
 /// How to look at the model. Everything may be left out.
@@ -275,8 +282,9 @@ impl AutoRig {
         let loose = |i: usize| regions.as_ref().is_some_and(|r| r.is_woven(i));
         let hands = fingers::all(&self.file, &self.model, &marks, &loose)?;
         fingers::bones(&hands.fingers, &mut bones);
+        let layers = layers(&self.model, |name| self.file.rigid.contains_key(name));
         let bind::Binding { weights, cut } =
-            bind::bind(&self.file, &self.model, &self.volume, &bones, regions.as_ref(), &hands, progress)?;
+            bind::bind(&self.file, &self.model, &self.volume, &bones, regions.as_ref(), (&hands, &layers), progress)?;
         let mut about = Vec::new();
         let mut patch = None;
         if let Some(regions) = &regions {
@@ -293,18 +301,29 @@ impl AutoRig {
         if let Some(patch) = &patch {
             about.push(format!("{} holes under such parts closed with new skin, \"{}\"", patch.holes, patch::NAME));
         }
-        let mut bound = Bound { bones, weights, poses: Vec::new(), cut, regions: about, patch };
+        let mut bound = Bound {
+            bones,
+            weights,
+            poses: Vec::new(),
+            cut,
+            regions: about,
+            whole: hands.whole,
+            patch,
+            shells: layers.any(),
+        };
         let (model, weights) = self.patched(&bound);
-        bound.poses = pose::poses(&self.file, &model, &bound.bones, &weights, &bound.cut);
-        self.keep_whole(&mut bound, &hands.given);
+        let poses = pose::poses(&self.file, &model, &bound.bones, &weights, &bound.cut, &layers, regions.as_ref());
+        drop((model, weights));
+        bound.poses = poses;
+        self.keep_whole(&mut bound, &hands.given, &layers, regions.as_ref());
         Ok(bound)
     }
 
     /// A hand whose skin tears when it closes had something else taken for fingers. It is better whole.
-    fn keep_whole(&self, bound: &mut Bound, given: &[bool; 2]) {
+    fn keep_whole(&self, bound: &mut Bound, given: &[bool; 2], layers: &Layers, regions: Option<&Regions>) {
         let Some(fists) = bound.poses.iter().find(|p| p.name == pose::FISTS) else { return };
         let sides = ["l", "r"].into_iter().zip(given);
-        let torn: Vec<(&str, f32)> = sides
+        let torn: Vec<(&'static str, f32)> = sides
             .filter(|(_, given)| !**given)
             .map(|(side, _)| (side, fists.worst(side)))
             .filter(|(_, worst)| *worst > pose::RUINED)
@@ -315,13 +334,14 @@ impl AutoRig {
         for (side, worst) in torn {
             let patched = bound.patch.iter_mut().flat_map(|p| &mut p.weights);
             fingers::fold(side, &mut bound.bones, bound.weights.iter_mut().flatten().chain(patched));
+            bound.whole.push(Whole { side, why: Why::Torn });
             bound.regions.push(format!(
                 "? the fingers found on hand_{side} tore the skin (up to {worst:.0}x), so this hand moves as a whole: \
                  look at it with `near = \"hand_{side}\"` and write its fingers in [fingers] if it has any"
             ));
         }
         let (model, weights) = self.patched(bound);
-        bound.poses = pose::poses(&self.file, &model, &bound.bones, &weights, &bound.cut);
+        bound.poses = pose::poses(&self.file, &model, &bound.bones, &weights, &bound.cut, layers, regions);
     }
 
     /// The model and its weights together with the new skin.
@@ -347,8 +367,7 @@ impl AutoRig {
         if model == folder.join(&self.file.model) {
             bail!("output must not be the model itself, or the original would be lost");
         }
-        let bytes =
-            write::glb(&self.file, &self.model, &bound.bones, &bound.weights, &bound.cut, bound.patch.as_ref())?;
+        let bytes = write::glb(&self.file, &self.model, bound)?;
         std::fs::write(&model, bytes).with_context(|| format!("cannot write {}", model.display()))?;
         let character = folder.join("character.toml");
         let new_character = !character.exists();
@@ -433,4 +452,14 @@ fn read(at: &Path, file: &RigFile) -> Result<(Model, Volume)> {
     let model = Model::read(bytes, file)?;
     let volume = Volume::new(&model, |name| file.rigid.contains_key(name));
     Ok((model, volume))
+}
+
+/// What lies over what in the model. `held` names nodes that are hard things of their own.
+fn layers(model: &model::Model, held: impl Fn(&str) -> bool) -> Layers {
+    let mut surfaces = Vec::new();
+    for p in &model.parts {
+        let (name, points, triangles) = (p.name.as_str(), p.points.clone(), p.triangles.clone());
+        surfaces.push(Surface { name, points, triangles, held: held(&p.name) });
+    }
+    Layers::new(&surfaces, model.height)
 }

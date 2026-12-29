@@ -101,6 +101,9 @@ aside { flex: none; background: var(--panel); overflow-y: auto; }
 #clips .f { margin-bottom: 8px; }
 #clips button { display: flex; align-items: center; gap: 10px; width: 100%; padding: 2px 8px 2px 4px; text-align: left; }
 #clips .grow { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#clips .added { display: flex; align-items: center; gap: 2px; }
+#clips .added button:first-child { flex: 1; min-width: 0; }
+#clips .added button.i { width: auto; padding: 2px 4px; flex: none; }
 #clips button:hover { background: var(--tile); }
 #clips button.lit { background: var(--picked); }
 .thumb { flex: none; width: 40px; height: 40px; border-radius: 3px; background: var(--thumb) center / cover; }

@@ -41,6 +41,7 @@ export const CHECKS = {
   fingers: [t('Fingers'), t('How far a finger bends, in percent of what a hand allows.'), 'fingers'],
   face: [t('Face'), t('How far the eyes turn and the face is pulled, in percent of what looks natural.'), 'face'],
   cloth: [t('Cloth'), t('How deep the body comes through the cloth and how far it stretches, in percent of what is allowed.'), 'cloth'],
+  pieces: [t('Clothes'), t('Whether the body comes through what lies over it and whether that comes apart or is crushed, in percent of what is allowed.'), 'cloth'],
   through: [t('Through a part'), t('How deep one part of the object goes into another.'), 'through'],
 };
 
@@ -50,7 +51,7 @@ const length = (value) => t('{n} cm', { n: number(value * 100, 1) });
 const distance = (check, value) => check.pixels ? t('{n} px', { n: number(value, 1) }) : length(value);
 
 /** Checks that join several measures, so that only the share of the limit means something. */
-const SHARES = ['fingers', 'face', 'cloth'];
+const SHARES = ['fingers', 'face', 'cloth', 'pieces'];
 
 /** `short` leaves out the word before a number that has an icon. */
 export function measured(check, short = false) {

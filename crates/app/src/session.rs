@@ -131,7 +131,7 @@ impl Session {
             "kind": Character::read(&project.character()).ok().map(|c| c.kind),
             "sprites": Settings::load(project.root()).map_or_else(|e| json!({ "error": format!("{e:#}") }), |s| json!(s)),
             "clips": clips,
-            "own": self.player.iter().flat_map(Player::list).map(|o| json!({ "id": format!("{OWN}{}", o.name), "name": o.name })).collect::<Vec<_>>(),
+            "own": self.own_list(),
             "marks": marks,
             "taste": project.taste()?,
             "activity": project.activity()?,
@@ -176,6 +176,16 @@ impl Session {
             }
         };
         Ok(json!({ "name": name, "checks": checks, "passed": passed }))
+    }
+
+    /// The animations of the model and of the added motion files. `file` names the file of the latter.
+    fn own_list(&self) -> Vec<Value> {
+        let Some(player) = self.player.as_ref() else { return Vec::new() };
+        let one = |o: animwright_core::own::Own| {
+            let file = player.file(&o.name).and_then(|f| f.file_name()).map(|f| f.to_string_lossy().into_owned());
+            json!({ "id": format!("{OWN}{}", o.name), "name": o.name, "file": file })
+        };
+        player.list().into_iter().map(one).collect()
     }
 
     /// One clip with its motion. Without a version it is the file as it is now.
@@ -255,6 +265,12 @@ impl Session {
             .and_then(|()| std::fs::rename(&temporary, &path))
             .with_context(|| format!("cannot write {}", path.display()))?;
         Ok(fit.animations)
+    }
+
+    /// Deletes the motion file that an added animation came from, with all that is in it.
+    pub fn remove_motion(&self, name: &str) -> Result<()> {
+        let file = self.player()?.file(name).context("this animation is in the model and stays there")?;
+        std::fs::remove_file(file).with_context(|| format!("cannot delete {}", file.display()))
     }
 
     fn player(&self) -> Result<&Player> {

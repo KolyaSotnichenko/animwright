@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 
+use animwright_core::shell::{self, Damage, Layers};
 use glam::{Quat, Vec3};
 
 use crate::bind::{Cut, Weights};
@@ -10,6 +11,7 @@ use crate::file::{Kind, RigFile};
 use crate::fingers::{self, DIGITS};
 use crate::joints::Bone;
 use crate::model::Model;
+use crate::region::Regions;
 
 /// An edge longer than this many times its length looks torn. Well bound people reach about 4 at the
 /// neck and in the armpits, where nobody sees it, and skin without soft borders between bones 5 to 18.
@@ -26,6 +28,8 @@ pub struct TestPose {
     /// Points of every surface in this pose, in the order of the model.
     pub points: Vec<Vec<Vec3>>,
     pub torn: Vec<Torn>,
+    /// What goes wrong between the separate pieces of the model.
+    pub damage: Vec<Damage>,
     /// Where to look at it from. Empty when the whole body matters.
     pub(crate) views: Vec<Frame>,
     /// Triangles that would stand in front of what the pose shows.
@@ -51,7 +55,15 @@ pub struct Torn {
 
 type Turns = HashMap<usize, Quat>;
 
-pub fn poses(file: &RigFile, model: &Model, bones: &[Bone], weights: &[Vec<Weights>], cut: &Cut) -> Vec<TestPose> {
+pub fn poses(
+    file: &RigFile,
+    model: &Model,
+    bones: &[Bone],
+    weights: &[Vec<Weights>],
+    cut: &Cut,
+    layers: &Layers,
+    regions: Option<&Regions>,
+) -> Vec<TestPose> {
     let mut named: Vec<(&'static str, Turns)> = match file.kind {
         Kind::Biped => biped(bones),
         Kind::Creature => creature(file, bones),
@@ -60,12 +72,23 @@ pub fn poses(file: &RigFile, model: &Model, bones: &[Bone], weights: &[Vec<Weigh
     if !swing.is_empty() {
         named.push(("swing", swing));
     }
+    let flat: Vec<Weights> = weights.iter().flatten().copied().collect();
+    let bone_of = |p: usize| bones[flat[p][0].0 as usize].name.clone();
+    // Hair and cloth with bones of their own move apart from the body by design.
+    let swings = |p: usize| regions.is_some_and(|r| p < r.of_point.len() && r.is_woven(p));
     let mut poses: Vec<TestPose> = named
         .into_iter()
         .map(|(name, turns)| {
             let (points, _) = skin(model, bones, weights, &place(bones, &turns));
             let torn = torn(model, bones, weights, &points, cut, GRAIN);
-            TestPose { name, points, torn, views: Vec::new(), hidden: Cut::new() }
+            let damage = if name == "swing" {
+                Vec::new()
+            } else {
+                let all: Vec<Vec3> = points.iter().flatten().copied().collect();
+                let alone = |p: usize| (flat[p][0].1 >= shell::ALONE).then_some(usize::from(flat[p][0].0));
+                layers.damage(&all, cut, &bone_of, &alone, &swings)
+            };
+            TestPose { name, points, torn, damage, views: Vec::new(), hidden: Cut::new() }
         })
         .collect();
     poses.extend(fists(model, bones, weights, cut));
@@ -145,7 +168,7 @@ fn fists(model: &Model, bones: &[Bone], weights: &[Vec<Weights>], cut: &Cut) -> 
             part.triangles.iter().map(|t| !t.iter().all(|i| arm(&weights[*i as usize]))).collect()
         });
     let hidden = hidden.collect();
-    Some(TestPose { name: FISTS, points, torn, views, hidden })
+    Some(TestPose { name: FISTS, points, torn, damage: Vec::new(), views, hidden })
 }
 
 fn pitch(degrees: f32) -> Quat {
@@ -317,7 +340,8 @@ mod tests {
             .iter()
             .map(|part| part.iter().map(|w| [(strongest(w), 1.0), (0, 0.0), (0, 0.0), (0, 0.0)]).collect())
             .collect();
-        let hard = poses(&rig.file, &rig.model, &bound.bones, &hard, &Cut::new());
+        let layers = crate::layers(&rig.model, |_| false);
+        let hard = poses(&rig.file, &rig.model, &bound.bones, &hard, &Cut::new(), &layers, None);
         assert_eq!((torn(&bound.poses), torn(&hard) > 5), (0, true));
     }
 
@@ -343,13 +367,15 @@ mod tests {
             *weights = [(palm, 1.0), (0, 0.0), (0, 0.0), (0, 0.0)];
         }
         let (model, weights) = rig.patched(&bound);
-        let poses = self::poses(&rig.file, &model, &bound.bones, &weights, &bound.cut);
+        let layers = crate::layers(&rig.model, |_| false);
+        let poses = self::poses(&rig.file, &model, &bound.bones, &weights, &bound.cut, &layers, None);
+        drop((model, weights));
         bound.poses = poses;
 
         // Whoever wrote the fingers has seen them.
-        rig.keep_whole(&mut bound, &[true, false]);
+        rig.keep_whole(&mut bound, &[true, false], &layers, None);
         assert_eq!((count(&bound.bones, "l"), count(&bound.bones, "r")), (15, 15));
-        rig.keep_whole(&mut bound, &[false, false]);
+        rig.keep_whole(&mut bound, &[false, false], &layers, None);
         assert_eq!((count(&bound.bones, "l"), count(&bound.bones, "r")), (0, 15));
         assert!(bound.regions.iter().any(|r| r.contains("found on hand_l tore the skin")), "{:?}", bound.regions);
         assert!(bound.poses.iter().all(|p| p.torn.is_empty()));

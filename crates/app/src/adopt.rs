@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use animwright_cli::carry::carry_set;
+use animwright_cli::carry::{carry_motions, carry_set};
 use animwright_core::adopt::inspect;
 use animwright_core::anatomy::PartKind;
 use animwright_core::object::{Drive, candidates, posed};
@@ -303,10 +303,14 @@ pub fn create(folder: &Path, model: &Path, name: &str, mut character: Character)
     write(folder, &character)
 }
 
-/// Takes the clips of another character along. Returns the names of those that had to stay.
+/// Takes the clips and the added motions of another character along. Returns the names of those
+/// that had to stay.
 pub fn carry(from: &Project, folder: &Path) -> Result<Vec<String>> {
-    let (_, set) = carry_set(from, &Project::open(folder)?)?;
-    Ok(set.into_iter().filter(|c| c.report.is_err()).map(|c| c.clip).collect())
+    let to = Project::open(folder)?;
+    let (_, set) = carry_set(from, &to)?;
+    let mut left: Vec<String> = set.into_iter().filter(|c| c.report.is_err()).map(|c| c.clip).collect();
+    left.extend(carry_motions(from, &to)?);
+    Ok(left)
 }
 
 /// Changes the character of an open project.
@@ -374,6 +378,47 @@ mod tests {
         change(&folder, Character { hide: vec!["2H_Sword".into()], ..character }).unwrap();
         let read = Character::read(&folder.join(CHARACTER)).unwrap();
         assert_eq!((read.hide.len(), read.model), (1, "Hero.glb".into()));
+    }
+
+    #[test]
+    fn added_motions_go_to_another_character_and_can_be_removed() {
+        let place = tempfile::tempdir().unwrap();
+        let knight = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/knight/Knight.glb");
+        let folder = |name: &str, model: &Path| {
+            let folder = place.path().join(name);
+            create(&folder, model, name, Character::default()).unwrap();
+            folder
+        };
+        let (old, new) = (folder("old", &knight), folder("new", &knight));
+        let human = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/human/human.glb");
+        let session = crate::session::Session::open(&old).unwrap();
+        // A file of the knight's bones: his own, with the animations.
+        session.add_motion(&std::fs::read(&knight).unwrap(), "moves").unwrap();
+        let from = Project::open(&old).unwrap();
+
+        assert_eq!(carry(&from, &new).unwrap(), Vec::<String>::new());
+        assert!(new.join("motions/moves.glb").is_file());
+        // Carried again, what is there is left alone and said to be.
+        assert_eq!(carry(&from, &new).unwrap(), ["moves"]);
+        // Other bones: the file stays behind, and is named.
+        let other = place.path().join("other");
+        let example = human.parent().unwrap();
+        create(&other, &human, "other", Character::read(&example.join(CHARACTER)).unwrap()).unwrap();
+        assert_eq!(carry(&from, &other).unwrap(), ["moves"]);
+        assert!(!other.join("motions/moves.glb").exists());
+
+        let session = crate::session::Session::open(&new).unwrap();
+        let own = |session: &crate::session::Session| session.overview().unwrap()["own"].as_array().unwrap().clone();
+        let all = own(&session);
+        let added: Vec<_> = all.iter().filter(|o| !o["file"].is_null()).collect();
+        assert!(!added.is_empty() && added.iter().all(|o| o["file"] == "moves.glb"));
+        let in_model = all.iter().find(|o| o["file"].is_null()).unwrap()["name"].as_str().unwrap();
+        assert!(session.remove_motion(in_model).is_err());
+        session.remove_motion(added[0]["name"].as_str().unwrap()).unwrap();
+        assert!(!new.join("motions/moves.glb").exists());
+        let (session, done) = session.reread();
+        done.unwrap();
+        assert_eq!(own(&session).len(), all.len() - added.len());
     }
 
     #[test]

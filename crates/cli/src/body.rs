@@ -3,7 +3,7 @@
 use std::fmt::Write;
 use std::path::Path;
 
-use animwright_autorig::{AutoRig, Kind, Side, Sight, describe};
+use animwright_autorig::{AutoRig, Kind, Side, Sight, Why, describe};
 use animwright_core::Character;
 use anyhow::{Result, bail};
 use image::RgbImage;
@@ -87,13 +87,21 @@ pub fn bind(path: &Path, progress: &(dyn Fn(f32) + Sync)) -> Result<Picture> {
     for line in &bound.regions {
         let _ = writeln!(text, "{line}");
     }
+    // The torn ones are told among the lines above, with how far they tore.
+    for hand in bound.whole.iter().filter(|h| h.why != Why::Torn) {
+        let _ = writeln!(text, "{}", hand.describe());
+    }
     for pose in &bound.poses {
         let torn: Vec<String> =
             pose.torn.iter().map(|t| format!("{} ({} edges, up to {:.1}x)", t.bone, t.edges, t.worst)).collect();
         let _ = match torn.as_slice() {
-            [] => writeln!(text, "{}: no torn skin", pose.name),
+            [] if pose.damage.is_empty() => writeln!(text, "{}: no torn skin", pose.name),
+            [] => Ok(()),
             _ => writeln!(text, "{}: skin stretched near {}", pose.name, torn.join(", ")),
         };
+        for damage in &pose.damage {
+            let _ = writeln!(text, "{}: {}", pose.name, damage.describe());
+        }
     }
     if saved.new_character {
         let _ = writeln!(text, "wrote {}", saved.character.display());

@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { deflateSync } from 'node:zlib';
+import { deflateSync, inflateSync } from 'node:zlib';
 import { REPO, scenario } from './lib.mjs';
 
 // ---- Files ----
@@ -17,8 +17,10 @@ const CRC = Array.from({ length: 256 }, (_, n) => {
 });
 const crc = (bytes) => (bytes.reduce((c, b) => CRC[(c ^ b) & 255] ^ (c >>> 8), 0xffffffff) ^ 0xffffffff) >>> 0;
 
-/** A red picture of 2 by 2. */
-function png() {
+const RED = [255, 0, 0];
+
+/** A picture of rows of `[r, g, b]`, the top row first. A red one of 2 by 2 when none is given. */
+function png(rows = [[RED, RED], [RED, RED]]) {
   const chunk = (name, data) => {
     const body = Buffer.concat([Buffer.from(name), data]);
     const out = Buffer.alloc(body.length + 8);
@@ -27,10 +29,64 @@ function png() {
     out.writeUInt32BE(crc(body), body.length + 4);
     return out;
   };
-  const header = Buffer.from([0, 0, 0, 2, 0, 0, 0, 2, 8, 2, 0, 0, 0]);
-  const row = [0, 255, 0, 0, 255, 0, 0];
+  const header = Buffer.from([0, 0, 0, rows[0].length, 0, 0, 0, rows.length, 8, 2, 0, 0, 0]);
+  const lines = rows.flatMap((row) => [0, ...row.flat()]);
   return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10]), chunk('IHDR', header),
-    chunk('IDAT', deflateSync(Buffer.from([...row, ...row]))), chunk('IEND', Buffer.alloc(0))]);
+    chunk('IDAT', deflateSync(Buffer.from(lines))), chunk('IEND', Buffer.alloc(0))]);
+}
+
+/**
+ * The same picture as a TGA file. It starts with the bottom row unless `top`. `rle` writes runs of one
+ * colour as one, `alpha` adds a fourth byte, and `footer` the words that newer files end with.
+ */
+function tga(rows, { rle = false, top = false, alpha = null, footer = false } = {}) {
+  const depth = alpha === null ? 24 : 32;
+  const header = Buffer.alloc(18);
+  header[2] = rle ? 10 : 2;
+  header.writeUInt16LE(rows[0].length, 12);
+  header.writeUInt16LE(rows.length, 14);
+  header[16] = depth;
+  header[17] = (top ? 0x20 : 0) | (alpha === null ? 0 : 8);
+  const pixel = ([r, g, b]) => (alpha === null ? [b, g, r] : [b, g, r, alpha]);
+  const body = (top ? rows : [...rows].reverse()).flatMap((row) => {
+    if (!rle) return row.flatMap(pixel);
+    const out = [];
+    for (let i = 0, n = 1; i < row.length; i += n) {
+      for (n = 1; i + n < row.length && String(row[i + n]) === String(row[i]); n++);
+      out.push((n > 1 ? 0x80 : 0) | (n - 1), ...pixel(row[i]));
+    }
+    return out;
+  });
+  const end = footer ? Buffer.concat([Buffer.alloc(8), Buffer.from('TRUEVISION-XFILE.\0')]) : Buffer.alloc(0);
+  return Buffer.concat([header, Buffer.from(body), end]);
+}
+
+/** The rows of `[r, g, b]` of a PNG of 8 bits, with or without alpha. */
+function rows(bytes) {
+  const data = [];
+  let width = 0;
+  let channels = 0;
+  for (let at = 8; at < bytes.length; at += bytes.readUInt32BE(at) + 12) {
+    const body = bytes.subarray(at + 8, at + 8 + bytes.readUInt32BE(at));
+    const name = bytes.toString('latin1', at + 4, at + 8);
+    if (name === 'IHDR') [width, channels] = [body.readUInt32BE(0), body[9] === 6 ? 4 : 3];
+    if (name === 'IDAT') data.push(body);
+  }
+  const lines = inflateSync(Buffer.concat(data));
+  const long = width * channels;
+  const out = [];
+  let above = new Array(long).fill(0);
+  for (let at = 0; at < lines.length; at += long + 1) {
+    const line = [];
+    for (let i = 0; i < long; i++) {
+      const [a, b, c] = [line[i - channels] ?? 0, above[i], above[i - channels] ?? 0];
+      const paeth = [a, b, c].reduce((best, v) => (Math.abs(a + b - c - v) < Math.abs(a + b - c - best) ? v : best));
+      line.push((lines[at + 1 + i] + [0, a, b, (a + b) >> 1, paeth][lines[at]]) & 255);
+    }
+    above = line;
+    out.push(Array.from({ length: width }, (_, x) => line.slice(x * channels, x * channels + 3)));
+  }
+  return out;
 }
 
 const list = (name, values) => `${name}: *${values.length} {\n\t\t\ta: ${values.join(',')}\n\t\t}`;
@@ -288,14 +344,68 @@ scenario('the pictures of an FBX come along from inside it and from beside it', 
   await window.clean();
 });
 
+/** The first picture of a made character, as rows of `[r, g, b]`. */
+function picture(box, name) {
+  const glb = readFileSync(join(box.env.HOME, 'Animwright', name, `${name}.glb`));
+  const { images, bufferViews } = json(glb);
+  const view = bufferViews[images[0].bufferView];
+  const from = 20 + glb.readUInt32LE(12) + 8 + (view.byteOffset ?? 0);
+  return rows(glb.subarray(from, from + view.byteLength));
+}
+
+const [G, B, W] = [[0, 255, 0], [0, 0, 255], [255, 255, 255]];
+/** No two corners alike, and runs of one colour. */
+const PAINTED = [[RED, RED, RED, G], [B, B, W, W]];
+
+scenario('TGA pictures of an FBX are decoded, from inside it and from beside it', (sandbox) => {
+  const at = (name, text) => {
+    const path = join(sandbox.root, name);
+    writeFileSync(path, text);
+    return path;
+  };
+  mkdirSync(join(sandbox.root, 'textures'));
+  writeFileSync(join(sandbox.root, 'textures/T_Out.tga'), tga(PAINTED, { rle: true, footer: true }));
+  // Nothing is seen through this material, so a mask in the alpha must not eat the colour.
+  writeFileSync(join(sandbox.root, 'T_Mask.TGA'), tga(PAINTED, { alpha: 0 }));
+  return {
+    files: {
+      reference: at('reference.fbx', box({ named: 'T_Reference.png', inside: png(PAINTED) })),
+      plain: at('plain.fbx', box({ named: 'T_Plain.tga', inside: tga(PAINTED, { top: true }) })),
+      packed: at('packed.fbx', box({ named: 'T_Packed.tga', inside: tga(PAINTED, { rle: true }) })),
+      unnamed: at('unnamed.fbx', box({ named: 'T_Unnamed', inside: tga(PAINTED, { footer: true }) })),
+      outer: at('outer.fbx', box({ named: 'textures\\T_Out.tga' })),
+      mask: at('mask.fbx', box({ named: 'T_Mask.TGA' })),
+    },
+  };
+}, async (window, kept, { files }) => {
+  await window.launchScreen();
+  let reference;
+  for (const [name, path] of Object.entries(files)) {
+    await dropped(window, path);
+    await is(window, 'Object');
+    assert.equal(await window.text('#missing-textures'), '', name);
+    await created(window, name);
+    assert.equal(pictures(kept, name)[0]?.mimeType, 'image/png', name);
+    reference ??= picture(kept, name);
+    assert.deepEqual(picture(kept, name), reference, name);
+    await window.click('Animwright', 'header');
+    await window.until('the launch screen', () => !document.querySelector('#first').hidden);
+  }
+  // Four colours, so that the comparison says something about their places.
+  assert.equal(new Set(reference.flat().map(String)).size, 4);
+  await window.clean();
+});
+
 scenario('a picture that is not there is named, with the places looked in', (sandbox) => {
   const lost = join(sandbox.root, 'lost.fbx');
   writeFileSync(lost, box({ named: 'textures\\T_Lost.png' }));
   const old = join(sandbox.root, 'old.fbx');
   writeFileSync(old, box({ named: 'T_Old.tga' }));
   writeFileSync(join(sandbox.root, 'T_Old.tga'), Buffer.alloc(32, 1));
-  return { lost, old };
-}, async (window, kept, { lost, old }) => {
+  const packed = join(sandbox.root, 'packed.fbx');
+  writeFileSync(packed, box({ named: 'T_Packed.dds', inside: Buffer.from('DDS |not read') }));
+  return { lost, old, packed };
+}, async (window, kept, { lost, old, packed }) => {
   await window.launchScreen();
   await dropped(window, lost);
   assert.match(await window.text('#missing-textures'), /Textures not found: 1\.[\s\S]*T_Lost\.png: looked for in [\s\S]*textures\/T_Lost\.png/);
@@ -305,6 +415,9 @@ scenario('a picture that is not there is named, with the places looked in', (san
   await cancel(window);
   await dropped(window, old);
   assert.match(await window.text('#missing-textures'), /T_Old\.tga: this picture cannot be read/);
+  await cancel(window);
+  await dropped(window, packed);
+  assert.match(await window.text('#missing-textures'), /T_Packed\.dds: this picture cannot be read/);
   await window.clean();
 });
 
@@ -329,6 +442,17 @@ scenario('motion without a model is said once, and is added to the open characte
   await window.click('Add motion', '#dialog');
   await window.until('the animation under "From the model"', () => [...document.querySelectorAll('#clips button.lit')].some((b) => b.innerText.trim() === 'Wave'));
   assert.ok(existsSync(join(hero, 'motions/wave.glb')));
+
+  // Only an added motion has the control, and its file goes only after a yes.
+  assert.equal(await window.run(() => document.querySelectorAll('#clips .added').length), 1);
+  await window.run(() => document.querySelector('#clips .added [aria-label="Remove the added motion"]').click());
+  assert.match(await window.text('#dialog'), /wave\.glb[\s\S]*Wave/);
+  await window.click('Cancel', '#dialog');
+  assert.ok(existsSync(join(hero, 'motions/wave.glb')));
+  await window.run(() => document.querySelector('#clips .added [aria-label="Remove the added motion"]').click());
+  await window.click('Delete', '#dialog');
+  await window.until('the row to go', () => !document.querySelector('#clips .added') && ![...document.querySelectorAll('#clips button')].some((b) => b.innerText.trim() === 'Wave'));
+  assert.ok(!existsSync(join(hero, 'motions/wave.glb')));
   await window.clean();
 });
 

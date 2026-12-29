@@ -11,6 +11,7 @@ use crate::file::{Kind, RigFile};
 use crate::joints::{Bone, Mark};
 use crate::limbs::{self, Limb};
 use crate::model::{Model, Surface};
+use crate::stubs::{Stub, stubs};
 use crate::volume::Volume;
 
 /// From the thumb to the little finger, as Unreal's mannequin calls them. The last one is what a
@@ -29,6 +30,14 @@ const USUAL: f32 = 0.85;
 const HEEL: f32 = 0.4;
 /// A finger ends where what is around it is this many times wider.
 const WIDER: f32 = 1.8;
+/// A stubby hand has fingers this long at most, in shares of their width: the usual one, and any.
+const STUBBY: [f32; 2] = [2.4, 3.2];
+/// The fingers of one stubby hand are alike: none is this many times wider than the usual one, or narrower.
+const ALIKE: f32 = 1.6;
+/// A tip this near the edge of where the hand was looked at, in shares of how far that is, may be
+/// cut off. The hand is then looked at again, this many times as far.
+const NEAR_EDGE: f32 = 0.9;
+const WIDE_HAND: f32 = 1.3;
 /// The longest nail, in shares of how far the hand may reach.
 const NAIL: f32 = 0.12;
 /// How far the borders between the bones of a finger are evened out, in shares of its length.
@@ -55,6 +64,44 @@ impl Finger {
     }
 }
 
+/// A hand that got no fingers, and why.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Whole {
+    /// `l` or `r`.
+    pub side: &'static str,
+    pub why: Why,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Why {
+    /// Nothing stands apart, as on a mitten, a fist or a stump.
+    NotFound,
+    /// There is no surface at the wrist to look at.
+    NoHand,
+    /// The rig file gives it no fingers.
+    AsSaid,
+    /// What was found tore the skin when it closed.
+    Torn,
+}
+
+impl Whole {
+    pub fn describe(&self) -> String {
+        let hand = format!("hand_{}", self.side);
+        match self.why {
+            Why::NotFound => {
+                format!("{hand}: no separate fingers found, it moves as a whole; mark them in [fingers] if it has some")
+            }
+            Why::NoHand => {
+                format!("{hand}: no surface of a hand found at its wrist, it moves as a whole; check the joint {hand}")
+            }
+            Why::AsSaid => format!("{hand}: it moves as a whole, as [fingers] says"),
+            Why::Torn => format!(
+                "{hand}: the fingers found on it tore the skin, it moves as a whole; write them in [fingers] if it has some"
+            ),
+        }
+    }
+}
+
 /// The fingers of the left and of the right hand, and the hands that they were looked for in.
 #[derive(Default)]
 pub struct Hands {
@@ -62,6 +109,8 @@ pub struct Hands {
     hands: [Option<Hand>; 2],
     /// Whether the file marks a finger of this hand. Whoever did that has seen it.
     pub given: [bool; 2],
+    /// The hands without any finger.
+    pub whole: Vec<Whole>,
 }
 
 /// Those that the file marks, and the others as they are found in the model. `loose` tells which
@@ -96,11 +145,16 @@ pub fn all(file: &RigFile, model: &Model, marks: &[Mark], loose: &(dyn Fn(usize)
     let found = |side: usize| {
         let suffix = ["l", "r"][side];
         let ends = of(format!("lower_arm_{suffix}")).zip(of(format!("hand_{suffix}")));
-        let hand = ends
-            .filter(|_| !stiff[side])
-            .and_then(|(elbow, wrist)| Hand::new(model, |name| file.rigid.contains_key(name), loose, elbow, wrist));
-        let fingers = hand.as_ref().map(Hand::fingers).unwrap_or_default();
-        (hand, fingers)
+        let Some((elbow, wrist)) = ends.filter(|_| !stiff[side]) else { return (None, Vec::new()) };
+        let look = |wider: f32| {
+            let hand = Hand::new(model, |name| file.rigid.contains_key(name), loose, elbow, wrist, wider);
+            let fingers = hand.as_ref().map(Hand::fingers).unwrap_or_default();
+            (hand, fingers)
+        };
+        let (hand, fingers) = look(1.0);
+        // A large hand on a short arm may end beyond where it was looked at, with its tips cut off.
+        let cut_off = |h: &Hand| fingers.iter().any(|f| f.at[3].distance(h.wrist) > h.reach * NEAR_EDGE);
+        if hand.as_ref().is_some_and(cut_off) { look(WIDE_HAND) } else { (hand, fingers) }
     };
     let (left, right) = rayon::join(|| found(0), || found(1));
     let mut out = [left.1.clone(), right.1.clone()];
@@ -119,7 +173,23 @@ pub fn all(file: &RigFile, model: &Model, marks: &[Mark], loose: &(dyn Fn(usize)
         out.append(&mut given[side]);
         out.sort_by_key(|f| f.digit);
     }
-    Ok(Hands { fingers: out, hands: [left.0, right.0], given: by_hand })
+    let hands = [left.0, right.0];
+    let whole = ["l", "r"]
+        .into_iter()
+        .enumerate()
+        .filter(|(side, _)| out[*side].is_empty())
+        .map(|(side, name)| {
+            let why = if stiff[side] || !left_out[side].is_empty() {
+                Why::AsSaid
+            } else if hands[side].is_none() {
+                Why::NoHand
+            } else {
+                Why::NotFound
+            };
+            Whole { side: name, why }
+        })
+        .collect();
+    Ok(Hands { fingers: out, hands, given: by_hand, whole })
 }
 
 /// Adds the bones of the fingers. They come last, and `share` gives them their skin.
@@ -206,9 +276,10 @@ impl Hand {
         loose: &dyn Fn(usize) -> bool,
         elbow: Vec3,
         wrist: Vec3,
+        wider: f32,
     ) -> Option<Self> {
         let ahead = (wrist - elbow).normalize_or_zero();
-        let reach = (wrist.distance(elbow) * 1.2).clamp(model.height * 0.1, model.height * 0.22);
+        let reach = (wrist.distance(elbow) * 1.2).clamp(model.height * 0.1, model.height * 0.22) * wider;
         let own = |p: Vec3| p.distance(wrist) < reach && (p - wrist).dot(ahead) > -reach * 0.15;
         let mut base = 0;
         let starts = model.parts.iter().map(|part| {
@@ -341,7 +412,46 @@ impl Hand {
         let (lean, full) = rayon::join(|| lean.find(self), || self.find(self));
         let reach = |all: &[Finger]| all.iter().map(|f| (f.at[3] - f.at[0]).dot(self.ahead)).sum::<f32>();
         // As many fingers as there are, and among equals those that point away from the arm.
-        if (lean.len(), reach(&lean)) > (full.len(), reach(&full)) { lean } else { full }
+        let limbs = if (lean.len(), reach(&lean)) > (full.len(), reach(&full)) { lean } else { full };
+        let lean = self.volume.core.iter().zip(&self.volume.solid).map(|(core, solid)| *core && *solid).collect();
+        let lean = Self { volume: Volume { solid: lean, core: Vec::new(), ..self.volume }, ..*self };
+        let (lean, full) = rayon::join(|| lean.find_stubby(self), || self.find_stubby(self));
+        let (stubby, width) = if lean.0.len() > full.0.len() { lean } else { full };
+        // Fingers that are too short to be limbs are missed, or one is taken for several. So a hand that
+        // is stubby is better seen as such, unless that would lose fingers that are really apart.
+        let twice = |(i, a): (usize, &Finger)| limbs[..i].iter().any(|b| a.at[3].distance(b.at[3]) < width);
+        if !stubby.is_empty() && (stubby.len() >= limbs.len() || limbs.iter().enumerate().any(twice)) {
+            stubby
+        } else {
+            limbs
+        }
+    }
+
+    /// The fingers of a hand whose fingers are all short and thick, and how wide they are. None for
+    /// any other hand. A thumb and one other thing are a mitten, which is found as a limb.
+    fn find_stubby(&self, whole: &Self) -> (Vec<Finger>, f32) {
+        let mut found: Vec<Stub> = stubs(&self.volume, self.wrist, self.ahead, self.reach);
+        let stick = |s: &Stub| {
+            let half = s.tip.distance(s.middle);
+            let long = half + s.middle.distance(s.web);
+            let way =
+                vec![(s.tip, 0.0), (s.middle, half), (s.web, long), (self.wrist, long + s.web.distance(self.wrist))];
+            Stick { way, long, thick: s.width / 2.0 }
+        };
+        found.retain(|s| whole.has(&stick(s)));
+        let farthest = found.iter().map(|s| s.web.distance(self.wrist)).fold(0.0, f32::max);
+        found.retain(|s| s.web.distance(self.wrist) > farthest * HEEL);
+        let usual = |of: fn(&Stub) -> f32| {
+            let mut all: Vec<f32> = found.iter().map(of).collect();
+            all.sort_by(f32::total_cmp);
+            all.get(all.len() / 2).copied().unwrap_or(0.0)
+        };
+        let (width, ratio) = (usual(|s| s.width), usual(|s| s.long / s.width));
+        let alike = |s: &Stub| s.width < width * ALIKE && s.width * ALIKE > width && s.long < s.width * STUBBY[1];
+        if !(3..=5).contains(&found.len()) || ratio > STUBBY[0] || !found.iter().all(alike) {
+            return (Vec::new(), 0.0);
+        }
+        (self.name(found.iter().map(stick).collect()), width)
     }
 
     /// `whole` is the same hand with its skin.

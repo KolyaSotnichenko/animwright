@@ -25,8 +25,8 @@ pub fn carry(text: &str, from: &Rig, to: &Rig) -> Result<String> {
         let clip = Clip::parse(&text)?;
         clip.fits(to)?;
         let report = check(&clip, to, &solve(&clip, to));
-        // A shorter step does nothing for cloth, fingers or the face.
-        let of_body = |kind: Kind| !matches!(kind, Kind::Cloth | Kind::Fingers | Kind::Face);
+        // A shorter step does nothing for cloth, clothes, fingers or the face.
+        let of_body = |kind: Kind| !matches!(kind, Kind::Cloth | Kind::Pieces | Kind::Fingers | Kind::Face);
         let broken = report.checks.iter().filter(|c| !c.passed() && of_body(c.kind)).count();
         if best.as_ref().is_none_or(|(least, _)| broken < *least) {
             best = Some((broken, text));

@@ -3,7 +3,7 @@
 //! model by their names.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use glam::{DMat3, DMat4, DQuat, DVec3, Quat, Vec3};
 use gltf::animation::{Interpolation, util::ReadOutputs};
@@ -48,6 +48,9 @@ pub struct Fit {
     pub unknown: Vec<String>,
     /// Bones of the character's body that the file does not have. They stay as they are.
     pub absent: Vec<String>,
+    /// The bones of the file are set along other axes than the character's. Every turn is taken as a
+    /// change from the file's rest pose and made on the character's.
+    pub retargeted: bool,
     /// The skeletons are too different for the motion to mean anything.
     pub refused: bool,
 }
@@ -60,6 +63,8 @@ pub struct Player {
     document: gltf::Document,
     skeleton: Skeleton,
     animations: Animations,
+    /// The motion file of every animation that came from the `motions` folder.
+    files: HashMap<String, PathBuf>,
 }
 
 enum Values {
@@ -97,7 +102,7 @@ impl Player {
             .enumerate()
             .map(|(i, a)| (a.name().map_or_else(|| format!("{}", i + 1), str::to_owned), tracks(&a, &blob)))
             .collect();
-        Ok(Self { document, skeleton, animations })
+        Ok(Self { document, skeleton, animations, files: HashMap::new() })
     }
 
     /// `new`, with the animations of the motion files in the `motions` folder of the character's own
@@ -113,11 +118,18 @@ impl Player {
             .collect();
         files.sort();
         for file in files {
-            if let Ok(bytes) = std::fs::read(file) {
-                let _ = player.add(&bytes);
+            if let Ok(bytes) = std::fs::read(&file)
+                && let Ok((fit, _)) = player.add(&bytes)
+            {
+                player.files.extend(fit.animations.into_iter().map(|name| (name, file.clone())));
             }
         }
         Ok(player)
+    }
+
+    /// The motion file that an animation came from. None for one of the model itself.
+    pub fn file(&self, animation: &str) -> Option<&Path> {
+        self.files.get(animation).map(PathBuf::as_path)
     }
 
     /// How a motion file suits this character. Nothing is taken in yet.
@@ -201,6 +213,8 @@ impl Player {
             .collect();
         ratios.sort_by(f64::total_cmp);
         let ratio = ratios.get(ratios.len() / 2).copied().filter(|r| (r - 1.0).abs() > 0.02).unwrap_or(1.0);
+        let retarget =
+            Retarget::new(&self.skeleton, &like, (&their_parents, &their_own, &their_scene), (&our_own, &our_scene));
 
         let mut moved: BTreeSet<usize> = BTreeSet::new();
         let mut taken: HashSet<String> = self.animations.iter().map(|a| a.0.clone()).collect();
@@ -216,9 +230,13 @@ impl Player {
                 let Some(to) = like[from] else { continue };
                 track.node = to;
                 let above = self.skeleton.parents[to];
-                if their_parents[from].and_then(|p| like[p]) == above && above.is_some() {
+                let turned = retarget.as_ref().map(|r| r.bone(from, to));
+                if let (Some((before, after)), Values::Turn(all)) = (turned, &mut track.values) {
+                    all.iter_mut().for_each(|q| *q = before * *q * after);
+                } else if their_parents[from].and_then(|p| like[p]) == above && above.is_some() {
                     if let Values::Place(all) = &mut track.values {
-                        all.iter_mut().for_each(|p| *p *= ratio);
+                        let before = turned.map_or(DQuat::IDENTITY, |t| t.0);
+                        all.iter_mut().for_each(|p| *p = before * *p * ratio);
                     }
                 } else {
                     // What it hangs from is not the same in the two files, so the way through the scene is.
@@ -227,6 +245,19 @@ impl Player {
                     track.hang(there, here, ratio);
                 }
                 own.push(track);
+            }
+            // Where the two rest poses differ, a bone that the file holds still is turned as well.
+            if let Some(retarget) = retarget.as_ref().filter(|_| !own.is_empty()) {
+                let turns: HashSet<usize> =
+                    own.iter().filter(|t| matches!(t.values, Values::Turn(_))).map(|t| t.node).collect();
+                for (from, to) in like.iter().enumerate().filter_map(|(from, to)| Some((from, (*to)?))) {
+                    let (before, after) = retarget.bone(from, to);
+                    let still = before * their_own[from].1 * after;
+                    if !turns.contains(&to) && still.angle_between(our_own[to].1) > 1e-3 {
+                        let values = Values::Turn(vec![still]);
+                        own.push(Track { node: to, times: vec![0.0], how: Interpolation::Linear, values });
+                    }
+                }
             }
             let asked = animation.name().map_or_else(|| format!("{}", i + 1), str::to_owned);
             let mut name = asked.clone();
@@ -258,6 +289,7 @@ impl Player {
             moved: moved.len(),
             unknown,
             absent,
+            retargeted: retarget.is_some(),
             refused,
         };
         Ok((fit, animations))
@@ -370,6 +402,108 @@ impl Player {
             }
         }
         in_scene(&own, &self.skeleton.parents)
+    }
+}
+
+/// Turns of this angle or less are differences of the body, not of how the bones are set.
+const AXES: f64 = 0.35;
+
+/// Takes the turns of a file whose bones are set along other axes: what a bone does since the file's
+/// rest pose, the character's bone does since its own, after it is turned the way the file's points.
+struct Retarget<'a> {
+    their_parents: &'a [Option<usize>],
+    their_own: &'a [Local],
+    their_scene: &'a [DMat4],
+    our_own: &'a [Local],
+    our_scene: &'a [DMat4],
+    parents: &'a [Option<usize>],
+    /// From the front and the top of the file to those of the character.
+    facing: DQuat,
+    /// For every node of the character, the turn in the scene that makes its bone point as the file's.
+    swing: Vec<DQuat>,
+}
+
+fn turn_of(m: DMat4) -> DQuat {
+    m.to_scale_rotation_translation().1
+}
+
+impl<'a> Retarget<'a> {
+    /// None when the bones of the two skeletons are set alike, so that turns can be taken as they are.
+    fn new(
+        skeleton: &'a Skeleton,
+        like: &[Option<usize>],
+        (their_parents, their_own, their_scene): (&'a [Option<usize>], &'a [Local], &'a [DMat4]),
+        (our_own, our_scene): (&'a [Local], &'a [DMat4]),
+    ) -> Option<Self> {
+        let parents = skeleton.parents.as_slice();
+        let place = |m: &DMat4| m.w_axis.truncate();
+        let from_of: HashMap<usize, usize> =
+            like.iter().enumerate().filter_map(|(from, to)| Some(((*to)?, from))).collect();
+        // Up and across the body, to tell whether the two files face the same way.
+        let frame = |at: &dyn Fn(Bone) -> Option<DVec3>| {
+            let up = (at(Bone::Head)? - at(Bone::Hips)?).try_normalize()?;
+            let across = at(Bone::UpperArm(crate::Side::Left))? - at(Bone::UpperArm(crate::Side::Right))?;
+            let across = across.reject_from(up).try_normalize()?;
+            Some(DMat3::from_cols(across, up, across.cross(up)))
+        };
+        let ours = frame(&|b| skeleton.bones.get(&b).map(|i| place(&our_scene[*i])));
+        let theirs = frame(&|b| skeleton.bones.get(&b).and_then(|i| from_of.get(i)).map(|i| place(&their_scene[*i])));
+        let facing = ours.zip(theirs).map_or(DQuat::IDENTITY, |(o, t)| DQuat::from_mat3(&(o * t.transpose())));
+        let facing = if facing.angle_between(DQuat::IDENTITY) > AXES { facing } else { DQuat::IDENTITY };
+
+        // A bone points to the one bone under it that both have. Where there are more, or none, it
+        // goes with the bone above.
+        let mut under: HashMap<usize, Vec<(usize, usize)>> = HashMap::new();
+        for (from, to) in like.iter().enumerate().filter_map(|(from, to)| Some((from, (*to)?))) {
+            if let Some(above) = their_parents[from].filter(|p| like[*p].is_some() && like[*p] == parents[to]) {
+                under.entry(above).or_default().push((from, to));
+            }
+        }
+        let aim: HashMap<usize, DQuat> = under
+            .iter()
+            .filter_map(|(from, below)| {
+                let [(child, their_child)] = below.as_slice() else { return None };
+                let to = like[*from]?;
+                let here = (place(&our_scene[*their_child]) - place(&our_scene[to])).try_normalize()?;
+                let there = (facing * (place(&their_scene[*child]) - place(&their_scene[*from]))).try_normalize()?;
+                let turn = DQuat::from_rotation_arc(here, there);
+                Some((to, if turn.angle_between(DQuat::IDENTITY) > AXES { turn } else { DQuat::IDENTITY }))
+            })
+            .collect();
+        let swing = (0..parents.len())
+            .map(|i| {
+                let line = std::iter::successors(Some(i), |i| parents[*i]);
+                line.filter_map(|i| aim.get(&i)).next().copied().unwrap_or(DQuat::IDENTITY)
+            })
+            .collect::<Vec<_>>();
+        // Bones that point alike and are still turned otherwise have other axes.
+        let otherwise = aim
+            .keys()
+            .filter(|to| {
+                let theirs = facing * turn_of(their_scene[from_of[to]]);
+                (swing[**to] * turn_of(our_scene[**to])).angle_between(theirs) > AXES
+            })
+            .count();
+        (otherwise * 3 > aim.len()).then_some(Self {
+            their_parents,
+            their_own,
+            their_scene,
+            our_own,
+            our_scene,
+            parents,
+            facing,
+            swing,
+        })
+    }
+
+    /// What goes before and after a turn of the file's bone `from` to make it one of the bone `to`.
+    fn bone(&self, from: usize, to: usize) -> (DQuat, DQuat) {
+        let there = self.their_parents[from].map_or(DQuat::IDENTITY, |p| turn_of(self.their_scene[p]));
+        let (here, swung) = self.parents[to]
+            .map_or((DQuat::IDENTITY, DQuat::IDENTITY), |p| (turn_of(self.our_scene[p]), self.swing[p]));
+        let before = here.inverse() * swung.inverse() * self.facing * there;
+        let own = there.inverse() * self.facing.inverse() * self.swing[to] * here * self.our_own[to].1;
+        (before.normalize(), (self.their_own[from].1.inverse() * own).normalize())
     }
 }
 
