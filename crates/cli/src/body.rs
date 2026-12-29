@@ -98,10 +98,15 @@ pub fn bind(path: &Path, progress: &(dyn Fn(f32) + Sync)) -> Result<Picture> {
         let torn: Vec<String> =
             pose.torn.iter().map(|t| format!("{} ({} edges, up to {:.1}x)", t.bone, t.edges, t.worst)).collect();
         let _ = match torn.as_slice() {
-            [] if pose.damage.is_empty() && pose.open.is_empty() => writeln!(text, "{}: no torn skin", pose.name),
+            [] if pose.damage.is_empty() && pose.open.is_empty() && pose.fingers.is_empty() => {
+                writeln!(text, "{}: no torn skin", pose.name)
+            }
             [] => Ok(()),
             _ => writeln!(text, "{}: skin stretched near {}", pose.name, torn.join(", ")),
         };
+        for finger in &pose.fingers {
+            let _ = writeln!(text, "{}: {finger}", pose.name);
+        }
         for hand in &pose.open {
             let _ = writeln!(text, "{}: {hand} hardly closes, its knuckles may be too far out", pose.name);
         }

@@ -38,6 +38,8 @@ pinky_r = []                      # leave this one out
 - Look at `fists` even when nothing is reported. Where a finger is torn, thin or stays behind, open that hand with `near = "hand_l"`: a white line that does not lie in a finger is the reason. Write the right places for that finger, or `[]` if it is none, and `bind` again. `fists: hand_l hardly closes` means the same: look whether its knuckles lie where the fingers leave the palm.
 - `bind` may say that the found fingers tore the skin and that this hand moves as a whole. The hand is usable then, but cannot close. If it should hold or grip something, write all its fingers in `[fingers]`: what you write is always used, even if it tears.
 - On a model in one piece, paint sleeves and things beside the hand as regions first. What belongs to a region with chains is never taken for a finger.
+- Fingers that touch all along are told apart by their round ends, three or four beside a thumb. A finger that is a mesh or an island of its own gets its bones along that piece and moves with nothing else.
+- `fists: thumb_l hardly moves` names one finger whose tip stays nearly where it was, and `goes into the palm` one that sinks into it. Look at that finger.
 - A closed fist, a stump or a hand of one block has no fingers to find. That is no mistake: it moves as a whole.
 - `bind` prints a line for each hand that got no fingers, and why. Short thick fingers, three or four of them beside a thumb, are found too.
 

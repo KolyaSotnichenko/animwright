@@ -432,6 +432,7 @@ impl<'a> Painter<'a> {
             if !worst.is_empty() {
                 state.push(format!("stretched at {}", worst.join(", ")));
             }
+            state.extend(pose.fingers.iter().cloned());
             state.extend(pose.open.iter().map(|hand| format!("{hand} hardly closes")));
             state.extend(pose.damage.iter().take(3).map(|d| d.label()));
             let ink = if state.is_empty() { INK } else { DOUBT };

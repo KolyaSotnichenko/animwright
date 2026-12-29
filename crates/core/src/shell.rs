@@ -275,6 +275,12 @@ pub(crate) fn check(clip: &Clip, rig: &Rig, frames: &[Frame], checks: &mut Vec<C
         .map(|v| v.weights.iter().copied().max_by(|a, b| a.1.total_cmp(&b.1)).unwrap_or((Bone::Hips, 0.0)))
         .collect();
     let number: HashMap<Bone, usize> = rig.bones.iter().enumerate().map(|(i, b)| (b.bone, i)).collect();
+    let fingers: Vec<Vec3> = rig
+        .bones
+        .iter()
+        .filter(|b| of_a_hand(&b.name) && !b.name.starts_with("hand"))
+        .map(|b| rig.joints[&b.bone].as_vec3())
+        .collect();
     let bone = |p: usize| rig.bones[number[&most[p].0]].name.clone();
     let alone = |p: usize| (most[p].1 >= f64::from(ALONE)).then(|| number[&most[p].0]);
     let swings = |p: usize| vertices[p].weights.iter().any(|w| chained.contains(&w.0));
@@ -288,7 +294,7 @@ pub(crate) fn check(clip: &Clip, rig: &Rig, frames: &[Frame], checks: &mut Vec<C
                     v.weights.iter().map(carried).sum::<glam::DVec3>().as_vec3()
                 })
                 .collect();
-            layers.damage(&posed, &Vec::new(), &bone, &alone, &swings)
+            layers.damage(&posed, &Vec::new(), &bone, &alone, &swings, &fingers)
         })
         .collect();
     // One line for each piece: all that goes wrong with it, and in every frame the worst of that, as
@@ -334,7 +340,7 @@ fn normal(points: &[Vec3], [a, b, c]: [usize; 3]) -> Vec3 {
 }
 
 /// The shares of the corners of a triangle at its place nearest to `p`.
-fn nearest(p: Vec3, a: Vec3, b: Vec3, c: Vec3) -> [f32; 3] {
+pub fn nearest(p: Vec3, a: Vec3, b: Vec3, c: Vec3) -> [f32; 3] {
     let (ab, ac, ap) = (b - a, c - a, p - a);
     let (d1, d2) = (ab.dot(ap), ac.dot(ap));
     if d1 <= 0.0 && d2 <= 0.0 {
@@ -740,7 +746,7 @@ impl Layers {
     pub fn by_shell(&self, posed: &[Vec3], cut: &Cut, skip: &dyn Fn(usize) -> bool) -> Vec<(usize, Harm, usize, f32)> {
         let shells: Vec<usize> = (0..self.pieces.len()).filter(|i| self.pieces[*i].shell()).collect();
         // Here a piece on one bone is looked at as well: it may be on the wrong one.
-        let found = self.harms(posed, cut, &|_| None, skip).into_iter();
+        let found = self.harms(posed, cut, &|_| None, skip, &|_| false).into_iter();
         found
             .filter_map(|(i, harm, _, places, worst)| Some((shells.binary_search(&i).ok()?, harm, places, worst)))
             .collect()
@@ -753,6 +759,8 @@ impl Layers {
         cut: &Cut,
         alone: &dyn Fn(usize) -> Option<usize>,
         skip: &dyn Fn(usize) -> bool,
+        // Points that may do what they like to what they lie on, while that may not to them.
+        skin: &dyn Fn(usize) -> bool,
     ) -> Vec<(usize, Harm, Option<usize>, usize, f32)> {
         let posed: Vec<Vec3> = (0..self.first.len()).map(|i| posed[self.first[i]]).collect();
         let left_out: Vec<bool> =
@@ -779,7 +787,9 @@ impl Layers {
         for (i, piece) in self.pieces.iter().enumerate().filter(|(i, _)| soft(*i)) {
             let (mut through, mut lifted) = ((0, 0f32), (0, 0f32));
             for (cloth, body, t) in &piece.pairs {
-                if cloth.iter().chain(body).any(|(p, w)| *w > 0.0 && (skip(*p) || torn_off[*p])) {
+                if cloth.iter().chain(body).any(|(p, w)| *w > 0.0 && (skip(*p) || torn_off[*p]))
+                    || cloth.iter().any(|(p, w)| *w > 0.0 && skin(*p))
+                {
                     continue;
                 }
                 let gap = |points: &[Vec3]| {
@@ -807,7 +817,8 @@ impl Layers {
         }
         let mut apart: BTreeMap<(usize, usize), (usize, f32)> = BTreeMap::new();
         for (p, place, piece, other) in &self.seams {
-            if !soft(*piece) || !soft(*other) || place.iter().map(|x| x.0).chain([*p]).any(|p| skip(p) || torn_off[p]) {
+            let left = place.iter().map(|x| x.0).chain([*p]).any(|p| skip(p) || torn_off[p]);
+            if !soft(*piece) || !soft(*other) || left || skin(*p) {
                 continue;
             }
             let more = posed[*p].distance(at(&posed, place)) - self.points[*p].distance(at(&self.points, place));
@@ -821,7 +832,7 @@ impl Layers {
             note(Harm::Apart, b, Some(a), places, percent(worst));
         }
         for (i, piece) in self.pieces.iter().enumerate().filter(|(i, _)| soft(*i)) {
-            if piece.points.iter().any(|p| skip(*p) || torn_off[*p]) || piece.triangles.len() < 8 {
+            if piece.points.iter().any(|p| skip(*p) || skin(*p) || torn_off[*p]) || piece.triangles.len() < 8 {
                 continue;
             }
             let now: f32 = piece.triangles.iter().map(|t| normal(&posed, self.triangles[*t]).length() / 2.0).sum();
@@ -842,6 +853,8 @@ impl Layers {
         bone: &dyn Fn(usize) -> String,
         alone: &dyn Fn(usize) -> Option<usize>,
         skip: &dyn Fn(usize) -> bool,
+        // Where the joints of the fingers are.
+        fingers: &[Vec3],
     ) -> Vec<Damage> {
         let name = |i: usize| {
             let piece = &self.pieces[i];
@@ -850,9 +863,19 @@ impl Layers {
             let most = bones.into_iter().max_by_key(|b| b.1).map(|b| b.0).unwrap_or_default();
             (piece.name.clone(), most)
         };
-        // The skin of a hand folds into itself in a fist. That is no harm to clothes.
-        let skip = |p: usize| skip(p) || of_a_hand(&bone(p));
-        let out = self.harms(posed, cut, alone, &skip).into_iter().map(|(piece, harm, other, places, worst)| {
+        // The skin of a hand folds into itself in a fist, which is no harm to clothes. It is the body
+        // itself and every piece that the bones of the fingers run through. A cuff or a glove's trim that
+        // only follows the hand is none of it.
+        let mut of_hand = vec![false; self.points.len()];
+        for (i, piece) in self.pieces.iter().enumerate() {
+            let all = piece.points.iter().map(|p| self.points[*p]);
+            let (low, high) = all.fold((Vec3::MAX, Vec3::MIN), |(l, h), p| (l.min(p), h.max(p)));
+            if i == 0 || fingers.iter().any(|f| f.cmpge(low).all() && f.cmple(high).all()) {
+                piece.points.iter().for_each(|p| of_hand[*p] = true);
+            }
+        }
+        let skin = |p: usize| of_hand[p] && of_a_hand(&bone(p));
+        let out = self.harms(posed, cut, alone, skip, &skin).into_iter().map(|(piece, harm, other, places, worst)| {
             let (piece, at) = name(piece);
             Damage { harm, piece, at, other: other.map(name), places, worst }
         });
@@ -920,7 +943,7 @@ mod tests {
         let parts = dressed();
         let layers = Layers::new(&parts, 100.0);
         let posed: Vec<Vec3> = parts.iter().flat_map(|p| p.points.iter().map(|at| change(p.name, *at))).collect();
-        let all = layers.damage(&posed, &Vec::new(), &|_| "spine".into(), alone, &|_| false);
+        let all = layers.damage(&posed, &Vec::new(), &|_| "spine".into(), alone, &|_| false, &[]);
         all.iter().map(|d| (d.harm, d.pieces())).collect()
     }
 
@@ -945,5 +968,20 @@ mod tests {
         // A thing that one bone moves as a whole is hard, and nothing is asked of it.
         let hard = moved(|name, p| if name == "Belt" { wider(p, 1.5) } else { p }, &|_| Some(0));
         assert_eq!(hard, []);
+    }
+
+    #[test]
+    fn what_only_follows_a_hand_is_still_looked_at() {
+        let parts = dressed();
+        let layers = Layers::new(&parts, 100.0);
+        let off = |name: &str, p: Vec3| if name == "Belt" { wider(p, 1.5) } else { p };
+        let posed: Vec<Vec3> = parts.iter().flat_map(|p| p.points.iter().map(|at| off(p.name, *at))).collect();
+        let harms = |fingers: &[Vec3]| {
+            layers.damage(&posed, &Vec::new(), &|_| "hand_l".into(), &|_| None, &|_| false, fingers).len()
+        };
+        // A cuff that moves with a hand.
+        assert_eq!(harms(&[]), 1);
+        // A piece that a finger runs through is its skin.
+        assert_eq!(harms(&[Vec3::new(0.0, 22.0, 0.0)]), 0);
     }
 }

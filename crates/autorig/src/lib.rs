@@ -5,6 +5,7 @@
 //! an ordinary skinned GLB, which the rest of Animwright reads like any other.
 
 mod bind;
+mod digits;
 mod draft;
 mod draw;
 mod dress;
@@ -318,22 +319,24 @@ impl AutoRig {
             poses: Vec::new(),
             cut,
             regions: about,
-            whole: hands.whole,
+            whole: hands.whole.clone(),
             patch,
             shells: layers.any(),
         };
         let (model, weights) = self.patched(&bound);
-        let poses = pose::poses(&self.file, &model, &bound.bones, &weights, &bound.cut, &layers, regions.as_ref());
+        let pieces = hands.pieces();
+        let poses =
+            pose::poses(&self.file, &model, &bound.bones, &weights, &bound.cut, &layers, regions.as_ref(), &pieces);
         drop((model, weights));
         bound.poses = poses;
-        self.keep_whole(&mut bound, &hands.given, &layers, regions.as_ref());
+        self.keep_whole(&mut bound, &hands, &layers, regions.as_ref());
         Ok(bound)
     }
 
     /// A hand whose skin tears when it closes had something else taken for fingers. It is better whole.
-    fn keep_whole(&self, bound: &mut Bound, given: &[bool; 2], layers: &Layers, regions: Option<&Regions>) {
+    fn keep_whole(&self, bound: &mut Bound, hands: &fingers::Hands, layers: &Layers, regions: Option<&Regions>) {
         let Some(fists) = bound.poses.iter().find(|p| p.name == pose::FISTS) else { return };
-        let sides = ["l", "r"].into_iter().zip(given);
+        let sides = ["l", "r"].into_iter().zip(&hands.given);
         let torn: Vec<(&'static str, f32)> = sides
             .filter(|(_, given)| !**given)
             .map(|(side, _)| (side, fists.worst(side)))
@@ -352,7 +355,8 @@ impl AutoRig {
             ));
         }
         let (model, weights) = self.patched(bound);
-        bound.poses = pose::poses(&self.file, &model, &bound.bones, &weights, &bound.cut, layers, regions);
+        let pieces = hands.pieces();
+        bound.poses = pose::poses(&self.file, &model, &bound.bones, &weights, &bound.cut, layers, regions, &pieces);
     }
 
     /// The model and its weights together with the new skin.

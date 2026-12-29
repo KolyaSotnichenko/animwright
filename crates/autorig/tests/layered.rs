@@ -481,3 +481,38 @@ fn stacks_move_together(one_mesh: bool) {
         assert!(most <= 0.25, "{stack:?} is bound apart by {most}, one mesh: {one_mesh}");
     }
 }
+
+/// A finger that is a mesh of its own goes with its own chain and with the hand at its root, and with
+/// no other finger. A short one does not bend in three places, and its root stays on the palm.
+#[test]
+fn a_finger_of_its_own_mesh_follows_its_own_chain() {
+    let folder = tempfile::tempdir().unwrap();
+    let rig = character(folder.path(), false, Hands::Stubs);
+    let bound = bound(&rig, false);
+    let digit = |bone: &str| ["thumb", "index", "middle", "ring", "pinky"].into_iter().find(|d| bone.starts_with(d));
+    let mut all = Vec::new();
+    for (name, weights) in bound.iter().filter(|p| p.0.starts_with("zk_finger") || p.0.starts_with("zk_thumb")) {
+        let side = if name.contains("_l") { "l" } else { "r" };
+        let mut bones: Vec<&str> = weights.iter().flatten().filter(|w| w.1 > 0.02).map(|w| w.0.as_str()).collect();
+        bones.sort_unstable();
+        bones.dedup();
+        let mut digits: Vec<&str> = bones.iter().filter_map(|b| digit(b)).collect();
+        digits.dedup();
+        assert_eq!(digits.len(), 1, "{name} is moved by {bones:?}");
+        let hand = format!("hand_{side}");
+        assert!(bones.iter().all(|b| *b == hand || digit(b).is_some()), "{name} is moved by {bones:?}");
+        assert!(bones.len() <= 3, "{name} is short and bends at {bones:?}");
+        // Somewhere it is nearly all hand, where it meets the palm.
+        assert!(weights.iter().any(|w| w.iter().any(|w| w.0 == hand && w.1 > 0.9)), "{name} has no root");
+        all.push((side, digits[0]));
+    }
+    all.sort_unstable();
+    all.dedup();
+    assert_eq!(all.len(), 10, "{all:?}");
+    // The palm is moved by no finger.
+    for (name, weights) in bound.iter().filter(|p| p.0.starts_with("zk_palm")) {
+        assert!(weights.iter().flatten().all(|w| w.1 < 0.02 || digit(&w.0).is_none()), "{name}");
+    }
+    let fists = rig.bind(&|_| ()).unwrap().poses.into_iter().find(|p| p.name == "fists").unwrap();
+    assert!(fists.fingers.is_empty() && fists.open.is_empty(), "{:?} {:?}", fists.fingers, fists.open);
+}

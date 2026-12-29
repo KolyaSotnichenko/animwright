@@ -107,7 +107,7 @@ fn hand(shape: HandShape) -> Mesh {
     out
 }
 
-fn body(shape: HandShape) -> Mesh {
+fn body(one_hand: &Mesh) -> Mesh {
     let v = DVec3::new;
     let mut out = Mesh::default();
     let up = |mesh: &mut Mesh, sides, rows: &[(f64, f64, f64)]| {
@@ -140,7 +140,79 @@ fn body(shape: HandShape) -> Mesh {
     let path: Vec<_> = foot.iter().map(|(z, tall, across)| (v(6.6, 3.2, *z), *across, *tall)).collect();
     loft(&mut limbs, 6, &path, DVec3::X, DVec3::Y, true);
     both(&mut out, &limbs);
-    both(&mut out, &hand(shape));
+    both(&mut out, one_hand);
+    out
+}
+
+/// Where the four rounded fingers of a close hand end, from the index finger at the front: across the
+/// hand and along the arm from the wrist.
+const TIPS: [(f64, f64); 4] = [(2.55, 10.3), (0.85, 10.2), (-0.85, 10.2), (-2.55, 9.6)];
+
+/// The hand of a generated cartoon: thick rounded fingers that touch all along, so that only their
+/// round ends stand apart, one skin from the wrist to the tips, and a short thumb. As a mitten it has
+/// no groove and one rounded end. At the wrist is the ragged edge of a sleeve.
+fn close_hand(grooves: bool) -> Mesh {
+    let mut out = Mesh::default();
+    let radius = 0.85;
+    // How deep the creases between the fingers are, and how far the round ends stand apart.
+    let (crease, notch) = if grooves { (0.1, 1.05) } else { (0.0, 0.0) };
+    // One ring: over the backs of the fingers from the little one, and back under them.
+    let mut ring: Vec<(f64, f64, f64)> = Vec::new();
+    for (i, (z, long)) in TIPS.iter().enumerate().rev() {
+        // A mitten ends in one round edge.
+        let end = |at: f64| if grooves { *long - notch * ((at - z) / radius).powi(2) } else { 10.3 - 0.06 * at * at };
+        for step in [-0.8, -0.45, 0.0, 0.45, 0.8] {
+            let at = z + radius * step;
+            ring.push((at, radius - crease * step * step, end(at)));
+        }
+        if i > 0 {
+            let at = z + radius;
+            ring.push((at, radius - crease, end(at)));
+        }
+    }
+    let under: Vec<_> = ring.iter().rev().map(|(z, y, long)| (*z, -y, *long)).collect();
+    ring.extend(under);
+    // How far along each ring is, as a share of the way from the knuckles to the end, and how thick.
+    let knuckles = 6.0;
+    let rows = [(-0.25, 1.0), (0.0, 1.0), (0.35, 1.0), (0.65, 1.0), (0.84, 0.95), (0.95, 0.75), (1.0, 0.35)];
+    let count = ring.len() as u32;
+    let start = out.points.len() as u32;
+    for (share, size) in rows {
+        for (z, y, long) in &ring {
+            out.points.push(WRIST + DVec3::new(knuckles + share * (long - knuckles), y * size, *z));
+        }
+    }
+    for row in 0..rows.len() as u32 - 1 {
+        for k in 0..count {
+            let at = |r: u32, k: u32| start + r * count + k % count;
+            out.triangles.push([at(row, k), at(row + 1, k + 1), at(row, k + 1)]);
+            out.triangles.push([at(row, k), at(row + 1, k), at(row + 1, k + 1)]);
+        }
+    }
+    // The end is closed from each place over to the one under it, which keeps the creases.
+    let last = start + (rows.len() as u32 - 1) * count;
+    for k in 0..count / 2 - 1 {
+        let (a, b, c, d) = (last + k, last + k + 1, last + count - 2 - k, last + count - 1 - k);
+        out.triangles.extend([[a, c, b], [a, d, c]]);
+    }
+    let ring = |x: f64, tall: f64, half: f64| (WRIST + DVec3::X * x, tall, half);
+    let palm = [ring(-0.5, 2.2, 2.6), ring(2.5, 2.0, 5.0), ring(5.0, 1.4, 4.8), ring(6.2, 0.8, 3.2)];
+    loft(&mut out, 10, &palm, DVec3::Y, DVec3::Z, true);
+    let way = DVec3::new(0.81, -0.1, 0.59).normalize();
+    let tip = WRIST + DVec3::new(6.4, -0.6, 5.8);
+    let path =
+        [(tip - way * 4.0, 1.0, 1.0), (tip - way * 1.8, 1.0, 1.0), (tip - way * 0.6, 0.9, 0.9), (tip, 0.45, 0.45)];
+    let u = DVec3::Y.reject_from(way).normalize();
+    loft(&mut out, 10, &path, u, way.cross(u), true);
+    // The edge of the sleeve: thin points that lie back along the arm.
+    for k in 0..12 {
+        let (sin, cos) = (f64::from(k) / 12.0 * std::f64::consts::TAU).sin_cos();
+        let round = DVec3::new(0.0, sin, cos);
+        let path = [(WRIST + round * 2.6, 0.25, 0.25), (WRIST - DVec3::X * 3.0 + round * 3.4, 0.08, 0.08)];
+        let along = (path[1].0 - path[0].0).normalize();
+        let u = round.reject_from(along).normalize();
+        loft(&mut out, 4, &path, u, along.cross(u), true);
+    }
     out
 }
 
@@ -181,8 +253,12 @@ fn clothes() -> [(&'static str, [f32; 3], Mesh); 4] {
 
 /// Writes the character and its rig file into a folder.
 fn character(folder: &Path, shape: HandShape, dressed: bool) -> AutoRig {
+    with_hands(folder, &hand(shape), dressed)
+}
+
+fn with_hands(folder: &Path, one_hand: &Mesh, dressed: bool) -> AutoRig {
     let model = folder.join("cartoon.glb");
-    let mut meshes = vec![("Body", [0.8, 0.55, 0.4], body(shape))];
+    let mut meshes = vec![("Body", [0.8, 0.55, 0.4], body(one_hand))];
     if dressed {
         meshes.extend(clothes());
     }
@@ -214,8 +290,10 @@ fn character(folder: &Path, shape: HandShape, dressed: bool) -> AutoRig {
 fn write_the_character() {
     let folder = std::env::var("CARTOON_OUT").unwrap();
     let wanted = std::env::var("CARTOON_SHAPE").unwrap_or_else(|_| "as is".into());
-    let shape = shapes().into_iter().find(|s| s.0 == wanted).unwrap().1;
-    character(Path::new(&folder), shape, true);
+    match wanted.as_str() {
+        "close" | "mitten" => with_hands(Path::new(&folder), &close_hand(wanted == "close"), false),
+        _ => character(Path::new(&folder), shapes().into_iter().find(|s| s.0 == wanted).unwrap().1, true),
+    };
 }
 
 /// Hands as games and cartoons have them.
@@ -321,4 +399,33 @@ fn a_dressed_cartoon_binds_cleanly_and_its_badge_stays_one_thing() {
     // The fourth piece is the badge. A thing that small follows one place of the body.
     let badge = &bound.weights[3];
     assert!(badge.iter().all(|w| w == &badge[0]), "{badge:?}");
+}
+
+#[test]
+fn fingers_that_touch_all_along_are_told_apart_by_their_ends() {
+    let folder = tempfile::tempdir().unwrap();
+    let rig = with_hands(folder.path(), &close_hand(true), false);
+    for found in rig.fingers().unwrap() {
+        let row: Vec<_> = found.iter().filter(|f| f.digit != 0).collect();
+        assert_eq!(found.iter().map(|f| f.digit).collect::<Vec<_>>(), DIGITS, "{found:?}");
+        // They go from front to back, and every knuckle is where the fingers would leave the palm.
+        assert!(row.windows(2).all(|w| w[0].at[3].z > w[1].at[3].z), "{row:?}");
+        let along = |p: f32| p.abs() / 0.017 - 30.0;
+        assert!(row.iter().all(|f| (3.5..7.0).contains(&along(f.at[0].x)) && along(f.at[3].x) > 8.5), "{row:?}");
+    }
+    let bound = rig.bind(&|_| ()).unwrap();
+    assert!(bound.whole.is_empty(), "{:?}", bound.whole);
+    let fists = bound.poses.iter().find(|p| p.name == "fists").unwrap();
+    assert!(fists.torn.is_empty() && fists.open.is_empty(), "{:?} {:?}", fists.torn, fists.open);
+}
+
+#[test]
+fn a_mitten_is_not_taken_for_a_row_of_fingers() {
+    let folder = tempfile::tempdir().unwrap();
+    let rig = with_hands(folder.path(), &close_hand(false), false);
+    for found in rig.fingers().unwrap() {
+        assert!(found.iter().filter(|f| (1..5).contains(&f.digit)).count() == 0, "{found:?}");
+    }
+    let bound = rig.bind(&|_| ()).unwrap();
+    assert!(bound.whole.iter().all(|w| w.describe().contains("no separate fingers")), "{:?}", bound.whole);
 }
