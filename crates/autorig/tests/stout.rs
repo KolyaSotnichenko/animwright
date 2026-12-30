@@ -1,10 +1,11 @@
-//! A character as wide as it is short: a big head, a round trunk, short arms held out and a little
-//! up from shoulders at its sides, and no skin under the shirt. Its height is 100.
+//! A character as wide as it is short, drawn after the measures of a real one: a big head, a round
+//! trunk, short arms held out level from shoulder joints deep inside it at the height of the neck,
+//! and no skin under the shirt. Its height is 100.
 
 use std::path::Path;
 
 use animwright_autorig::{AutoRig, Joint, Kind, RigFile};
-use glam::DVec3;
+use glam::{DVec3, Quat, Vec3};
 
 mod common;
 use common::{Mesh, both, loft, write};
@@ -19,12 +20,6 @@ fn tube(sides: u32, path: &[(DVec3, f64, f64)], u: DVec3, w: DVec3, closed: bool
     out
 }
 
-/// A tube around the up axis: each row is a height, half its width and half its depth.
-fn up(sides: u32, rows: &[(f64, f64, f64)], closed: bool) -> Mesh {
-    let path: Vec<_> = rows.iter().map(|(y, across, deep)| (v(0.0, *y, 0.0), *deep, *across)).collect();
-    tube(sides, &path, DVec3::Z, DVec3::X, closed)
-}
-
 fn block(at: DVec3, half: DVec3) -> Mesh {
     let corner = |k: usize| {
         let s = |b: usize| if k >> b & 1 == 1 { 1.0 } else { -1.0 };
@@ -37,25 +32,40 @@ fn block(at: DVec3, half: DVec3) -> Mesh {
     }
 }
 
-/// The rows of the trunk: height, half width, half depth.
-const TRUNK: [(f64, f64, f64); 8] = [
-    (28.0, 15.0, 12.0),
-    (33.0, 18.5, 15.0),
-    (39.0, 20.0, 16.5),
-    (45.0, 20.0, 16.5),
-    (51.0, 19.0, 15.5),
-    (56.0, 17.0, 13.5),
-    (60.0, 12.0, 10.0),
-    (63.0, 7.0, 6.5),
+/// The rows of the shirt: height, half its width and half its depth.
+const SHIRT: [(f64, f64, f64); 7] = [
+    (46.9, 16.5, 13.8),
+    (52.0, 17.8, 14.75),
+    (58.0, 17.8, 14.75),
+    (64.0, 17.6, 14.4),
+    (68.0, 16.0, 12.8),
+    (72.0, 12.5, 10.0),
+    (75.1, 7.5, 6.5),
 ];
+/// How far forward the spine stands, and the middle of the trunk with it.
+const BACK: f64 = -1.7;
+/// Sides and rings of the shirt, 304 points as the real one has.
+const SIDES: usize = 16;
+const RINGS: usize = 19;
+
+/// Half the width and half the depth of the shirt at a height.
+fn girth(y: f64) -> (f64, f64) {
+    let k = SHIRT.windows(2).position(|w| y <= w[1].0).unwrap_or(SHIRT.len() - 2);
+    let (a, b) = (SHIRT[k], SHIRT[k + 1]);
+    let t = (y - a.0) / (b.0 - a.0);
+    (a.1 + (b.1 - a.1) * t, a.2 + (b.2 - a.2) * t)
+}
 
 /// How far forward the front of the shirt is at a height and a place across.
 fn front(y: f64, x: f64) -> f64 {
-    let k = TRUNK.windows(2).position(|w| y <= w[1].0).unwrap_or(TRUNK.len() - 2);
-    let (a, b) = (TRUNK[k], TRUNK[k + 1]);
-    let t = (y - a.0) / (b.0 - a.0);
-    let (across, deep) = (a.1 + (b.1 - a.1) * t, a.2 + (b.2 - a.2) * t);
-    deep * (1.0 - (x / across).powi(2)).max(0.0).sqrt()
+    let (across, deep) = girth(y);
+    BACK + deep * (1.0 - (x / across).powi(2)).max(0.0).sqrt()
+}
+
+/// A tube around the spine: each row is a height, half its width and half its depth.
+fn round(sides: u32, rows: &[(f64, f64, f64)], closed: bool) -> Mesh {
+    let path: Vec<_> = rows.iter().map(|(y, across, deep)| (v(0.0, *y, BACK), *deep, *across)).collect();
+    tube(sides, &path, DVec3::Z, DVec3::X, closed)
 }
 
 /// A round puffy thing that faces forward, its back `out` above the cloth of the shirt.
@@ -67,9 +77,11 @@ fn disc(x: f64, y: f64, out: f64, radius: f64, thick: f64) -> Mesh {
     tube(12, &rim, DVec3::X, DVec3::Y, true)
 }
 
-const SHOULDER: DVec3 = v(8.0, 49.0, 0.0);
-const ELBOW: DVec3 = v(23.0, 60.0, 0.0);
-const WRIST: DVec3 = v(34.0, 66.0, 0.0);
+const SHOULDER: DVec3 = v(7.9, 65.7, -1.4);
+const ELBOW: DVec3 = v(20.3, 67.4, -1.4);
+const WRIST: DVec3 = v(33.8, 67.4, -1.4);
+/// The height of the neck joint, where a collar is.
+const COLLAR: f32 = 65.7;
 
 struct Piece {
     name: String,
@@ -81,11 +93,17 @@ fn piece(name: &str, mesh: Mesh) -> Piece {
 }
 
 fn pieces() -> Vec<Piece> {
-    let mut out = vec![piece("zk_shirt_32", up(16, &TRUNK, false))];
-    let mut legs = up(12, &[(22.0, 12.0, 10.0), (27.0, 15.5, 12.5), (31.0, 16.5, 13.0)], true);
+    let rows: Vec<_> = (0..RINGS)
+        .map(|k| {
+            let y = 46.9 + (75.1 - 46.9) * k as f64 / (RINGS - 1) as f64;
+            (y, girth(y).0, girth(y).1)
+        })
+        .collect();
+    let mut out = vec![piece("zk_shirt_32", round(SIDES as u32, &rows, false))];
+    let mut legs = round(12, &[(33.0, 11.0, 9.0), (37.0, 14.5, 12.0), (42.0, 16.0, 13.5), (47.5, 16.0, 13.5)], true);
     let leg = tube(
         8,
-        &[(v(8.0, 26.0, 0.0), 6.5, 6.5), (v(8.5, 14.0, 0.0), 5.5, 5.5), (v(9.0, 4.0, 0.0), 5.0, 5.0)],
+        &[(v(8.0, 36.0, BACK), 6.5, 6.5), (v(8.5, 20.0, BACK), 5.5, 5.5), (v(9.0, 5.0, BACK), 5.0, 5.0)],
         DVec3::X,
         DVec3::Z,
         true,
@@ -93,17 +111,11 @@ fn pieces() -> Vec<Piece> {
     both(&mut legs, &leg);
     out.push(piece("zk_trousers", legs));
     let mut feet = Mesh::default();
-    both(&mut feet, &block(v(9.0, 2.5, 3.0), v(5.0, 2.5, 8.0)));
+    both(&mut feet, &block(v(9.0, 3.0, 1.5), v(5.0, 3.0, 8.0)));
     out.push(piece("zk_shoes", feet));
-    out.push(piece(
-        "zk_head",
-        up(
-            12,
-            &[(61.0, 8.0, 8.0), (68.0, 19.0, 17.0), (80.0, 23.0, 21.0), (92.0, 19.0, 17.0), (100.0, 8.0, 8.0)],
-            true,
-        ),
-    ));
-    let way = (WRIST - SHOULDER).normalize();
+    let skull = [(69.0, 7.0, 7.0), (76.0, 18.0, 16.0), (86.0, 22.0, 20.0), (95.0, 18.0, 16.0), (100.0, 8.0, 8.0)];
+    out.push(piece("zk_head", round(12, &skull, true)));
+    let way = (ELBOW - SHOULDER).normalize();
     let across = DVec3::Z.cross(way);
     let along = |from: DVec3, to: DVec3, a: f64, b: f64, closed: bool| {
         tube(
@@ -125,33 +137,35 @@ fn pieces() -> Vec<Piece> {
             }
         };
         let number = |l: u32, r: u32| if flip { r } else { l };
-        let sleeve = along(SHOULDER - way * 1.5, ELBOW, 6.0, 4.6, false);
+        // A sleeve begins where the arm leaves the shirt.
+        let sleeve = along(SHOULDER.lerp(ELBOW, 0.7), ELBOW, 5.5, 4.6, false);
         out.push(piece(&format!("zk_sleeve_{}", number(38, 52)), turn(sleeve)));
-        out.push(piece(&format!("zk_arm_{}", number(40, 54)), turn(along(ELBOW - way, WRIST, 4.0, 3.2, true))));
-        let hand = along(WRIST - way * 0.5, WRIST + way * 8.0, 3.8, 3.0, true);
+        let forearm = along(ELBOW - DVec3::X, WRIST, 4.0, 3.2, true);
+        out.push(piece(&format!("zk_arm_{}", number(40, 54)), turn(forearm)));
+        let hand = along(WRIST - DVec3::X * 0.5, WRIST + DVec3::X * 8.0, 3.8, 3.0, true);
         out.push(piece(&format!("zk_hand_{side}"), turn(hand)));
     }
-    out.push(piece("zk_belt", up(16, &[(31.0, 18.2, 14.8), (34.5, 19.6, 16.0)], false)));
+    out.push(piece("zk_belt", round(16, &[(45.5, 16.9, 14.3), (49.0, 17.5, 14.8)], false)));
     // A badge on the left of the chest with a patch and paws.
-    out.push(piece("zk_badge_72", disc(9.0, 49.0, 0.3, 3.0, 1.4)));
-    out.push(piece("zk_patch_73", disc(9.0, 48.0, 1.7, 1.3, 0.6)));
-    for (k, (x, y)) in [(7.3, 49.9), (8.3, 51.0), (9.7, 51.0), (10.7, 49.9)].into_iter().enumerate() {
-        out.push(piece(&format!("zk_paw_{}", 74 + k), disc(x, y, 1.7, 0.6, 0.8)));
+    out.push(piece("zk_badge_72", disc(8.0, 64.7, -0.2, 3.2, 1.3)));
+    out.push(piece("zk_patch_73", disc(8.0, 63.7, 1.1, 1.3, 0.6)));
+    for (k, (x, y)) in [(6.2, 65.6), (7.3, 66.7), (8.7, 66.7), (9.8, 65.6)].into_iter().enumerate() {
+        out.push(piece(&format!("zk_paw_{}", 74 + k), disc(x, y, 1.1, 0.6, 0.8)));
     }
     // A catching net that hangs from the belt before the left hip: a mount, a clip, a handle, a
     // hoop of thin wire and the strands of the net.
-    let z = front(32.5, 11.0) - 8.0;
-    out.push(piece("zk_clip_146", block(v(11.0, 33.0, z + 1.9), v(0.9, 1.3, 0.4))));
-    out.push(piece("zk_mount_165", block(v(12.0, 32.6, z + 1.2), v(1.3, 1.6, 0.8))));
-    out.push(piece("zk_handle_147", block(v(12.0, 28.9, z + 2.4), v(0.25, 2.6, 0.5))));
+    let z = 8.6 - 3.2;
+    out.push(piece("zk_clip_146", block(v(11.0, 43.0, z + 1.9), v(0.9, 1.3, 0.4))));
+    out.push(piece("zk_mount_165", block(v(12.0, 42.6, z + 1.2), v(1.3, 1.6, 0.8))));
+    out.push(piece("zk_handle_147", block(v(12.0, 38.9, z + 2.4), v(0.25, 2.6, 0.5))));
     let mut hoop = Mesh::default();
     let ring = |k: u32| {
         let turn = f64::from(k) / 12.0 * std::f64::consts::TAU;
-        v(12.0 + 3.8 * turn.cos(), 23.0 + 3.8 * turn.sin(), z + 3.2)
+        v(12.0 + 3.8 * turn.cos(), 33.0 + 3.8 * turn.sin(), z + 3.2)
     };
     for k in 0..=12 {
         let at = ring(k % 12);
-        let out_of = (at - v(12.0, 23.0, z + 3.2)).normalize();
+        let out_of = (at - v(12.0, 33.0, z + 3.2)).normalize();
         for side in [out_of, DVec3::Z, -out_of, -DVec3::Z] {
             hoop.points.push(at + side * 0.35);
         }
@@ -166,17 +180,30 @@ fn pieces() -> Vec<Piece> {
     out.push(piece("zk_hoop_148", hoop));
     for i in 0..4 {
         let x = 9.6 + f64::from(i) * 1.6;
-        out.push(piece(&format!("zk_mesh_{}", 149 + i), block(v(x, 23.0, z + 3.2), v(0.14, 3.7, 0.14))));
+        out.push(piece(&format!("zk_mesh_{}", 149 + i), block(v(x, 33.0, z + 3.2), v(0.14, 3.7, 0.14))));
     }
     for j in 0..3 {
-        let y = 21.2 + f64::from(j) * 1.8;
+        let y = 31.2 + f64::from(j) * 1.8;
         out.push(piece(&format!("zk_weave_{}", 161 + j), block(v(12.0, y, z + 3.2), v(3.7, 0.14, 0.18))));
     }
     out
 }
 
+/// Half the depth of the trunk at its widest for every unit from the hips up to the shoulders, as
+/// the character is drawn above.
+const DRAWN: f64 = 0.55;
+
+/// The character this many times as wide and as deep, from the head to the feet.
+fn wide(times: f64) -> Vec<Piece> {
+    let mut out = pieces();
+    for p in out.iter_mut().flat_map(|piece| &mut piece.mesh.points) {
+        (p.x, p.z) = (p.x * times, p.z * times);
+    }
+    out
+}
+
 /// Writes the character and its rig file into a folder. As one mesh, all the pieces are islands of it.
-fn character(folder: &Path, one_mesh: bool) -> AutoRig {
+fn character(folder: &Path, one_mesh: bool, times: f64) -> AutoRig {
     let model = folder.join("stout.glb");
     let color = |name: &str| match name {
         n if n.contains("shirt") || n.contains("sleeve") => [0.15, 0.35, 0.55],
@@ -186,7 +213,7 @@ fn character(folder: &Path, one_mesh: bool) -> AutoRig {
         n if n.contains("mesh") || n.contains("weave") || n.contains("hoop") => [0.85, 0.85, 0.85],
         _ => [0.25, 0.12, 0.05],
     };
-    let all = pieces();
+    let all = wide(times);
     let meshes: Vec<(&str, [f32; 3], Mesh)> = if one_mesh {
         let mut one = Mesh::default();
         for p in &all {
@@ -201,18 +228,18 @@ fn character(folder: &Path, one_mesh: bool) -> AutoRig {
     write(&model, &meshes);
     let mut file = RigFile::new(&model).unwrap();
     for (name, at) in [
-        ("hips", v(0.0, 31.0, 0.0)),
-        ("chest", v(0.0, 43.0, 0.0)),
-        ("head", v(0.0, 64.0, 0.0)),
+        ("hips", v(0.0, 38.8, BACK)),
+        ("chest", v(0.0, 57.6, BACK)),
+        ("head", v(0.0, 76.5, BACK)),
         ("upper_arm_l", SHOULDER),
         ("lower_arm_l", ELBOW),
         ("hand_l", WRIST),
-        ("upper_leg_l", v(8.0, 26.0, 0.0)),
-        ("lower_leg_l", v(8.5, 14.0, 0.0)),
-        ("foot_l", v(9.0, 4.0, 0.0)),
-        ("toes_l", v(9.0, 2.0, 7.0)),
+        ("upper_leg_l", v(8.0, 36.0, BACK)),
+        ("lower_leg_l", v(8.5, 20.0, BACK)),
+        ("foot_l", v(9.0, 5.0, BACK)),
+        ("toes_l", v(9.0, 3.0, 6.0)),
     ] {
-        let joint = Joint { left: at.x, up: at.y, forward: Some(at.z), ..Joint::default() };
+        let joint = Joint { left: at.x * times, up: at.y, forward: Some(at.z * times), ..Joint::default() };
         file.joints.insert(name.into(), joint);
     }
     let path = RigFile::beside(&model);
@@ -225,7 +252,8 @@ fn character(folder: &Path, one_mesh: bool) -> AutoRig {
 #[ignore = "writes files to look at"]
 fn write_the_character() {
     let folder = std::env::var("STOUT_OUT").unwrap();
-    character(Path::new(&folder), std::env::var("ONE_MESH").is_ok());
+    let times = std::env::var("TIMES").ok().and_then(|t| t.parse().ok()).unwrap_or(1.0);
+    character(Path::new(&folder), std::env::var("ONE_MESH").is_ok(), times);
 }
 
 /// The bones that move one point, by name, and how much each.
@@ -248,34 +276,97 @@ fn bound(rig: &AutoRig) -> Vec<(String, Vec<Named>)> {
         .collect()
 }
 
-/// The front of the chest is moved by the trunk, hardly by an arm and not at all by the pelvis.
+/// Places of the shirt of the real character: what is there, where it is, and whether only the spine
+/// may move it, or the collar bone with it.
+const PLACES: [(&str, [f64; 3], bool); 6] = [
+    ("under the badge", [7.9, 66.1, 8.2], true),
+    ("front right", [-7.9, 66.1, 8.2], true),
+    ("chest middle", [-0.5, 56.2, 11.7], false),
+    ("belly", [-0.9, 47.7, 10.5], false),
+    ("upper back", [-0.5, 56.2, -15.0], false),
+    ("collar", [3.0, 64.0, 12.0], true),
+];
+
+/// Every place of the trunk goes with the bone of the spine at its height, at any width of the body:
+/// hardly with an arm, not at all with what is beyond an elbow, with the head, or with the pelvis
+/// high up.
 #[test]
 fn the_chest_goes_with_the_spine() {
-    for one_mesh in [false, true] {
+    let mut bad = Vec::new();
+    for (ratio, one_mesh) in [(0.4, false), (0.5, false), (0.55, false), (0.55, true), (0.6, false), (0.9, false)] {
+        let times = ratio / DRAWN;
         let folder = tempfile::tempdir().unwrap();
-        let bound = bound(&character(folder.path(), one_mesh));
-        let all = pieces();
-        let (mut worst, mut moved) = ((0.0f32, 0.0f32), 0.0f64);
-        for (piece, (name, weights)) in all.iter().zip(&bound) {
-            for (p, w) in piece.mesh.points.iter().zip(weights) {
-                let chest = p.z > 8.0 && p.y > 40.0 && p.y < 54.0 && p.x.abs() < 13.0;
-                if !chest || !(name.contains("shirt") || name.contains("badge") || name.contains("paw")) {
-                    continue;
+        let rig = character(folder.path(), one_mesh, times);
+        let binding = rig.bind(&|_| ()).unwrap();
+        let weights = binding.weights.concat();
+        let mut weights = weights.iter();
+        let all: Vec<(String, Vec<(DVec3, Named)>)> = wide(times)
+            .into_iter()
+            .map(|piece| {
+                let named = |w: &animwright_autorig::Weights| {
+                    let w = w.iter().filter(|w| w.1 > 0.0);
+                    w.map(|(b, w)| (binding.bones[usize::from(*b)].name.clone(), *w)).collect::<Named>()
+                };
+                (piece.name, piece.mesh.points.iter().zip(weights.by_ref()).map(|(p, w)| (*p, named(w))).collect())
+            })
+            .collect();
+        let of = |w: &Named, bones: &[&str]| {
+            w.iter().filter(|w| bones.iter().any(|b| w.0.starts_with(b))).map(|w| w.1).sum::<f32>()
+        };
+        let shirt = &all[0].1;
+        let mut wrong = Vec::new();
+        let mut told = Vec::new();
+        for (name, [x, y, z], beside) in PLACES {
+            let at = v(x * times, y, z * times);
+            let mut near: Vec<_> = shirt.iter().collect();
+            near.sort_by(|a, b| a.0.distance(at).total_cmp(&b.0.distance(at)));
+            let mean = |bones: &[&str]| near[..12].iter().map(|p| of(&p.1, bones)).sum::<f32>() / 12.0;
+            let (spine, arm, pelvis) = (mean(&["spine"]), mean(&["upperarm"]), mean(&["pelvis"]));
+            told.push(format!("{name}: spine {spine:.2}, arm {arm:.2}, pelvis {pelvis:.2}"));
+            let good = match beside {
+                true => mean(&["spine", "clavicle"]) >= 0.8 && arm < 0.15,
+                false => spine >= 0.85,
+            };
+            if !good {
+                wrong.push(told.last().unwrap().clone());
+            }
+        }
+        // Of every point: what is beyond an elbow, the pelvis high up, and the head below the collar.
+        let mut worst = (0f32, 0f32, 0f32);
+        let mut moved = 0f64;
+        for (name, points) in &all {
+            let on_trunk = ["shirt", "badge", "patch", "paw"].iter().any(|k| name.contains(k));
+            for (p, w) in points.iter().filter(|_| on_trunk) {
+                worst.0 = worst.0.max(of(w, &["lowerarm", "hand"]));
+                if p.y > 51.0 {
+                    worst.1 = worst.1.max(of(w, &["pelvis"]));
                 }
-                let of = |bone: &str| w.iter().filter(|w| w.0.starts_with(bone)).map(|w| w.1).sum::<f32>();
+                if (p.y as f32) < COLLAR {
+                    worst.2 = worst.2.max(of(w, &["head"]));
+                }
                 // Both arms swung forward as far as in a run, by the shoulders alone.
-                for (bone, weight) in w.iter().filter(|w| w.0.starts_with("upperarm") || w.0.starts_with("lowerarm")) {
-                    let at = if bone.ends_with("_l") { SHOULDER } else { v(-SHOULDER.x, SHOULDER.y, SHOULDER.z) };
+                let chest = p.z > 6.0 * times && p.y > 52.0 && p.y < 68.0 && p.x.abs() < 11.0 * times;
+                for (bone, weight) in w.iter().filter(|w| chest && w.0.starts_with("upperarm")) {
+                    let x = if bone.ends_with("_l") { SHOULDER.x * times } else { -SHOULDER.x * times };
+                    let at = v(x, SHOULDER.y, SHOULDER.z * times);
                     let swung = glam::DQuat::from_rotation_x(-45f64.to_radians()) * (*p - at);
                     moved = moved.max(f64::from(*weight) * swung.distance(*p - at));
                 }
-                worst = (worst.0.max(of("upperarm") + of("lowerarm")), worst.1.max(of("pelvis")));
             }
         }
-        println!("one mesh {one_mesh}: arm {:.2}, pelvis {:.2}, the swing moves it {moved:.1}", worst.0, worst.1);
-        assert!(moved < 1.0, "one mesh {one_mesh}: the swing of the arms moves the chest by {moved}");
-        assert!(worst.0 < 0.15 && worst.1 < 0.05, "one mesh {one_mesh}: arm {}, pelvis {}", worst.0, worst.1);
+        if !(worst.0 == 0.0 && worst.1 < 0.1 && worst.2 < 0.01 && moved < 1.0) {
+            wrong.push(format!(
+                "beyond the elbow {:.2}, pelvis above {:.2}, head {:.2}, the swing moves the chest {moved:.1}",
+                worst.0, worst.1, worst.2
+            ));
+        }
+        println!(
+            "ratio {ratio} one mesh {one_mesh}: {told:?}\n  beyond the elbow {:.2}, pelvis above 51 {:.2}, head below the collar {:.2}, swing {moved:.1}",
+            worst.0, worst.1, worst.2
+        );
+        bad.extend(wrong.into_iter().map(|w| format!("ratio {ratio} one mesh {one_mesh}: {w}")));
     }
+    assert!(bad.is_empty(), "{bad:#?}");
 }
 
 /// The hoop, the strands and the weave of the net stay one hard thing, though the belly comes a
@@ -284,7 +375,7 @@ fn the_chest_goes_with_the_spine() {
 fn the_net_keeps_its_shape() {
     for one_mesh in [false, true] {
         let folder = tempfile::tempdir().unwrap();
-        let bound = bound(&character(folder.path(), one_mesh));
+        let bound = bound(&character(folder.path(), one_mesh, 1.0));
         let net: Vec<_> =
             bound.iter().filter(|(n, _)| ["hoop", "mesh", "weave"].iter().any(|k| n.contains(k))).collect();
         let one = &net[0].1[0];
@@ -305,5 +396,92 @@ fn the_net_keeps_its_shape() {
             })
             .fold(0.0, f32::max);
         assert!(worst < 0.02, "one mesh {one_mesh}: the net is bent, {worst} apart");
+    }
+}
+
+/// In a turn every ring of the trunk turns a little more than the one below, all round alike, and no
+/// edge of it is pulled long.
+#[test]
+fn the_trunk_twists_ring_by_ring() {
+    for one_mesh in [false, true] {
+        let folder = tempfile::tempdir().unwrap();
+        let rig = character(folder.path(), one_mesh, 1.0);
+        let binding = rig.bind(&|_| ()).unwrap();
+        let bones = &binding.bones;
+        // The turn of the test poses: each of the three bones of the spine by 18 degrees.
+        let mut placed: Vec<(Vec3, Quat)> = Vec::new();
+        for bone in bones {
+            let own =
+                if bone.name.starts_with("spine") { Quat::from_rotation_y(18f32.to_radians()) } else { Quat::IDENTITY };
+            placed.push(match bone.parent {
+                Some(p) => (placed[p].0 + placed[p].1 * (bone.at - bones[p].at), placed[p].1 * own),
+                None => (bone.at, own),
+            });
+        }
+        let weights = binding.weights.concat();
+        let points: Vec<Vec3> = rig.model.parts.iter().flat_map(|p| p.points.iter().copied()).collect();
+        let posed: Vec<Vec3> = points
+            .iter()
+            .zip(&weights)
+            .map(|(p, w)| {
+                w.iter()
+                    .map(|(b, w)| {
+                        let b = usize::from(*b);
+                        (placed[b].0 + placed[b].1 * (*p - bones[b].at)) * *w
+                    })
+                    .sum()
+            })
+            .collect();
+        // The shirt is the first piece: rings of sixteen points, from below.
+        let (sides, rows) = (SIDES, RINGS);
+        let mut turns = Vec::new();
+        for row in 0..rows {
+            let ring: Vec<f32> = (row * sides..(row + 1) * sides)
+                .map(|i| {
+                    let (a, b) = (points[i], posed[i]);
+                    let axis = bones.iter().find(|b| b.name == "spine_01").unwrap().at.z;
+                    let (z, t) = (a.z - axis, b.z - axis);
+                    (z * b.x - a.x * t).atan2(a.x * b.x + z * t).to_degrees()
+                })
+                .collect();
+            let mean = ring.iter().sum::<f32>() / sides as f32;
+            let spread = ring.iter().fold(0f32, |m, t| m.max((t - mean).abs()));
+            turns.push((mean, spread));
+        }
+        let mut worst = 0f32;
+        for row in 0..rows - 1 {
+            let at = |row: usize, k: usize| row * sides + k % sides;
+            for k in 0..sides {
+                for (a, b) in
+                    [(at(row, k), at(row + 1, k)), (at(row, k), at(row + 1, k + 1)), (at(row, k), at(row, k + 1))]
+                {
+                    worst = worst.max(posed[a].distance(posed[b]) / points[a].distance(points[b]));
+                }
+            }
+        }
+        let text: Vec<String> = turns.iter().map(|t| format!("{:.0}+-{:.0}", t.0, t.1)).collect();
+        println!("one mesh {one_mesh}: turns {}, worst edge {worst:.2}", text.join(" "));
+        assert!(turns.windows(2).all(|w| w[1].0 > w[0].0 - 0.5), "one mesh {one_mesh}: {text:?}");
+        assert!(turns.windows(2).all(|w| w[1].0 - w[0].0 < 8.0), "one mesh {one_mesh}: a jump, {text:?}");
+        assert!(turns.iter().all(|t| t.1 < 4.0), "one mesh {one_mesh}: not alike all round, {text:?}");
+        assert!(worst < 1.6, "one mesh {one_mesh}: an edge is {worst} times as long");
+    }
+}
+
+/// Out of the trunk a sleeve follows its arm as fully as if nothing was done for the chest.
+#[test]
+fn a_sleeve_follows_its_arm() {
+    let folder = tempfile::tempdir().unwrap();
+    let bound = bound(&character(folder.path(), false, 1.0));
+    for ((name, weights), piece) in bound.iter().zip(pieces()).filter(|b| b.0.0.contains("sleeve")) {
+        let out: Vec<&Named> =
+            weights.iter().zip(&piece.mesh.points).filter(|(_, p)| p.x.abs() > SHIRT[2].1).map(|w| w.0).collect();
+        let of = |w: &Named| {
+            w.iter().filter(|w| w.0.starts_with("upperarm") || w.0.starts_with("lowerarm")).map(|w| w.1).sum::<f32>()
+        };
+        let least = out.iter().map(|w| of(w)).fold(1.0, f32::min);
+        let mean = out.iter().map(|w| of(w)).sum::<f32>() / out.len() as f32;
+        println!("{name}: {} points out of the trunk, arm at least {least:.2}, mean {mean:.2}", out.len());
+        assert!(least > 0.9, "{name}: {least}");
     }
 }

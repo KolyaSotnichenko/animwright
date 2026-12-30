@@ -30,10 +30,15 @@ const ROUNDS: usize = 30;
 /// A group of loose things that the plain weights deform by this much of its own size is bent out of
 /// shape to the eye.
 const BENT: f32 = 0.05;
-/// What a group that would otherwise be bent may do to the body as one thing: this many places more,
-/// and nowhere deeper than this, in percent of the height, unless it was so deep before.
-const FEW: f32 = 24.0;
-const SHALLOW: f32 = 3.5;
+/// What a group that would otherwise be bent may do to the body as one thing: more places than
+/// before by this share of its points at most, and nowhere deeper than this share of how far across
+/// it is, unless it was so deep before.
+const FEW: f32 = 0.25;
+const SHALLOW: f32 = 0.4;
+
+/// How many points a group that would be bent has, and how far across it is, in percent of the
+/// height.
+type Bent = Option<(usize, f32)>;
 
 /// How a shell may be dressed.
 /// Makes the weights of the points of what each bone moves, and of which points follow something else.
@@ -122,7 +127,11 @@ impl Dress<'_> {
         moved.extend(pose::stride(self.file, self.model, self.bones, &split(&weights)));
         let moved: Vec<Vec<Vec3>> = moved.into_iter().map(|p| p.into_iter().flatten().collect()).collect();
         for cluster in clusters {
-            let bent = self.bent(&cluster, &moved) > BENT;
+            let bent = (self.bent(&cluster, &moved) > BENT).then(|| {
+                let all = cluster.iter().map(|p| self.points[*p]);
+                let (low, high) = all.fold((Vec3::MAX, Vec3::MIN), |(l, h), p| (l.min(p), h.max(p)));
+                (cluster.len(), low.distance(high) / self.model.height * 100.0)
+            });
             let cluster: HashSet<usize> = cluster.into_iter().collect();
             // Its own pieces, and those whose borders are together with them.
             let mut near = cluster.clone();
@@ -378,7 +387,7 @@ impl Dress<'_> {
 /// any kind of harm gets more places or goes deeper, and where there is harm, some of it gets better.
 /// One that plain weights would bend does unless it then lifts off where it did not, comes apart, or
 /// lets the body deep through it.
-fn keeps(before: &[((usize, usize), f32, f32)], after: &[((usize, usize), f32, f32)], bent: bool) -> bool {
+fn keeps(before: &[((usize, usize), f32, f32)], after: &[((usize, usize), f32, f32)], bent: Bent) -> bool {
     // Of each pose and kind, the places of all pieces together and the worst of them.
     let sum = |harm: &[((usize, usize), f32, f32)]| {
         let mut out = std::collections::BTreeMap::<(usize, usize), (f32, f32)>::new();
@@ -393,17 +402,18 @@ fn keeps(before: &[((usize, usize), f32, f32)], after: &[((usize, usize), f32, f
         let was = before.get(what).copied().unwrap_or_default();
         let more = now.0 > was.0;
         let deeper = now.1 > was.1 * 1.001;
+        let Some((points, across)) = bent else { return more || deeper };
+        let deep = deeper && now.1 > across * SHALLOW;
         match what.1 {
-            _ if !bent => more || deeper,
             // Torn edges.
             0 => more,
-            THROUGH => now.0 > was.0 + FEW || (deeper && now.1 > SHALLOW),
+            THROUGH => now.0 > was.0 + points as f32 * FEW || deep,
             CRUSHED => deeper && now.1 > 50.0,
             // Lifted off the body, or apart from what is beside it.
-            _ => was.0 == 0.0 || (deeper && now.1 > SHALLOW),
+            _ => was.0 == 0.0 || deep,
         }
     });
-    !worse && (bent || before != after || before.is_empty())
+    !worse && (bent.is_some() || before != after || before.is_empty())
 }
 
 /// The kinds of harm as `Dress::harm` numbers them: torn edges are none, then as the shells say.
@@ -526,7 +536,7 @@ mod tests {
     fn a_cluster_stays_as_it_was_unless_it_does_no_more_harm() {
         let (squat, turn, lifted, through) = (0, 2, 2, 1);
         let before = [((squat, through), 13.0, 2.4)];
-        let strict = |before: &[_], after: &[_]| keeps(before, after, false);
+        let strict = |before: &[_], after: &[_]| keeps(before, after, None);
         // Fewer places but deeper, and fewer of one kind with another one new.
         assert!(!strict(&before, &[((squat, through), 12.0, 3.3)]));
         assert!(!strict(&before, &[((squat, through), 2.0, 1.0), ((squat, lifted), 4.0, 3.3)]));
@@ -542,19 +552,23 @@ mod tests {
     #[test]
     fn a_thing_that_would_be_bent_is_pinned_at_a_small_cost() {
         let (squat, turn, torn, through, lifted, crushed) = (0, 2, 0, THROUGH, 2, CRUSHED);
-        // A net at a hip: nothing wrong plain, the belly a little through it as one thing.
+        // A net at a hip, of 104 points and 12 percent of the height across: nothing wrong plain,
+        // the belly a little through it as one thing.
         let net = [((squat, through), 11.0, 3.4), ((squat, through), 4.0, 2.8)];
-        assert!(!keeps(&[], &net, false) && keeps(&[], &net, true));
+        let (strict, its) = (None, Some((104, 11.8)));
+        assert!(!keeps(&[], &net, strict) && keeps(&[], &net, its));
+        // The same harm to a group of half the points or half the size is too much.
+        assert!(!keeps(&[], &net, Some((52, 11.8))) && !keeps(&[], &net, Some((104, 6.0))));
         // A priestess: thirteen crushed places for five shallow ones through.
         let (before, after) = ([((turn, crushed), 13.0, 13.0)], [((turn, through), 5.0, 1.0)]);
-        assert!(!keeps(&before, &after, false) && keeps(&before, &after, true));
-        assert!(keeps(&[((squat, through), 4.0, 1.1)], &[((squat, through), 9.0, 1.0)], true));
+        assert!(!keeps(&before, &after, strict) && keeps(&before, &after, Some((40, 6.0))));
+        assert!(keeps(&[((squat, through), 4.0, 1.1)], &[((squat, through), 9.0, 1.0)], Some((40, 6.0))));
         // A soldier: a pouch that lifts off the hips stays where it was, bent or not.
         let before = [((squat, through), 13.0, 2.4)];
         let after = [((squat, through), 2.0, 1.0), ((squat, lifted), 4.0, 3.3)];
-        assert!(!keeps(&before, &after, true));
+        assert!(!keeps(&before, &after, its));
         // So does what sinks deep, or is torn.
-        assert!(!keeps(&before, &[((squat, through), 8.0, 6.0)], true));
-        assert!(!keeps(&before, &[((squat, torn), 3.0, 0.0)], true));
+        assert!(!keeps(&before, &[((squat, through), 8.0, 6.0)], its));
+        assert!(!keeps(&before, &[((squat, torn), 3.0, 0.0)], its));
     }
 }
