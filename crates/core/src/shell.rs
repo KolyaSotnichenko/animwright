@@ -565,6 +565,21 @@ impl Layers {
         layers
     }
 
+    /// Which pieces have no border anywhere, counted as `islands` gives them.
+    pub fn closed(&self) -> Vec<bool> {
+        let closed = |piece: &Piece| {
+            let mut sides: HashMap<(usize, usize), usize> = HashMap::new();
+            for t in &piece.triangles {
+                let [a, b, c] = self.triangles[*t];
+                for (a, b) in [(a, b), (b, c), (c, a)].into_iter().filter(|(a, b)| a != b) {
+                    *sides.entry((a.min(b), a.max(b))).or_default() += 1;
+                }
+            }
+            sides.values().all(|n| *n > 1)
+        };
+        self.pieces.iter().map(closed).collect()
+    }
+
     /// Whether the piece has no border anywhere and is thick: a helmet, a stone, a buckle.
     fn thick_solid(&self, piece: &Piece) -> bool {
         let mut sides: HashMap<(usize, usize), usize> = HashMap::new();

@@ -38,6 +38,16 @@ const MOSTLY: f32 = 0.6;
 const ALONG: f32 = 0.015;
 /// What is thicker than this lies on nothing: it is one hard thing.
 const DEEPEST: f32 = 0.05;
+/// What hangs by a stalk is this many times as thick as the stalk, or more: a fruit and not the next
+/// link of a chain.
+const PLUMP: f32 = 2.0;
+/// A small thing with this share of it on a lying piece sits on that piece: a snap on a flap.
+const SITS: f32 = 0.3;
+/// Such a thing is this much as far across as the piece at most, or the two only lie side by side.
+const DOT: f32 = 0.5;
+/// What is this much as far across as what it lies on at the waist, or less, is a small thing on it,
+/// however large it is beside the whole body: a buckle and not a pocket.
+const ON_IT: f32 = 0.35;
 /// Two parts of what hangs are fixed to each other when this share of one touches the other, or the
 /// end of a strand touches another strand. Less is one brushing the other.
 const JOIN: f32 = 0.1;
@@ -324,6 +334,8 @@ pub fn pin(dress: &Dress, weights: &mut [Weights]) -> Vec<Vec<usize>> {
     // Which things lie on a garment, or on what lies on one, such as a flap on a pocket and a snap on
     // the flap: how far from the garment each is in such steps. Straps, collars and pockets are half
     // sunk into what carries them, so inside counts like near.
+    // What several things sit on is a thing of its own, as the case of a radio is.
+    let mut bears = vec![false; islands.len()];
     let step_of: Vec<Option<usize>> = {
         let mut step_of: Vec<Option<usize>> = vec![None; islands.len()];
         if stout.is_some() {
@@ -363,6 +375,7 @@ pub fn pin(dress: &Dress, weights: &mut [Weights]) -> Vec<Vec<usize>> {
                     carried.take(CARRIED).count() == CARRIED
                 })
                 .collect();
+            bears.clone_from(&carrier);
             // And what sits on it is its own, though it comes near a garment too.
             let carried: Vec<bool> = (0..islands.len())
                 .into_par_iter()
@@ -426,6 +439,17 @@ pub fn pin(dress: &Dress, weights: &mut [Weights]) -> Vec<Vec<usize>> {
                     let margin = Vec3::splat(height * CONTACT);
                     let (low, high) = boxes[*i];
                     let own = Skin::new(triangles[*i].clone());
+                    // It stays with what carries it when it touches that at least as much as it does
+                    // the free thing: a flap against a fruit beside it is still the flap of its pocket.
+                    let carriers = (0..islands.len()).filter(|k| {
+                        let (other_low, other_high) = boxes[*k];
+                        *k != *i
+                            && (garment[*k] || step_of[*k].is_some() && size[*k] > size[*i])
+                            && (high + margin).cmpge(other_low).all()
+                            && (low - margin).cmple(other_high).all()
+                    });
+                    let carriers = Skin::new(carriers.flat_map(|k| triangles[k].iter().copied()).collect());
+                    let carried_by = own.on(&carriers, height * CONTACT);
                     (1..islands.len()).any(|k| {
                         if garment[k]
                             || step_of[k].is_some()
@@ -436,17 +460,17 @@ pub fn pin(dress: &Dress, weights: &mut [Weights]) -> Vec<Vec<usize>> {
                         }
                         // Or it hangs by a stalk, a thin piece stuck in it that goes on upward, as a fruit
                         // does.
+                        let other = Skin::new(triangles[k].clone());
+                        let mine = own.on(&other, height * CONTACT);
                         let stalk = || {
-                            let other = Skin::new(triangles[k].clone());
+                            let theirs = other.on(&own, height * CONTACT);
                             strand(k)
                                 && boxes[k].1.y > high.y + height * CONTACT
                                 && boxes[k].0.y > (low.y + high.y) / 2.0
-                                && other.on(&own, height * CONTACT) >= JOIN
+                                && theirs >= JOIN
+                                && thickness(&triangles[*i], open(*i)) >= thickness(&triangles[k], open(k)) * PLUMP
                         };
-                        free[k]
-                            && size[k] > size[*i]
-                            && own.on(&Skin::new(triangles[k].clone()), height * CONTACT) >= JOIN
-                            || stalk()
+                        free[k] && size[k] > size[*i] && mine >= JOIN && mine > carried_by || stalk()
                     })
                 })
                 .collect();
@@ -487,8 +511,30 @@ pub fn pin(dress: &Dress, weights: &mut [Weights]) -> Vec<Vec<usize>> {
         let knots: Vec<usize> =
             parts.iter().filter(|p| !strand(p.0) && step_of[p.0].is_some() && knot(p.0, &p.1)).map(|p| p.0).collect();
         parts.retain(|p| step_of[p.0].is_none() || strand(p.0) || knots.contains(&p.0));
-        let mut group: Vec<usize> = (0..parts.len()).collect();
+        // A fruit and the stalk it hangs by, which would be taken into a net they only brush, are a thing
+        // of their own and hang from where the stalk or the fruit is fixed.
+        let thick: Vec<f32> = parts.iter().map(|p| thickness(&triangles[p.0], open(p.0))).collect();
+        let mut own_of: Vec<Option<usize>> = vec![None; parts.len()];
+        for fruit in 0..parts.len() {
+            let (low, high) = boxes[parts[fruit].0];
+            for stalk in 0..parts.len() {
+                let k = parts[stalk].0;
+                if stalk != fruit
+                    && !bears[parts[fruit].0]
+                    && own_of[stalk].is_none()
+                    && strand(k)
+                    && thick[fruit] >= thick[stalk] * PLUMP
+                    && boxes[k].1.y > high.y + near
+                    && boxes[k].0.y > (low.y + high.y) / 2.0
+                    && parts[stalk].1.on(&parts[fruit].1, near) >= JOIN
+                {
+                    own_of[fruit] = Some(fruit);
+                    own_of[stalk] = Some(fruit);
+                }
+            }
+        }
         // Without strands there is nothing of the kind, and much need not be looked through.
+        let mut joins: Vec<(usize, usize)> = Vec::new();
         for a in 0..parts.len() * usize::from(strands >= STRANDS) {
             for b in a + 1..parts.len() {
                 let ((low, high), (other_low, other_high)) = (boxes[parts[a].0], boxes[parts[b].0]);
@@ -503,28 +549,46 @@ pub fn pin(dress: &Dress, weights: &mut [Weights]) -> Vec<Vec<usize>> {
                 };
                 let strung = runs_into(&parts[a], &parts[b]) || runs_into(&parts[b], &parts[a]);
                 if strung || parts[a].1.on(&parts[b].1, near) >= JOIN || parts[b].1.on(&parts[a].1, near) >= JOIN {
-                    let (a, b) = (find(&mut group, a), find(&mut group, b));
-                    group[a] = b;
+                    joins.push((a, b));
                 }
             }
         }
-        let mut groups = std::collections::BTreeMap::<usize, Vec<usize>>::new();
-        for i in 0..parts.len() {
-            groups.entry(find(&mut group, i)).or_default().push(i);
-        }
-        for members in groups.values() {
-            if members.iter().filter(|k| strand(parts[**k].0)).count() < STRANDS {
-                continue;
+        let joined = |own_of: &[Option<usize>]| {
+            let mut group: Vec<usize> = (0..parts.len()).collect();
+            let kept = joins.iter().copied().filter(|(a, b)| own_of[*a] == own_of[*b]);
+            let stalks = own_of.iter().enumerate().filter_map(|(i, fruit)| Some((i, (*fruit)?)));
+            for (a, b) in kept.chain(stalks) {
+                let (a, b) = (find(&mut group, a), find(&mut group, b));
+                group[a] = b;
             }
+            let mut groups = std::collections::BTreeMap::<usize, Vec<usize>>::new();
+            for i in 0..parts.len() {
+                groups.entry(find(&mut group, i)).or_default().push(i);
+            }
+            groups
+        };
+        // Mounted somewhere, and most of it lying on nothing. What an arm carries, as a sword or a
+        // shield, is held and does not hang.
+        let loose_enough = |members: &[usize]| {
             let mut within = vec![false; islands.len()];
             members.iter().for_each(|k| within[parts[*k].0] = true);
             let others = layers.surface(height * FREE, &|i| !within[i]);
             let places: Vec<Vec3> = members.iter().flat_map(|k| parts[*k].1.places.iter().map(|p| p.0)).collect();
             let touching = places.iter().filter(|p| others.spot(**p).is_some_and(|s| s.1 <= near)).count();
-            // Mounted somewhere, and most of it lying on nothing. What an arm carries, as a sword or a
-            // shield, is held and does not hang.
             let held = members.iter().filter(|k| moves_with(parts[**k].0, &["upperarm", "lowerarm", "hand"])).count();
-            if touching > 0 && touching * 2 < places.len() && held * 2 < members.len() {
+            touching > 0 && touching * 2 < places.len() && held * 2 < members.len()
+        };
+        let chain = |members: &[usize]| members.iter().filter(|k| strand(parts[**k].0)).count() >= STRANDS;
+        // Only out of a net that hangs is a fruit taken: an aerial stuck in the top of a radio stays.
+        let netted: Vec<usize> = joined(&vec![None; parts.len()])
+            .into_values()
+            .filter(|members| chain(members) && loose_enough(members))
+            .flatten()
+            .collect();
+        let own_of: Vec<Option<usize>> = own_of.iter().map(|f| f.filter(|f| netted.contains(f))).collect();
+        for members in joined(&own_of).values() {
+            let stalked = members.iter().any(|k| own_of[*k].is_some());
+            if (stalked || chain(members)) && loose_enough(members) {
                 hanging.push(members.iter().map(|k| parts[*k].0).collect());
             }
         }
@@ -567,7 +631,7 @@ pub fn pin(dress: &Dress, weights: &mut [Weights]) -> Vec<Vec<usize>> {
         .filter(|(_, skin)| skin.covered(&large, &lines, height * OVER) < COVERED)
         .collect();
     let near = height * TOUCH;
-    let strand = |k: usize| small[k].1.area < across(small[k].0).powi(2) * STRAND;
+    let stringy = |k: usize| small[k].1.area < across(small[k].0).powi(2) * STRAND;
     let mut pairs: Vec<(bool, f32, usize, usize)> = Vec::new();
     for a in 0..small.len() {
         for b in a + 1..small.len() {
@@ -578,7 +642,7 @@ pub fn pin(dress: &Dress, weights: &mut [Weights]) -> Vec<Vec<usize>> {
             }
             let (less, more) = if small[a].1.area < small[b].1.area { (a, b) } else { (b, a) };
             let lying = small[less].1.on(&small[more].1, near);
-            let hangs = (strand(a) || strand(b)) && (lying > 0.0 || small[more].1.on(&small[less].1, near) > 0.0);
+            let hangs = (stringy(a) || stringy(b)) && (lying > 0.0 || small[more].1.on(&small[less].1, near) > 0.0);
             if hangs || lying >= LYING {
                 pairs.push((hangs, lying, a, b));
             }
@@ -623,10 +687,12 @@ pub fn pin(dress: &Dress, weights: &mut [Weights]) -> Vec<Vec<usize>> {
             let mut all = vec![0.0; dress.bones.len()];
             // How many of its places have under them what goes round the trunk, or is hard on that.
             let (mut places, mut round) = (0, 0);
+            let mut on = std::collections::BTreeMap::<usize, usize>::new();
             for p in islands[i] {
                 let Some((spot, _)) = under.spot(points[*p]) else { continue };
                 let below = island[spot[0].0];
                 places += 1;
+                *on.entry(below).or_default() += 1;
                 round += usize::from(goes_round(below) || hard[below]);
                 let mut sums = vec![0.0; dress.bones.len()];
                 for (corner, share) in spot {
@@ -638,7 +704,9 @@ pub fn pin(dress: &Dress, weights: &mut [Weights]) -> Vec<Vec<usize>> {
             // A small thing at the waist, such as a buckle on a belt or a pin on it, is hard: all of it takes what
             // the belt right behind it has. What an arm moves, as a strap over a shoulder, bends.
             let (low, high) = boxes[i];
-            if across(i) >= height * SMALL || (low.y + high.y) / 2.0 >= waist || places == 0 || round * 2 < places {
+            let carried_on = on.iter().max_by_key(|(_, places)| **places).map_or(0.0, |(k, _)| across(*k));
+            let small = across(i) < height * SMALL || across(i) < carried_on * ON_IT;
+            if !small || (low.y + high.y) / 2.0 >= waist || places == 0 || round * 2 < places {
                 continue;
             }
             let one = strongest(all.into_iter().enumerate().map(|(b, w)| (b as u16, w)));
@@ -672,6 +740,54 @@ pub fn pin(dress: &Dress, weights: &mut [Weights]) -> Vec<Vec<usize>> {
                 *weights = one;
             }
         }
+    }
+    // Below the waist a flap with its snap is one hard stack on what carries the flap. A net's strands
+    // and knots are no flap.
+    let low_on_the_trunk = |i: usize| (boxes[i].0.y + boxes[i].1.y) / 2.0 < waist;
+    let flat: Vec<usize> = (1..islands.len())
+        .filter(|i| band[*i] && !strand(*i) && across(*i) < height * LARGE * 0.8 && low_on_the_trunk(*i))
+        .collect();
+    let mut stacks = std::collections::BTreeMap::<usize, Vec<usize>>::new();
+    for k in (1..islands.len()).filter(|k| !garment[*k] && !strand(*k)) {
+        let margin = Vec3::splat(height * CONTACT);
+        let (low, high) = boxes[k];
+        let near: Vec<usize> = flat
+            .iter()
+            .copied()
+            .filter(|i| {
+                let (other_low, other_high) = boxes[*i];
+                across(k) <= across(*i) * DOT
+                    && (high + margin).cmpge(other_low).all()
+                    && (low - margin).cmple(other_high).all()
+            })
+            .collect();
+        if near.is_empty() {
+            continue;
+        }
+        // It sits on the smallest piece that has that much of it: on the flap and not on the pocket.
+        let own = Skin::new(triangles[k].clone());
+        let under = near.into_iter().filter(|i| own.on(&Skin::new(triangles[*i].clone()), height * CONTACT) >= SITS);
+        if let Some(flap) = under.min_by(|a, b| across(*a).total_cmp(&across(*b))) {
+            stacks.entry(flap).or_default().push(k);
+        }
+    }
+    for (i, on) in &stacks {
+        let mut sums = vec![0.0; dress.bones.len()];
+        for p in islands[*i] {
+            weights[*p].iter().for_each(|(b, w)| sums[usize::from(*b)] += w);
+        }
+        let total: f32 = sums.iter().sum();
+        let one = strongest(sums.into_iter().enumerate().map(|(b, w)| (b as u16, w / total)));
+        let of_an_arm = |w: &&(u16, f32)| {
+            let name = &dress.bones[usize::from(w.0)].name;
+            ["upperarm", "lowerarm", "hand"].iter().any(|n| name.starts_with(n))
+        };
+        if one.iter().filter(of_an_arm).map(|w| w.1).sum::<f32>() > FREE {
+            continue;
+        }
+        let stack = std::iter::once(i).chain(on).flat_map(|k| islands[*k].iter());
+        // The first of a welded place speaks for the rest, here as above.
+        stack.for_each(|p| (weights[*p], place[*p]) = (one, Some(one)));
     }
     let mut own = hung.clone();
     small.iter().for_each(|(i, _)| own[*i] = true);

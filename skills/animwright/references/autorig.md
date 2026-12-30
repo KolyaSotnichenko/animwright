@@ -73,6 +73,8 @@ kind = "leg"
 bones = ["leg_back_l_1", "leg_back_l_2", "leg_back_l_3"]
 ```
 
+Known limits with a stout cartoon body of many coarse pieces, which no new `bind` mends: where a mesh has only a few wide rings, such as the band of a shirt above a belt, a twist folds its long faces into saw teeth. What is hard and hangs, such as a net, keeps its shape, so a knee or the belly can come through it in a deep squat, and a pocket beside it in a twist. A thick strap over a shoulder can stretch and skew in a run and be squeezed with the arms up.
+
 ## Look at the model
 
 `joints` takes these, and as a command `--from back,left`, `--cut 40`, `--near 5,12,75` and `--plain`:

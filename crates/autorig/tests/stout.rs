@@ -338,7 +338,8 @@ fn worn_from(from: f64) -> Vec<Piece> {
     }
     out.push(piece("aerial", block(v(-15.5, 52.0, z), v(0.3, 2.2, 0.3))));
     out.push(piece("knob", block(v(-12.0, 50.4, z), v(0.6, 0.6, 0.6))));
-    out.push(piece("buckle", block(v(0.0, 47.2, 13.2), v(2.0, 1.4, 0.6))));
+    // A large buckle, which is a small thing only beside the belt.
+    out.push(piece("buckle", block(v(0.0, 47.2, 13.2), v(6.3, 2.2, 0.8))));
     // Straps over the shoulders, from the chest to the back, and the two tips of a collar.
     for (name, x) in [("strap_r", -7.6), ("strap_l", 7.6)] {
         let off = |k: i32| STRAP_OFF[k as usize % STRAP_OFF.len()];
@@ -365,10 +366,14 @@ fn worn_from(from: f64) -> Vec<Piece> {
         out.push(piece(flap, on_shorts(x, 35.5, 39.5, 3.6, 2.3, FLAP)));
     }
     let front = shorts_front(37.0, 6.4);
-    out.push(piece("snap", block(v(6.4, 37.0, front + 3.6), v(1.2, 1.2, SNAP / 2.0))));
-    // A gourd that hangs from the belt beside the net, and brushes it.
+    for (name, x) in [("snap_l", 6.4), ("snap_r", -6.4)] {
+        out.push(piece(name, block(v(x, 37.0, front + 3.6), v(1.0, 1.0, SNAP / 2.0))));
+    }
+    // A gourd that hangs from the belt by the net: it brushes the hoop, and its lower end is against
+    // the flap of the left pocket.
     out.push(piece("gourd", tube(8, &gourd(), DVec3::X, DVec3::Z, true)));
-    out.push(piece("stem", block(v(19.6, 45.0, 9.5), v(0.4, 2.2, 0.4))));
+    let top = gourd()[2].0;
+    out.push(piece("stem", block(v(top.x, top.y + 1.5, top.z - 0.5), v(0.4, 2.2, 0.4))));
     // Two cords that only brush the front of the left pocket.
     let face = shorts_front(33.0, 6.4) + 1.6;
     for (k, x) in [(0, 4.0), (1, 5.6)] {
@@ -385,7 +390,7 @@ fn worn_from(from: f64) -> Vec<Piece> {
 }
 
 fn gourd() -> [(DVec3, f64, f64); 3] {
-    [(v(19.6, 36.0, 11.6), 1.0, 1.0), (v(20.0, 39.5, 11.8), 2.0, 2.0), (v(19.6, 43.5, 10.0), 0.8, 0.8)]
+    [(v(9.6, 36.5, 13.6), 1.0, 1.0), (v(14.0, 39.5, 14.0), 2.0, 2.0), (v(18.0, 43.5, 11.0), 0.8, 0.8)]
 }
 
 /// Half the depth of the trunk at its widest for every unit from the hips up to the shoulders, as
@@ -653,7 +658,7 @@ fn the_net_keeps_its_shape() {
             .fold(0.0, f32::max);
         assert!(worst < 0.02, "one mesh {one_mesh}: the net is bent, {worst} apart");
         // It brushes a pocket and a gourd, which stay with what carries them.
-        for name in ["cargo_l", "flap_l", "snap", "gourd", "stem"] {
+        for name in ["cargo_l", "flap_l", "snap_l", "gourd", "stem"] {
             let weights = &bound.iter().find(|(n, _)| n == name).unwrap().1;
             let same = weights.iter().all(|w| apart(w, one) < 0.02);
             assert!(!same || share(one, &["pelvis"]) > 0.98, "one mesh {one_mesh}: {name} is of the net, {one:?}");
@@ -821,6 +826,31 @@ fn a_sleeve_follows_its_arm() {
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Where a sleeve is in the shirt or at its surface the two move alike by every bone, or one comes
+/// through the other.
+#[test]
+fn a_sleeve_and_its_shirt_move_alike_where_they_overlap() {
+    let all = told();
+    let shirt: Vec<_> = faces(&all[0].mesh, &all[0].weights).collect();
+    for t in all.iter().filter(|t| t.name.starts_with("sleeve")) {
+        let within: Vec<f32> = t
+            .mesh
+            .points
+            .iter()
+            .zip(&t.weights)
+            .filter(|(p, _)| {
+                let (across, deep) = girth(p.y.clamp(46.9, 75.1));
+                let (x, z) = (p.x, p.z - BACK);
+                (x.hypot(z)) * (1.0 - 1.0 / ((x / across).powi(2) + (z / deep).powi(2)).sqrt()) < 1.0
+            })
+            .map(|(p, w)| apart(w, &just_under(&shirt, *p)))
+            .collect();
+        let worst = within.iter().copied().fold(0.0, f32::max);
+        println!("{}: {worst:.2} apart at most on {} points in the shirt", t.name, within.len());
+        assert!(within.len() >= 10 && worst < 0.1, "{}: {worst} on {}", t.name, within.len());
+    }
 }
 
 /// A helmet, a hood or a jaw belong to the head, though they reach lower than the collar.
@@ -1044,21 +1074,51 @@ fn what_overlaps_at_one_height_moves_alike() {
 #[test]
 fn what_hangs_by_a_stalk_keeps_its_shape() {
     let all = told();
-    let parts: Vec<&Told> = all.iter().filter(|t| t.name.contains("fob") || t.name.contains("stalk")).collect();
-    let one = &parts[0].weights[0];
-    for t in &parts {
-        let worst = t.weights.iter().map(|w| apart(w, one)).fold(0.0, f32::max);
-        println!("{}: {worst:.2} apart, {:?}", t.name, t.weights[0]);
+    for names in [["fob", "stalk"], ["gourd", "stem"]] {
+        let parts: Vec<&Told> = all.iter().filter(|t| names.contains(&t.name.as_str())).collect();
+        let one = &parts[0].weights[0];
+        for t in &parts {
+            let worst = t.weights.iter().map(|w| apart(w, one)).fold(0.0, f32::max);
+            println!("{}: {worst:.2} apart, {:?}", t.name, t.weights[0]);
+        }
+        assert!(parts.iter().flat_map(|t| &t.weights).all(|w| apart(w, one) < 0.02), "{names:?}");
     }
-    assert!(parts.iter().flat_map(|t| &t.weights).all(|w| apart(w, one) < 0.02));
+}
+
+/// A flap with its snap is one hard stack on its pocket, on both sides alike.
+#[test]
+fn a_flap_with_its_snap_is_one_hard_stack() {
+    let all = told();
+    for side in ["l", "r"] {
+        let names = [format!("flap_{side}"), format!("snap_{side}")];
+        let parts: Vec<&Told> = all.iter().filter(|t| names.contains(&t.name)).collect();
+        let one = &parts[0].weights[0];
+        for t in &parts {
+            let worst = t.weights.iter().map(|w| apart(w, one)).fold(0.0, f32::max);
+            println!("{}: {worst:.2} apart, {:?}", t.name, t.weights[0]);
+            assert!(worst < 0.02, "{}: {worst}", t.name);
+        }
+    }
+}
+
+/// A buckle is one hard thing though it is large beside the body, as it is small beside the belt.
+#[test]
+fn a_large_buckle_stays_hard() {
+    let all = told();
+    let buckle = all.iter().find(|t| t.name == "buckle").unwrap();
+    let worst = buckle.weights.iter().map(|w| apart(w, &buckle.weights[0])).fold(0.0, f32::max);
+    println!("buckle: {worst:.2} apart, {:?}", buckle.weights[0]);
+    assert!(worst < 0.02, "{worst}");
 }
 
 /// A radio, its screen and its grill are one hard thing.
 #[test]
 fn a_radio_stays_together() {
     let all = told();
-    let parts: Vec<&Told> =
-        all.iter().filter(|t| ["radio", "screen", "grill", "knob"].iter().any(|k| t.name.contains(k))).collect();
+    let parts: Vec<&Told> = all
+        .iter()
+        .filter(|t| ["radio", "screen", "grill", "knob", "aerial"].iter().any(|k| t.name.contains(k)))
+        .collect();
     let one = &parts[0].weights[0];
     for t in &parts {
         let worst = t.weights.iter().map(|w| apart(w, one)).fold(0.0, f32::max);
