@@ -122,6 +122,7 @@ impl Examined {
             "parts": found.parts.iter().map(|p| json!({"name": p.name, "triangles": p.triangles, "held": p.held.map(|s| s.suffix())})).collect::<Vec<_>>(),
             "height": found.height,
             "scale": found.scale,
+            "forward": found.forward,
             "complete": complete,
         });
         if !missing.is_empty() {

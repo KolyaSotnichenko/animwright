@@ -104,3 +104,15 @@ scenario('a character is made from a dropped model and opens', (box) => ({ human
   assert.match(readFileSync(join(folder, 'character.toml'), 'utf8'), /model = "human\.glb"/);
   await window.clean();
 });
+
+scenario('a creature that is made an object still faces the same way', (box) => ({ wolf: join(box.example('wolf'), 'Wolf.glb') }), async (window, box, { wolf }) => {
+  await window.launchScreen();
+  assert.match(await dropped(window, wolf), /Creature[\s\S]*What it is made of/);
+  await window.run(() => document.querySelector('#model aside button[aria-label="Object"]').click());
+  await window.until('the object', () => !document.querySelector('#model .working') && /Moving parts/.test(document.querySelector('#model aside').innerText));
+  await window.click('Create', '#model');
+  await window.until('the new character', () => !document.querySelector('#work').hidden && document.querySelector('#title').innerText === 'Wolf');
+  // The front of this wolf is not where a file has it unless told, and as a creature it was seen.
+  assert.match(readFileSync(join(box.env.HOME, 'Animwright', 'Wolf', 'character.toml'), 'utf8'), /kind = "object"[\s\S]*forward = "\+x"/);
+  await window.clean();
+});

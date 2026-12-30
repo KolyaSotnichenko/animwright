@@ -19,7 +19,7 @@ use crate::rig::{Bone, Character, Kind, Mesh, Rig, RigBone};
 use crate::skeleton::{Joints, Skeleton};
 use crate::solid::{Solid, sample};
 use crate::solve::{Curves, Frame, Placed};
-use crate::{Error, Result, material};
+use crate::{Error, Result, material, own};
 
 /// How a part may move in one way: `slide`, `turn` or `size` of a `[[part]]`.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -211,6 +211,10 @@ pub(crate) fn prepare(model: &[u8], character: &Character) -> Result<Option<Vec<
     for part in &character.part {
         wanted.extend(named(part, &names)?);
     }
+    // What a motion of a file moves has to be able to move, whether or not it was called a part.
+    if !character.part.is_empty() {
+        wanted.extend(animated(&document, &character.moved));
+    }
 
     let scene = document.default_scene().or_else(|| document.scenes().next());
     let Some(scene) = scene else { return invalid("the model has no scene".into()) };
@@ -275,6 +279,13 @@ pub(crate) fn prepare(model: &[u8], character: &Character) -> Result<Option<Vec<
 
 fn matrix(m: [[f32; 4]; 4]) -> DMat4 {
     glam::Mat4::from_cols_array_2d(&m).as_dmat4()
+}
+
+/// The nodes that the model's own animations move, or the motion files beside the character.
+pub(crate) fn animated(document: &gltf::Document, by_files: &BTreeSet<String>) -> BTreeSet<usize> {
+    let own = own::moved(document).map(|node| node.index());
+    let named = document.nodes().filter(|n| n.name().is_some_and(|name| by_files.contains(name)));
+    own.chain(named.map(|n| n.index())).collect()
 }
 
 /// The nodes that a part names. A name that ends in `*` stands for every node that starts so, in the
@@ -418,7 +429,7 @@ pub fn posed(rig: &Rig, channel: &str, value: f64) -> Frame {
 }
 
 /// Reads a model that `prepare` has seen: every part is a joint, and one joint carries all others.
-pub(crate) fn find(joints: &Joints, character: &Character) -> Result<Build> {
+pub(crate) fn find(joints: &Joints, character: &Character, moved: &BTreeSet<usize>) -> Result<Build> {
     let is_top = |i: &&usize| !joints.line(**i).skip(1).any(|p| joints.all.contains(&p));
     let Some(root) = joints.all.iter().find(is_top).copied() else {
         return invalid("the model has nothing that can move".into());
@@ -462,6 +473,22 @@ pub(crate) fn find(joints: &Joints, character: &Character) -> Result<Build> {
             nodes.truncate(1);
         }
         parts.push(PartNodes { given: given.clone(), nodes, parent: None });
+    }
+    // What is no part but moves in a motion of a file is one that no pose can set.
+    if !character.part.is_empty() {
+        let given: HashSet<usize> = parts.iter().flat_map(|p| &p.nodes).chain(follows.keys()).copied().collect();
+        let mut order: Vec<usize> =
+            moved.iter().copied().filter(|i| *i != root && joints.all.contains(i) && !given.contains(i)).collect();
+        order.sort_by_key(|i| (depth(*i), *i));
+        for node in order {
+            let base = Some(plain(joints.names[node])).filter(|n| !n.is_empty() && n != BODY && n != "weapon");
+            let base = base.unwrap_or_else(|| format!("node_{node}"));
+            let free = |n: &String| parts.iter().all(|p| p.given.name != *n);
+            let name =
+                std::iter::once(base.clone()).chain((2..).map(|i| format!("{base}_{i}"))).find(free).unwrap_or(base);
+            let given = Part { name, still: true, ..Part::default() };
+            parts.push(PartNodes { given, nodes: vec![node], parent: None });
+        }
     }
     let mut owner: HashMap<usize, usize> = HashMap::new();
     for (i, part) in parts.iter().enumerate() {
@@ -543,7 +570,8 @@ pub(crate) fn plan(
     let given: Vec<&Part> = std::iter::once(&body).chain(build.parts.iter().map(|p| &p.given)).collect();
     let mut drives: Vec<[Option<Drive>; 3]> = Vec::new();
     for part in &given {
-        let free = part.slide.is_none() && part.turn.is_none() && part.size.is_none() && part.aim.is_none();
+        let free =
+            !part.still && part.slide.is_none() && part.turn.is_none() && part.size.is_none() && part.aim.is_none();
         let track = part.kind == PartKind::Track;
         let fill = |own: &Option<Drive>, wanted: bool| own.clone().or_else(|| (free && wanted).then(Drive::default));
         let own = [fill(&part.slide, true), fill(&part.turn, !track), fill(&part.size, !track)];

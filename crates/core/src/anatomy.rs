@@ -63,6 +63,9 @@ pub struct Part {
     pub path: Option<Vec<[f64; 3]>>,
     /// Track only: whether the end leads back to the start. True without `path`.
     pub closed: Option<bool>,
+    /// Not of the file: a node that only the motions of files move, which no pose can set.
+    #[serde(skip)]
+    pub still: bool,
 }
 
 /// A part in terms of the model's nodes.
@@ -296,6 +299,12 @@ pub enum Forward {
 }
 
 impl Forward {
+    /// The one of the four that is closest to a direction.
+    pub(crate) fn nearest(way: DVec3) -> Self {
+        let all = [Forward::PlusZ, Forward::PlusX, Forward::MinusZ, Forward::MinusX];
+        all.into_iter().max_by(|a, b| a.axis().dot(way).total_cmp(&b.axis().dot(way))).unwrap_or(Forward::PlusZ)
+    }
+
     pub(crate) fn axis(self) -> DVec3 {
         match self {
             Forward::PlusX => DVec3::X,

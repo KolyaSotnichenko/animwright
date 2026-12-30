@@ -42,7 +42,7 @@ function choices({ root, flat }) {
 const place = () => (E.sprites ? `${E.engine}-sprites` : E.engine);
 
 function change(what) {
-  const { engine, folders, travel, drafts, sprites } = Object.assign(E, { done: null, found: null, error: '' }, what);
+  const { engine, folders, travel, drafts, sprites } = Object.assign(E, { done: null, found: null, error: '', checked: '' }, what);
   localStorage.setItem(`export:${data.root}`, JSON.stringify({ engine, folders, travel, drafts, sprites }));
   screen(data);
 }
@@ -104,6 +104,18 @@ function outcome() {
       : h('p', { cls: 'm' }, t('Once the engine has imported it, the result appears here.')))));
 }
 
+/** Says at once that a folder chosen before cannot be used, and not only on Export. */
+async function verify() {
+  const mine = E;
+  const [engine, folder] = [mine.engine, mine.folders[place()]];
+  if (!folder || mine.checked === `${engine} ${folder}`) return;
+  mine.checked = `${engine} ${folder}`;
+  const error = await invoke('export_check', { engine, folder }).then(() => '', explain);
+  if (mine !== E || mine.checked !== `${engine} ${folder}` || !error) return;
+  mine.error = error;
+  screen(data);
+}
+
 /** Draws the screen for the open character. */
 export function screen(now) {
   const other = data?.root !== now.root;
@@ -114,6 +126,7 @@ export function screen(now) {
   const all = now.clips.filter(goes);
   const check = (id, on, label, tip, set) => h('div', { cls: 'r' },
     h('input', { type: 'checkbox', id, checked: on, onchange: (e) => set(e.target.checked) }), h('label', { for: id, cls: 'grow' }, label), sign('info', label, 'm', tip));
+  verify();
   const form = (sprites, picture, label, tip) => tool(picture, label, tip, () => change({ sprites }), { on: E.sprites === sprites, off: E.busy });
   fill($('export'), h('div', { cls: 'sheet' },
     h('div', { cls: 'head' }, h('h1', { cls: 'grow' }, t('Export')), !now.flat && h('div', { cls: 'segments', role: 'group', 'aria-label': t('What to export') },

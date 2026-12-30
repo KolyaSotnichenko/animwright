@@ -266,7 +266,12 @@ function kinds() {
     Object.entries(KINDS).map(([kind, [picture, label, does]]) => h('button', { type: 'button', cls: `i ${now === kind ? 'lit' : ''}`, 'aria-label': label, 'data-tip': does, 'aria-pressed': now === kind, onclick: () => {
       if (now === kind) return;
       M.at = null;
-      change((c) => become(c, kind));
+      // Which way the model was seen to face goes along, or it would stand sideways as another kind.
+      const faced = M.found?.asked === now && M.found.forward !== '+z' ? M.found.forward : null;
+      change((c) => {
+        if (faced) c.forward ??= faced;
+        become(c, kind);
+      });
     } }, icon(picture))));
 }
 

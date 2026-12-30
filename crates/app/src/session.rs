@@ -13,6 +13,7 @@ use std::time::{Duration, SystemTime};
 use animwright_cli::work::Figure;
 use animwright_core::check::{Kind, strike_path};
 use animwright_core::own::{Fit, MOTIONS, Player};
+use animwright_core::shell::Harm;
 use animwright_core::{Bone, Character, Clip, Motion, Report, Rig, check, solve};
 use animwright_project::{Author, Project, Version, shelf};
 use animwright_sprites::{Atlas, Settings, bake};
@@ -177,7 +178,7 @@ impl Session {
             Figure::Solid(rig) => {
                 let clip = Clip::load(path, rig)?;
                 let report = check(&clip, rig, &solve(&clip, rig));
-                (clip.name.clone(), checks(&clip, &report), report.passed())
+                (clip.name.clone(), checks(&clip, &report, rig.height), report.passed())
             }
             Figure::Flat(puppet) => {
                 let clip = puppet.clip(path)?;
@@ -335,7 +336,7 @@ impl Session {
             "keys": clip.keys.iter().map(|k| json!({"frame": k.frame, "phase": k.phase, "pose": k.pose})).collect::<Vec<_>>(),
             "rows": rows.iter().map(|(name, keys)| json!({"name": name, "keys": keys})).collect::<Vec<_>>(),
             "contacts": contacts,
-            "checks": checks(&clip, &report),
+            "checks": checks(&clip, &report, rig.height),
             "fastest": report.fastest.map(|f| f.0),
             "motion": placements(rig, &motion), "shapes": shapes(&motion),
             "striker": clip.striker(),
@@ -577,13 +578,33 @@ fn shapes(motion: &Motion) -> Vec<Vec<f32>> {
     motion.frames.iter().map(|f| f.shapes.iter().map(|w| *w as f32).collect()).collect()
 }
 
-fn checks(clip: &Clip, report: &Report) -> Vec<Value> {
+fn checks(clip: &Clip, report: &Report, height: f64) -> Vec<Value> {
     Kind::ALL
         .into_iter()
         .filter_map(|kind| {
             let worst = report.worst(kind)?;
             let hit = kind == Kind::Hit;
+            // A piece over the body is told in places and lengths, not in shares of what is allowed.
+            let damage = worst.damage.as_ref().map(|(frame, d)| {
+                let harm = match d.harm {
+                    Harm::Through => "through",
+                    Harm::Lifted => "lifted",
+                    Harm::Apart => "apart",
+                    Harm::Crushed => "crushed",
+                };
+                // For a crushed piece the percent of its surface that is left, else a length in metres.
+                let crushed = d.harm == Harm::Crushed;
+                let measure = if crushed { f64::from(d.worst) } else { f64::from(d.worst) / 100.0 * height };
+                let allowed = if crushed {
+                    100.0 - (100.0 - measure) / worst.value.max(1e-9)
+                } else {
+                    measure / worst.value.max(1e-9)
+                };
+                json!({ "harm": harm, "piece": d.piece, "at": d.at, "places": d.places,
+                    "measure": measure, "allowed": allowed, "frame": frame })
+            });
             Some(json!({
+                "damage": damage,
                 "kind": kind.name(),
                 // A warning fails nothing, so it counts as passed and is marked.
                 "passed": worst.passed() || !worst.counts(),

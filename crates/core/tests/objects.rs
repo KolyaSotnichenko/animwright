@@ -411,3 +411,80 @@ fn parts_with_common_skin_may_touch() {
     assert!(!passes(false));
     assert!(passes(true));
 }
+
+/// A head that carries a jaw, a box each, and with `nods` an animation that lowers the head.
+fn head_and_jaw(nods: bool, meshes: bool) -> Vec<u8> {
+    let mut bin: Vec<u8> = Vec::new();
+    let side = |i: u32, bit: u32| if i >> bit & 1 == 1 { 0.2f32 } else { -0.2 };
+    bin.extend((0..8).flat_map(|i| [side(i, 0), side(i, 1), side(i, 2)]).flat_map(f32::to_le_bytes));
+    let faces = [[0u32, 4, 6, 2], [1, 3, 7, 5], [0, 1, 5, 4], [2, 6, 7, 3], [0, 2, 3, 1], [4, 5, 7, 6]];
+    bin.extend(faces.iter().flat_map(|[a, b, c, d]| [a, b, c, a, c, d]).flat_map(|i| i.to_le_bytes()));
+    bin.extend([0.0f32, 1.0, 0.0, 1.0, 0.0, 0.0, 0.5, 0.0].iter().flat_map(|v| v.to_le_bytes()));
+    let mesh = if meshes { r#","mesh":0"# } else { "" };
+    let animation = if nods {
+        r#","animations":[{"name":"nod","samplers":[{"input":2,"output":3}],
+        "channels":[{"sampler":0,"target":{"node":1,"path":"translation"}}]}]"#
+    } else {
+        ""
+    };
+    let mut json = format!(
+        r#"{{"asset":{{"version":"2.0"}},"scene":0,"scenes":[{{"nodes":[0]}}],
+        "nodes":[{{"name":"Base","children":[1]}},
+        {{"name":"Head","translation":[0,1,0],"children":[2]{mesh}}},
+        {{"name":"Jaw","translation":[0,-0.3,0.3]{mesh}}}],
+        "meshes":[{{"primitives":[{{"attributes":{{"POSITION":0}},"indices":1}}]}}],
+        "accessors":[
+        {{"bufferView":0,"componentType":5126,"count":8,"type":"VEC3","min":[-0.2,-0.2,-0.2],"max":[0.2,0.2,0.2]}},
+        {{"bufferView":1,"componentType":5125,"count":36,"type":"SCALAR"}},
+        {{"bufferView":2,"componentType":5126,"count":2,"type":"SCALAR","min":[0],"max":[1]}},
+        {{"bufferView":3,"componentType":5126,"count":2,"type":"VEC3"}}],
+        "bufferViews":[{{"buffer":0,"byteOffset":0,"byteLength":96}},{{"buffer":0,"byteOffset":96,"byteLength":144}},
+        {{"buffer":0,"byteOffset":240,"byteLength":8}},{{"buffer":0,"byteOffset":248,"byteLength":24}}],
+        "buffers":[{{"byteLength":272}}]{animation}}}"#
+    );
+    // The two places of the head: where it is, and lower.
+    bin.truncate(240);
+    bin.extend([0.0f32, 1.0].iter().flat_map(|v| v.to_le_bytes()));
+    bin.extend([0.0f32, 1.0, 0.0, 0.0, 0.5, 0.0].iter().flat_map(|v| v.to_le_bytes()));
+    while json.len() % 4 != 0 {
+        json.push(' ');
+    }
+    let mut out = b"glTF".to_vec();
+    for n in [2, 28 + json.len() + bin.len(), json.len()] {
+        out.extend((n as u32).to_le_bytes());
+    }
+    out.extend(b"JSON");
+    out.extend(json.as_bytes());
+    out.extend((bin.len() as u32).to_le_bytes());
+    out.extend(b"BIN\0");
+    out.extend(bin);
+    out
+}
+
+/// A motion of a file moves what it moves, also what nobody has called a part. Else a jaw that is one
+/// would leave the head behind, which carries it in the file.
+#[test]
+fn a_motion_moves_every_node_that_it_animates() {
+    for of_a_file in [false, true] {
+        let folder = tempfile::tempdir().unwrap();
+        let model = head_and_jaw(!of_a_file, true);
+        std::fs::write(folder.path().join("Hen.glb"), &model).unwrap();
+        if of_a_file {
+            std::fs::create_dir(folder.path().join("motions")).unwrap();
+            std::fs::write(folder.path().join("motions/peck.glb"), head_and_jaw(true, false)).unwrap();
+        }
+        let text = "kind = 'object'\nmodel = 'Hen.glb'\n[[part]]\nname = 'jaw'\nbones = ['Jaw']\n";
+        std::fs::write(folder.path().join("character.toml"), text).unwrap();
+        let (character, rig) = Character::load(&folder.path().join("character.toml")).unwrap();
+        let player = animwright_core::own::Player::with_motions(&model, &character, folder.path()).unwrap();
+        let name = player.list()[0].name.clone();
+        let motion = player.play(&rig, &name, 30.0).unwrap();
+        let (head, jaw) = (bone(&rig, "head"), bone(&rig, "jaw"));
+        let (first, last) = (&motion.frames[0].bones, motion.frames.last().unwrap());
+        let went = |b: Bone| first[&b].position.z - last.bones[&b].position.z;
+        assert!(went(head) > 0.4, "of a file {of_a_file}: the head went {}", went(head));
+        assert!((went(head) - went(jaw)).abs() < 1e-6, "of a file {of_a_file}: {} {}", went(head), went(jaw));
+        // No pose of ours can set it, and it is no part that the person named.
+        assert!(rig.channel("head_turn").is_none() && rig.channel("jaw_turn").is_some());
+    }
+}

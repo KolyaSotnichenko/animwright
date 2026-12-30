@@ -10,7 +10,7 @@ import { tips } from './tip.js';
 import { change, count, lang, other, page, t } from './language.js';
 import { watch } from './updates.js';
 import { drawLines, drawPoses, tall } from './timeline.js';
-import { CHECKS, about, ago, measured, named, part, wanted } from './words.js';
+import { CHECKS, about, ago, harmed, measured, named, part, wanted, worstFrame } from './words.js';
 
 const { invoke } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
@@ -639,6 +639,13 @@ function bar() {
   fill($('bar'), rows);
 }
 
+/** Which frame of how many. Said as soon as it is known: a window that is covered draws no frames. */
+function counted() {
+  if (!S.clip) return;
+  $('counter').textContent = t('Frame {n} / {all}', { n: frame(), all: S.clip.frames });
+  $('scrub').value = frame();
+}
+
 function controls() {
   const phase = phaseAt(frame());
   const speeds = [1, 0.5, 0.25];
@@ -654,6 +661,7 @@ function controls() {
       : t('Poses')),
     (S.clip?.rows ?? []).map((r) => h('div', { cls: 'name' }, partName(r.name))));
   $('scrub').max = S.clip?.frames ?? 0;
+  counted();
   $('track').style.height = `${tall(S.clip?.rows.length ?? 0)}px`;
 }
 
@@ -687,10 +695,12 @@ function side() {
 
 const lower = (text) => text[0].toLowerCase() + text.slice(1);
 const frames = (k) => t(k.to > k.from ? 'frames {from}–{to}' : 'frame {from}', k);
+/** What a warning says when it is pointed at. */
+const warned = (k) => [k.damage && harmed(k), t('A warning, the clip is not failed by it. Worst place: {frames}.', { frames: t('frame {from}', { from: worstFrame(k) }) })].filter(Boolean).join(' ');
 
 function tile(check) {
   const [name, , picture] = CHECKS[check.kind];
-  return h('button', { type: 'button', cls: check.warning ? 'tell' : check.passed ? '' : 'warn', 'aria-label': `${name}: ${measured(check)}`, 'data-tip': check.warning ? t('A warning, the clip is not failed by it. Worst place: {frames}.', { frames: frames(check) }) : t('Should be {wanted}. Worst place: {frames}.', { wanted: wanted(check), frames: frames(check) }), onclick: () => seek(check.from) },
+  return h('button', { type: 'button', cls: check.warning ? 'tell' : check.passed ? '' : 'warn', 'aria-label': `${name}: ${measured(check)}`, 'data-tip': check.warning ? warned(check) : t('Should be {wanted}. Worst place: {frames}.', { wanted: wanted(check), frames: frames(check) }), onclick: () => seek(worstFrame(check)) },
     icon(picture), h('span', { cls: 'num' }, measured(check, true)));
 }
 
@@ -792,16 +802,19 @@ function tests() {
   const all = list.flatMap((c) => c.checks ?? []);
   const bad = list.filter((c) => c.error || c.checks.some((k) => !k.passed));
   const passed = all.filter((k) => k.passed).length;
+  // A warning fails nothing, and is said beside what has passed.
+  const warnings = (checks) => checks.filter((k) => k.warning).length;
+  const beside = (text, n) => n ? `${text}, ${count(n, 'warning|warnings')}` : text;
   const cell = (c, kind) => {
     const check = c.checks?.find((k) => k.kind === kind);
     if (!check) return h('td', { cls: 'm' }, '');
-    return h('td', {}, h('button', { type: 'button', cls: `num ${check.warning ? 'tell' : check.passed ? 'yes' : 'no'}`, 'aria-label': `${CHECKS[kind][0]}: ${measured(check)}`, 'data-tip': check.warning ? t('A warning, the clip is not failed by it. Worst place: {frames}.', { frames: frames(check) }) : t('Should be {wanted}', { wanted: wanted(check) }), onclick: async () => { S.side = 'over'; await select(c.id); seek(check.from); } }, measured(check, true)));
+    return h('td', {}, h('button', { type: 'button', cls: `num ${check.warning ? 'tell' : check.passed ? 'yes' : 'no'}`, 'aria-label': `${CHECKS[kind][0]}: ${measured(check)}`, 'data-tip': check.warning ? warned(check) : t('Should be {wanted}', { wanted: wanted(check) }), onclick: async () => { S.side = 'over'; await select(c.id); seek(worstFrame(check)); } }, measured(check, true)));
   };
   fill($('tests'),
-    h('p', { cls: bad.length ? 'warn' : 'good', role: 'status' }, bad.length ? t('{n} of {all} passed. To fix: {names}.', { n: passed, all: all.length, names: bad.map((c) => c.name).join(', ') }) : t('All {n} passed.', { n: all.length })),
+    h('p', { cls: bad.length ? 'warn' : warnings(all) ? 'tell' : 'good', role: 'status' }, bad.length ? beside(t('{n} of {all} passed. To fix: {names}.', { n: passed, all: all.length, names: bad.map((c) => c.name).join(', ') }), warnings(all)) : warnings(all) ? beside(t('All {n} passed', { n: all.length }), warnings(all)) : t('All {n} passed.', { n: all.length })),
     h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, t('Clip')), kinds.map((k) => h('th', {}, sign(CHECKS[k][2], CHECKS[k][0], '', CHECKS[k][1]))))),
       h('tbody', {}, list.map((c) => {
-        const [text, tone] = c.error ? [c.error, 'warn'] : [t('{n} of {all}', { n: c.checks.filter((k) => k.passed).length, all: c.checks.length }), c.passed ? 'good' : 'warn'];
+        const [text, tone] = c.error ? [c.error, 'warn'] : [beside(t('{n} of {all}', { n: c.checks.filter((k) => k.passed).length, all: c.checks.length }), warnings(c.checks)), !c.passed ? 'warn' : warnings(c.checks) ? 'tell' : 'good'];
         return h('tr', {}, h('td', {}, h('button', { type: 'button', onclick: () => select(c.id) }, thumb(c), h('span', {}, h('b', {}, c.name), h('br'), h('span', { cls: tone }, text)))), kinds.map((k) => cell(c, k)));
       }))));
 }
@@ -1014,7 +1027,7 @@ function tick(now) {
     if (S.pending?.part) marks.push(S.pending.part);
     stage.draw({ clip: S.clip, time: S.time, before: S.before, beforeTime: S.time, marks });
   }
-  $('counter').textContent = t('Frame {n} / {all}', { n: frame(), all: S.clip.frames });
+  counted();
   $('corner').textContent = S.version !== null && S.version !== item()?.current ? t('Old version v{n}', { n: S.version }) : S.tool === 'mark' ? t('Click a part of the body or the weapon') : '';
   $('scrub').value = frame();
   drawLines({ clip: S.clip, time: S.time, marks: openMarks(S.id).map((m) => m.frame) });

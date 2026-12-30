@@ -308,6 +308,9 @@ fn limit(harm: Harm, clip: &Clip, rig: &Rig) -> f64 {
     }
 }
 
+/// What goes wrong with a piece, and in every frame how much of what is allowed, and with what damage.
+type Line<'a> = (Vec<String>, Vec<f64>, Vec<Option<&'a Damage>>);
+
 /// Looks at the thin things over the body in every frame of a clip.
 pub(crate) fn check(clip: &Clip, rig: &Rig, frames: &[Frame], checks: &mut Vec<Check>) {
     let Some(layers) = &rig.layers else { return };
@@ -347,7 +350,7 @@ pub(crate) fn check(clip: &Clip, rig: &Rig, frames: &[Frame], checks: &mut Vec<C
         .collect();
     // One line for each piece: all that goes wrong with it, and in every frame the worst of that, as
     // a share of what is allowed.
-    let mut all: BTreeMap<String, (Vec<String>, Vec<f64>)> = BTreeMap::new();
+    let mut all: BTreeMap<String, Line> = BTreeMap::new();
     for (frame, damage) in seen.iter().enumerate() {
         for d in damage {
             let value = match d.harm {
@@ -355,8 +358,12 @@ pub(crate) fn check(clip: &Clip, rig: &Rig, frames: &[Frame], checks: &mut Vec<C
                 _ => f64::from(d.worst) / 100.0 * rig.height,
             };
             let share = value / limit(d.harm, clip, rig).max(1e-9);
-            let line = all.entry(d.subject()).or_insert_with(|| (Vec::new(), vec![0.0; frames.len()]));
-            line.1[frame] = line.1[frame].max(share);
+            let line = all
+                .entry(d.subject())
+                .or_insert_with(|| (Vec::new(), vec![0.0; frames.len()], vec![None; frames.len()]));
+            if share > line.1[frame] {
+                (line.1[frame], line.2[frame]) = (share, Some(d));
+            }
             let what = d.what();
             if !line.0.contains(&what) {
                 line.0.push(what);
@@ -370,12 +377,16 @@ pub(crate) fn check(clip: &Clip, rig: &Rig, frames: &[Frame], checks: &mut Vec<C
             frames: 0..=0,
             value: 0.0,
             limit: 1.0,
+            damage: None,
         });
     }
-    for (piece, (harms, values)) in all {
+    for (piece, (harms, values, damage)) in all {
         let peak = (0..values.len()).max_by(|a, b| values[*a].total_cmp(&values[*b])).unwrap_or(0);
         let what = format!("{piece}: {} (worst at frame {peak})", harms.join(", "));
         worst(Kind::Pieces, &values, 1.0, what, checks);
+        if let Some(check) = checks.last_mut() {
+            check.damage = damage[peak].map(|d| (peak, d.clone()));
+        }
     }
 }
 

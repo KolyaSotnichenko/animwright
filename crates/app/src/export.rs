@@ -26,6 +26,14 @@ pub fn place(engine: &str, picked: &Path, name: &str) -> PathBuf {
     }
 }
 
+/// Says at once what `export` would say later: whether the engine can read what is put in the folder.
+pub fn check(engine: &str, folder: &Path) -> Result<()> {
+    if matches!(engine, "godot" | "unity") {
+        home(Engine::named(engine)?, &std::path::absolute(folder)?)?;
+    }
+    Ok(())
+}
+
 /// `drafts` takes clips that were not accepted too, as they are now.
 pub fn export(engine: &str, character: &Path, folder: &Path, root_motion: bool, drafts: bool) -> Result<Value> {
     let told = |clips: &[Item], skipped: &[(String, String)]| {
@@ -112,6 +120,18 @@ mod tests {
         assert_eq!(place("unity", root, "Knight"), root.join("Assets/Animwright/Knight"));
         assert_eq!(place("unity", &root.join("Assets/Heroes"), "Knight"), root.join("Assets/Heroes"));
         assert_eq!(place("glb", root, "Knight"), root);
+    }
+
+    #[test]
+    fn a_folder_that_is_no_project_is_told_when_chosen() {
+        let game = tempfile::tempdir().unwrap();
+        let root = game.path();
+        for engine in ["godot", "unity"] {
+            assert!(check(engine, root).unwrap_err().to_string().contains("not inside a"), "{engine}");
+        }
+        assert!(check("unreal", root).is_ok() && check("glb", root).is_ok());
+        fs::write(root.join("project.godot"), "").unwrap();
+        assert!(check("godot", &place("godot", root, "Knight")).is_ok());
     }
 
     #[test]

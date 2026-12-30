@@ -1,8 +1,8 @@
 // What is done with a clip: variants and taste, sprites, accepting and export, marks.
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { cpSync, existsSync, readFileSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { mcp, press, scenario, sleep } from './lib.mjs';
+import { HERE, mcp, press, scenario, sleep } from './lib.mjs';
 
 /** A copy of the knight, open in the window. */
 const knight = (box) => {
@@ -215,4 +215,47 @@ scenario('a press on the body in Mark mode marks the part by its name', knight, 
   await window.until('no marks', () => !document.querySelector('#side .card'));
   assert.equal(json(folder, 'marks.json').length, 0);
   await window.clean();
+});
+
+/** A character whose belt is bound to its leg, so that its one clip passes with warnings about clothes. */
+const dressed = (box) => {
+  const folder = join(box.root, 'dressed');
+  cpSync(join(HERE, 'fixtures', 'dressed'), folder, { recursive: true });
+  return { args: [folder], folder };
+};
+
+scenario('a warning about clothes is said in centimetres, beside what passed, and leads to its worst frame', dressed, async (window) => {
+  await window.character();
+  await window.click('Tests', '#tabs');
+  const summary = await window.until('the summary', () => {
+    const text = document.querySelector('#tests [role="status"]')?.innerText;
+    return text && /warning/.test(text) && text;
+  });
+  assert.match(summary, /^All \d+ passed, 1 warning$/);
+  const cell = await window.run(() => {
+    const button = document.querySelector('#tests td button.tell');
+    return { text: button.innerText, tip: button.dataset.tip };
+  });
+  assert.match(cell.text, /^[\d.,]+ cm$/);
+  assert.match(cell.tip, /places?, [\d.,]+ cm at worst\. A warning, the clip is not failed by it\. Worst place: frame [1-9]\d*\.$/);
+  const worst = cell.tip.match(/frame (\d+)\.$/)[1];
+  await window.run(() => document.querySelector('#tests td button.tell').click());
+  await window.until(`frame ${worst}`, (frame) => document.querySelector('#counter').innerText === `Frame ${frame} / 16`, worst);
+  await window.clean();
+});
+
+scenario('a folder that is no project of the engine is told when it is shown, not on Export', knight, async (window, box) => {
+  await window.character();
+  await window.click('Export', '#tabs');
+  await window.run(() => [...document.querySelectorAll('#export .engines button')].find((b) => /Godot/.test(b.innerText)).click());
+  // The folder was chosen once, and is a project no longer. The system's dialog cannot be driven.
+  await window.run((folder) => {
+    const key = Object.keys(localStorage).find((k) => k.startsWith('export:'));
+    localStorage.setItem(key, JSON.stringify({ ...JSON.parse(localStorage.getItem(key)), engine: 'godot', folders: { godot: folder } }));
+    location.reload();
+  }, box.root);
+  await window.character();
+  await window.click('Export', '#tabs');
+  await window.until('the refusal', () => /not in a Godot project/.test(document.querySelector('#export [role="alert"]')?.innerText ?? ''));
+  assert.equal(await window.run(() => /Exported/.test(document.querySelector('#export').innerText)), false);
 });

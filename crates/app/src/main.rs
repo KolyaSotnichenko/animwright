@@ -713,9 +713,17 @@ async fn export_place(app: AppHandle, engine: String, sprites: bool) -> Answer<O
         let session = app.state::<App>().current()?;
         let name = session.project.root().file_name().context("the character has no folder")?.to_string_lossy();
         let name = if sprites { format!("{name}-sprites") } else { name.into_owned() };
-        Ok(Some(export::place(&engine, &picked, &name)))
+        let folder = export::place(&engine, &picked, &name);
+        export::check(&engine, &folder)?;
+        Ok(Some(folder))
     })
     .await
+}
+
+/// For a folder chosen before, which may no longer be what it was.
+#[tauri::command]
+async fn export_check(app: AppHandle, engine: String, folder: PathBuf) -> Answer<()> {
+    slow(&app, move |_| export::check(&engine, &folder)).await
 }
 
 #[tauri::command]
@@ -823,6 +831,7 @@ fn main() -> ExitCode {
             set_sprites,
             save_sprites,
             export_place,
+            export_check,
             export_clips,
             export_result,
             use_variant,

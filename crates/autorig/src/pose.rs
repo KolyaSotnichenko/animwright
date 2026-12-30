@@ -122,6 +122,20 @@ pub fn postures(file: &RigFile, model: &Model, bones: &[Bone], weights: &[Vec<We
     named.into_iter().map(|(_, turns)| skin(model, bones, weights, &place(bones, &turns)).0).collect()
 }
 
+/// Where every point of a two-legged model is in the middle of a long step. None for another kind.
+pub fn stride(file: &RigFile, model: &Model, bones: &[Bone], weights: &[Vec<Weights>]) -> Vec<Vec<Vec<Vec3>>> {
+    if file.kind != Kind::Biped {
+        return Vec::new();
+    }
+    let index = |name: String| bones.iter().position(|b| b.name == name).unwrap_or(0);
+    let mut turns = Turns::new();
+    for (side, forward) in [("l", -40.0), ("r", 30.0)] {
+        turns.insert(index(format!("thigh_{side}")), pitch(forward));
+        turns.insert(index(format!("calf_{side}")), pitch(30.0));
+    }
+    vec![skin(model, bones, weights, &place(bones, &turns)).0]
+}
+
 /// Whether an edge of this length looks torn at that one.
 pub fn is_torn(before: f32, now: f32, height: f32) -> bool {
     now / before.max(height * GRAIN) > TORN

@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use crate::anatomy::PartKind;
+use crate::anatomy::{Forward, PartKind};
 use crate::rig::{Bone, Character, Kind, Side};
 use crate::skeleton::Skeleton;
 use crate::{Result, biped, object};
@@ -21,6 +21,8 @@ pub struct Found {
     pub height: f64,
     /// Makes a character of a believable size out of one made in other units.
     pub scale: Option<f64>,
+    /// Which way the model faces, as far as the kind that `character` says tells.
+    pub forward: Forward,
 }
 
 /// A bone that the engine wants, and the joint that it is in this model.
@@ -110,7 +112,8 @@ pub fn inspect(model: &[u8], character: &Character) -> Result<Found> {
         _ => None,
     };
     let kind = guess(&document, &blob, &bare, &skeleton);
-    Ok(Found { joints, roles, limbs: limbs.collect(), kind, parts, height, scale })
+    let forward = Forward::nearest(skeleton.front);
+    Ok(Found { joints, roles, limbs: limbs.collect(), kind, parts, height, scale, forward })
 }
 
 /// Four-legged models often borrow the joint names of people, so the legs that stand on the ground

@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
@@ -12,7 +12,7 @@ use crate::creature::Plan;
 use crate::detail::{Details, attach, cloth};
 use crate::skeleton::Skeleton;
 use crate::solve::Frame;
-use crate::{Error, Result, biped, creature, object};
+use crate::{Error, Result, biped, creature, object, own};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Side {
@@ -147,6 +147,9 @@ pub struct Character {
     /// What a creature or an object is made of. Found from the model when left out.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub part: Vec<anatomy::Part>,
+    /// The nodes that the motion files kept beside the character move, by their names. Not of the file.
+    #[serde(skip)]
+    pub moved: BTreeSet<String>,
 }
 
 fn is_default<T: Default + PartialEq>(value: &T) -> bool {
@@ -157,7 +160,7 @@ impl Character {
     /// Reads the file alone, without the model.
     pub fn read(path: &Path) -> Result<Self> {
         let invalid = |what: String| Error::Invalid(format!("{}: {what}", path.display()));
-        let character: Self = toml::from_str(&crate::read_text(path)?).map_err(|e| {
+        let mut character: Self = toml::from_str(&crate::read_text(path)?).map_err(|e| {
             let text = e.to_string();
             match text.contains("missing field `model`") {
                 true => invalid(format!(
@@ -168,6 +171,7 @@ impl Character {
             }
         })?;
         character.validate().map_err(|e| invalid(e.to_string()))?;
+        character.moved = own::moved_by_files(path.parent().unwrap_or(Path::new("")));
         Ok(character)
     }
 

@@ -41,7 +41,7 @@ export const CHECKS = {
   fingers: [t('Fingers'), t('How far a finger bends, in percent of what a hand allows.'), 'fingers'],
   face: [t('Face'), t('How far the eyes turn and the face is pulled, in percent of what looks natural.'), 'face'],
   cloth: [t('Cloth'), t('How deep the body comes through the cloth and how far it stretches, in percent of what is allowed.'), 'cloth'],
-  pieces: [t('Clothes'), t('Whether the body comes through what lies over it and whether that comes apart or is crushed, in percent of what is allowed.'), 'cloth'],
+  pieces: [t('Clothes'), t('Whether the body comes through what lies over it and whether that comes apart or is crushed, at its worst: how deep or how far in centimetres, or how much is left of a crushed piece.'), 'cloth'],
   through: [t('Through a part'), t('How deep one part of the object goes into another.'), 'through'],
 };
 
@@ -51,12 +51,27 @@ const length = (value) => t('{n} cm', { n: number(value * 100, 1) });
 const distance = (check, value) => check.pixels ? t('{n} px', { n: number(value, 1) }) : length(value);
 
 /** Checks that join several measures, so that only the share of the limit means something. */
-const SHARES = ['fingers', 'face', 'cloth', 'pieces'];
+const SHARES = ['fingers', 'face', 'cloth'];
+
+/** A share of what is left of a crushed piece, or a length. */
+const amount = (damage, value) => damage.harm === 'crushed' ? t('{n}% left', { n: number(value, 0) }) : length(value);
+
+const HARMS = { through: t('the body comes through it'), lifted: t('it stands off the body'), apart: t('it comes apart'), crushed: t('it is crushed') };
+
+/** What is wrong with a piece over the body, in words. */
+export function harmed(check) {
+  const { damage } = check;
+  return t('{piece} at {where}: {harm}, {places}, {worst} at worst.', { piece: tidy(damage.piece), where: part(damage.at).toLowerCase(), harm: HARMS[damage.harm], places: count(damage.places, 'place|places'), worst: amount(damage, damage.measure) });
+}
+
+/** The frame to show for a check. */
+export const worstFrame = (check) => check.damage?.frame ?? check.from;
 
 /** `short` leaves out the word before a number that has an icon. */
 export function measured(check, short = false) {
   if (check.kind === 'hit') return short ? `${check.value}` : t('frame {from}', { from: check.value });
   if (check.kind === 'force') return `${number(check.value * 100, 0)}%`;
+  if (check.kind === 'pieces') return check.damage ? amount(check.damage, check.damage.measure) : length(0);
   if (SHARES.includes(check.kind)) return `${number((check.value / check.limit) * 100, 0)}%`;
   if (check.kind === 'limit') return number(check.value, 2);
   return check.kind === 'turn' ? `${number(check.value, 0)}°` : distance(check, check.value);
@@ -66,6 +81,10 @@ export function wanted(check) {
   if (check.kind === 'hit') return t('frame {from}', { from: check.limit });
   if (check.kind === 'force') return t('up to {most}', { most: `${number(check.limit * 100, 0)}%` });
   if (SHARES.includes(check.kind)) return t('up to {most}', { most: '100%' });
+  if (check.kind === 'pieces') {
+    if (!check.damage) return t('nothing wrong');
+    return check.damage.harm === 'crushed' ? t('at least {least}', { least: amount(check.damage, check.damage.allowed) }) : t('up to {most}', { most: length(check.damage.allowed) });
+  }
   if (check.kind === 'limit') return t('up to {most}', { most: number(check.limit, 2) });
   return t('up to {most}', { most: check.kind === 'turn' ? `${number(check.limit, 0)}°` : distance(check, check.limit) });
 }

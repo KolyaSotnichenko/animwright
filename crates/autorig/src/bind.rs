@@ -61,6 +61,7 @@ pub fn bind(
     let (names, mut heat) = warm(volume, bones, model.height * BLUR, &points, &gate, &one_more);
     if file.kind == Kind::Biped {
         free_the_belt(model.height, bones, &points, &names, &mut heat);
+        keep_the_trunk(volume, bones, &points, &names, &mut heat);
     }
     if let Some(regions) = regions {
         stay_inside(regions, bones, &points, &names, &mut heat);
@@ -424,6 +425,145 @@ fn free_the_belt(height: f32, bones: &[Bone], points: &[Vec3], names: &[u16], he
             heat[pelvis][i] += moved;
         }
     }
+}
+
+/// From how many radii of the arm away from it, and over how many, the trunk stops being moved by it,
+/// and the same before or behind it.
+const OFF_THE_ARM: (f32, f32) = (1.3, 1.0);
+const DEEP: (f32, f32) = (1.2, 0.8);
+
+/// Heat spreads through a short wide trunk from every end at once, so the hips and the arms reach
+/// the chest. The trunk goes with the spine: what is level with its upper half is not the pelvis',
+/// and what lies well before or behind an arm by its start is neither the arm's nor the shoulder's.
+/// What is taken from a bone goes to the spine at that height.
+fn keep_the_trunk(volume: &Volume, bones: &[Bone], points: &[Vec3], names: &[u16], heat: &mut [Vec<f32>]) {
+    let of = |name: &str| names.iter().position(|b| bones[*b as usize].name == name);
+    let at = |name: &str| bones.iter().find(|b| b.name == name).map(|b| b.at);
+    let (Some(pelvis), Some(first), Some(second), Some(third)) =
+        (of("pelvis"), of("spine_01"), of("spine_02"), of("spine_03"))
+    else {
+        return;
+    };
+    let spine = [first, second, third].map(|k| (k, bones[names[k] as usize].at.y));
+    let Some(neck) = at("neck_01") else { return };
+    // The middles of the three bones of the spine, between which what is moved is shared out.
+    let middles = [(spine[0].1 + spine[1].1) / 2.0, (spine[1].1 + spine[2].1) / 2.0, (spine[2].1 + neck.y) / 2.0];
+    let give = |heat: &mut [Vec<f32>], i: usize, y: f32, amount: f32| {
+        let k = usize::from(y > middles[1]);
+        let t = ((y - middles[k]) / (middles[k + 1] - middles[k]).max(1e-6)).clamp(0.0, 1.0);
+        heat[spine[k].0][i] += amount * (1.0 - t);
+        heat[spine[k + 1].0][i] += amount * t;
+    };
+    let step = |t: f32| {
+        let t = t.clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    };
+    // All this is for a trunk about as deep as it is long. Any other keeps its heat as it is.
+    let depth = stoutness(volume, bones);
+    let stout = step((depth - STOUT.0) / STOUT.1);
+    if stout <= 0.0 {
+        return;
+    }
+    for (i, p) in points.iter().enumerate() {
+        let moved = stout * heat[pelvis][i] * step((p.y - spine[0].1) / (spine[1].1 - spine[0].1).max(1e-6));
+        heat[pelvis][i] -= moved;
+        give(heat, i, p.y, moved);
+    }
+    let (Some(ahead), Some(hips), Some(left), Some(right)) =
+        (forward(bones), at("pelvis"), at("upperarm_l"), at("upperarm_r"))
+    else {
+        return;
+    };
+    let shoulders = (left, right);
+    let Some(head) = at("head") else { return };
+    let half = depth * hips.distance((left + right) / 2.0);
+    for side in ["l", "r"] {
+        let named = |bone: &str| format!("{bone}_{side}");
+        let (Some(root), Some(elbow), Some(collar)) =
+            (at(&named("upperarm")), at(&named("lowerarm")), at(&named("clavicle")))
+        else {
+            continue;
+        };
+        let way = (elbow - root).normalize_or_zero();
+        let across = if side == "l" { shoulders.0 - shoulders.1 } else { shoulders.1 - shoulders.0 };
+        let outwards = across.normalize_or_zero();
+        let (long, radius) = (root.distance(elbow), thickness(volume, elbow, way).max(1e-6));
+        let limbs = ["upperarm", "lowerarm", "hand", "clavicle"].map(|b| of(&named(b)));
+        for (i, p) in points.iter().enumerate().filter(|(_, p)| p.y < head.y) {
+            // Only by the start of the arm and behind it. Further out, what hangs about it goes with it.
+            let start = step((0.6 * long - (*p - root).dot(way)) / (0.3 * long));
+            if start <= 0.0 {
+                continue;
+            }
+            // Well off the arm, and before or behind it, which a cap or a pad round it is not. What
+            // is out past the elbow is carried, not the trunk.
+            let out = (*p - hips).dot(outwards);
+            // Nor is what stands well before or behind the trunk itself.
+            let near = step((1.5 * half - (*p - hips).dot(ahead).abs()) / radius);
+            let within = step(((elbow - hips).dot(outwards) - out) / radius);
+            let deep = step(((*p - root).dot(ahead).abs() / radius - DEEP.0) / DEEP.1);
+            for (k, limb) in limbs.iter().enumerate() {
+                let Some(limb) = *limb else { continue };
+                // The collar bone runs through the trunk, so it is measured from its own line.
+                let from = line_distance(*p, if k == 3 { (collar, root) } else { (root, elbow) });
+                let off = step((from / radius - OFF_THE_ARM.0) / OFF_THE_ARM.1);
+                let below = step((head.y - p.y) / radius);
+                let moved = stout * heat[limb][i] * start * off * deep * within * below * near;
+                heat[limb][i] -= moved;
+                // Above the neck it is the head's, which has its share of the point already.
+                give(heat, i, p.y, moved * step((head.y - p.y) / (head.y - neck.y).max(1e-6)));
+            }
+        }
+    }
+}
+
+/// Across both the way up and the way from shoulder to shoulder.
+fn forward(bones: &[Bone]) -> Option<Vec3> {
+    let at = |name: &str| bones.iter().find(|b| b.name == name).map(|b| b.at);
+    let (hips, left, right) = (at("pelvis")?, at("upperarm_l")?, at("upperarm_r")?);
+    Some((left - right).cross((left + right) / 2.0 - hips).normalize_or(Vec3::Z))
+}
+
+/// From which depth of the trunk, in parts of its length, the above begins, and over how much more.
+const STOUT: (f32, f32) = (0.52, 0.08);
+
+/// Half the depth of the trunk for every unit of the way from the hips up to the shoulders.
+fn stoutness(volume: &Volume, bones: &[Bone]) -> f32 {
+    let at = |name: &str| bones.iter().find(|b| b.name == name).map(|b| b.at);
+    let (Some(hips), Some(left), Some(right)) = (at("pelvis"), at("upperarm_l"), at("upperarm_r")) else {
+        return 0.0;
+    };
+    let shoulders = (left + right) / 2.0;
+    let middle = hips.lerp(shoulders, 0.6);
+    let Some(forward) = forward(bones) else { return 0.0 };
+    // The furthest thing there is, so that a shirt with nothing under it counts as well.
+    let long = hips.distance(shoulders).max(1e-6);
+    let reach = |way: Vec3| {
+        let steps = (long / (volume.cell * 0.5)).ceil() as usize;
+        let far = (1..=steps).rev().find(|s| volume.is_solid(middle + way * (*s as f32 * volume.cell * 0.5)));
+        far.map_or(0.0, |s| s as f32 * volume.cell * 0.5)
+    };
+    // Both sides together, so that it does not matter where between them the joints were marked.
+    (reach(forward) + reach(-forward)) / 2.0 / long
+}
+
+/// How thick a limb is around a joint: the middle one of the ways out of it, across the limb.
+fn thickness(volume: &Volume, joint: Vec3, way: Vec3) -> f32 {
+    let side = way.any_orthonormal_vector();
+    let other = way.cross(side);
+    let mut far: Vec<f32> = (0..12)
+        .map(|k| {
+            let turn = k as f32 / 12.0 * std::f32::consts::TAU;
+            let out = side * turn.cos() + other * turn.sin();
+            let mut steps = 1;
+            while steps < 400 && volume.is_solid(joint + out * (steps as f32 * volume.cell * 0.5)) {
+                steps += 1;
+            }
+            steps as f32 * volume.cell * 0.5
+        })
+        .collect();
+    far.sort_by(f32::total_cmp);
+    far[far.len() / 2]
 }
 
 /// Borders this near to each other are one seam, in parts of the height.

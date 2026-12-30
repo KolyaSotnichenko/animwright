@@ -31,6 +31,29 @@ pub struct Own {
 /// Where the motion files of a character lie, beside its `character.toml`.
 pub const MOTIONS: &str = "motions";
 
+/// The nodes that the animations of a file move for longer than an instant.
+pub(crate) fn moved(document: &gltf::Document) -> impl Iterator<Item = gltf::Node<'_>> {
+    let channels = document.animations().flat_map(|a| a.channels().collect::<Vec<_>>());
+    channels.filter_map(|channel| {
+        let long = channel.sampler().input().max().and_then(|max| max.get(0)?.as_f64());
+        let turns = channel.target().property() != gltf::animation::Property::MorphTargetWeights;
+        (turns && long.is_some_and(|seconds| seconds > 0.0)).then(|| channel.target().node())
+    })
+}
+
+/// The names of the nodes that the motion files of a character move.
+pub(crate) fn moved_by_files(folder: &Path) -> BTreeSet<String> {
+    let files = std::fs::read_dir(folder.join(MOTIONS)).into_iter().flatten().flatten().map(|entry| entry.path());
+    let mut out = BTreeSet::new();
+    for file in files.filter(|path| path.extension().is_some_and(|e| e.eq_ignore_ascii_case("glb"))) {
+        // A file that cannot be read is passed over, as when it is played.
+        if let Some(gltf) = std::fs::read(file).ok().and_then(|bytes| gltf::Gltf::from_slice(&bytes).ok()) {
+            out.extend(moved(&gltf.document).filter_map(|node| node.name().map(str::to_owned)));
+        }
+    }
+    out
+}
+
 /// Whether the file holds animations and no model that they would move.
 pub fn motion_only(model: &[u8]) -> bool {
     gltf::Gltf::from_slice(model).is_ok_and(|g| g.meshes().len() == 0 && g.animations().len() > 0)
