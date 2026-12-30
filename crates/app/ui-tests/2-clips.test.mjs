@@ -238,9 +238,17 @@ scenario('a warning about clothes is said in centimetres, beside what passed, an
   });
   assert.match(cell.text, /^[\d.,]+ cm$/);
   assert.match(cell.tip, /places?, [\d.,]+ cm at worst\. A warning, the clip is not failed by it\. Worst place: frame [1-9]\d*\.$/);
+  // Only the tile of the warning has the dashed frame of a button, not the words that count it.
+  const framed = await window.run(() => [...document.querySelectorAll('#tests .tell')].map((e) => `${e.tagName} ${getComputedStyle(e).borderTopStyle}`));
+  assert.deepEqual([...new Set(framed)].sort(), ['BUTTON dashed', 'P none', 'SPAN none']);
   const worst = cell.tip.match(/frame (\d+)\.$/)[1];
   await window.run(() => document.querySelector('#tests td button.tell').click());
   await window.until(`frame ${worst}`, (frame) => document.querySelector('#counter').innerText === `Frame ${frame} / 16`, worst);
+  // What the pointer would be told is also written under the tiles, since a click hides the tooltip.
+  const said = await window.until('the warning in words', () => document.querySelector('#side .warnings')?.innerText);
+  assert.ok(said.includes(cell.tip), `${said} / ${cell.tip}`);
+  assert.match(said, /.+ at .+: .+, [\d.,]+ cm at worst\./);
+  assert.equal(await window.run(() => getComputedStyle(document.querySelector('#side .tiles .tell')).borderTopStyle), 'dashed');
   await window.clean();
 });
 

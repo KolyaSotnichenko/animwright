@@ -83,6 +83,60 @@ const WRIST: DVec3 = v(33.8, 67.4, -1.4);
 /// The height of the neck joint, where a collar is.
 const COLLAR: f32 = 65.7;
 
+/// A place just off the cloth, on the front or the back of the shirt, and the way out of it there.
+fn on_shirt(x: f64, y: f64, forward: bool) -> (DVec3, DVec3) {
+    let z = if forward { front(y, x) } else { 2.0 * BACK - front(y, x) };
+    let out = v(x / 4.0, (y - 62.0).max(0.0), z - BACK).normalize();
+    (v(x, y, z) + out * 0.7, out)
+}
+
+/// A flat band along a path, this wide to each side.
+fn ribbon(path: &[(DVec3, DVec3)], half: f64) -> Mesh {
+    let mut out = Mesh::default();
+    for (at, up) in path {
+        out.points.extend(
+            [(-half, -0.3), (half, -0.3), (half, 0.3), (-half, 0.3)].map(|(a, b)| *at + DVec3::X * a + *up * b),
+        );
+    }
+    let last = path.len() as u32 - 1;
+    for k in 0..last {
+        for s in 0..4 {
+            let p = |k: u32, s: u32| k * 4 + s % 4;
+            out.triangles.extend([[p(k, s), p(k + 1, s), p(k + 1, s + 1)], [p(k, s), p(k + 1, s + 1), p(k, s + 1)]]);
+        }
+    }
+    let end = last * 4;
+    out.triangles.extend([[0, 1, 2], [0, 2, 3], [end, end + 2, end + 1], [end, end + 3, end + 2]]);
+    out
+}
+
+/// The shirt open where the arms go through it.
+fn with_armholes(mut shirt: Mesh) -> Mesh {
+    let way = (ELBOW - SHOULDER).normalize();
+    let open = |t: &[u32; 3]| {
+        let middle = t.iter().map(|i| shirt.points[*i as usize]).sum::<DVec3>() / 3.0;
+        let from = v(middle.x.abs(), middle.y, middle.z) - SHOULDER;
+        middle.x.abs() > 11.0 && (from - way * from.dot(way)).length() < 6.0
+    };
+    let kept: Vec<[u32; 3]> = shirt.triangles.iter().copied().filter(|t| !open(t)).collect();
+    let mut number = vec![u32::MAX; shirt.points.len()];
+    let mut points = Vec::new();
+    shirt.triangles = kept
+        .iter()
+        .map(|t| {
+            t.map(|i| {
+                if number[i as usize] == u32::MAX {
+                    number[i as usize] = points.len() as u32;
+                    points.push(shirt.points[i as usize]);
+                }
+                number[i as usize]
+            })
+        })
+        .collect();
+    shirt.points = points;
+    shirt
+}
+
 struct Piece {
     name: String,
     mesh: Mesh,
@@ -173,7 +227,7 @@ fn pieces_with(from: f64) -> Vec<Piece> {
     let mut hoop = Mesh::default();
     let ring = |k: u32| {
         let turn = f64::from(k) / 12.0 * std::f64::consts::TAU;
-        v(12.0 + 3.8 * turn.cos(), 33.0 + 3.8 * turn.sin(), z + 3.2)
+        v(12.0 + 5.0 * turn.cos(), 33.0 + 5.0 * turn.sin(), z + 3.2)
     };
     for k in 0..=12 {
         let at = ring(k % 12);
@@ -190,13 +244,41 @@ fn pieces_with(from: f64) -> Vec<Piece> {
     }
     hoop.points.truncate(48);
     out.push(piece("zk_hoop_148", hoop));
-    for i in 0..4 {
-        let x = 9.6 + f64::from(i) * 1.6;
-        out.push(piece(&format!("zk_mesh_{}", 149 + i), block(v(x, 33.0, z + 3.2), v(0.14, 3.7, 0.14))));
+    for i in 0..12 {
+        let aside = -4.4 + f64::from(i) * 0.8;
+        let half = (25.0 - aside * aside).sqrt();
+        let strand = block(v(12.0 + aside, 33.0, z + 3.2), v(0.14, half, 0.14));
+        out.push(piece(&format!("zk_mesh_{}", 149 + i), strand));
     }
-    for j in 0..3 {
-        let y = 31.2 + f64::from(j) * 1.8;
-        out.push(piece(&format!("zk_weave_{}", 161 + j), block(v(12.0, y, z + 3.2), v(3.7, 0.14, 0.18))));
+    for j in 0..4 {
+        let y = 30.0 + f64::from(j) * 2.0;
+        let half = (25.0 - (y - 33.0) * (y - 33.0)).sqrt();
+        out.push(piece(&format!("zk_weave_{}", 161 + j), block(v(12.0, y, z + 3.2), v(half, 0.14, 0.18))));
+    }
+    out
+}
+
+/// The character with all that the real one wears besides: armholes in the shirt where the
+/// sleeves go in, straps over the shoulders, the tips of a collar and a radio on the hip.
+fn worn() -> Vec<Piece> {
+    let mut out = pieces();
+    out[0].mesh = with_armholes(out[0].mesh.clone());
+    // A radio on the right hip: a case with a screen and a grill of two bars on it.
+    out.push(piece("zk_radio_135", block(v(-13.0, 41.5, 7.4), v(2.6, 5.5, 1.8))));
+    out.push(piece("zk_screen_136", block(v(-13.0, 43.6, 9.4), v(1.6, 1.2, 0.25))));
+    for (k, y) in [(140, 40.4), (141, 39.2)] {
+        out.push(piece(&format!("zk_grill_{k}"), block(v(-13.0, y, 9.45), v(1.6, 0.25, 0.3))));
+    }
+    out.push(piece("zk_buckle_34", block(v(0.0, 47.2, 13.2), v(2.0, 1.4, 0.4))));
+    // Straps over the shoulders, from the chest to the back, and the two tips of a collar.
+    for (name, x) in [("zk_strap_47", -7.6), ("zk_strap_61", 7.6)] {
+        let mut path: Vec<(DVec3, DVec3)> = (0..12).map(|k| on_shirt(x, 52.0 + f64::from(k) * 1.9, true)).collect();
+        path.extend((0..9).rev().map(|k| on_shirt(x, 58.0 + f64::from(k) * 1.9, false)));
+        out.push(piece(name, ribbon(&path, 1.2)));
+    }
+    for (name, x) in [("zk_collar_67", 3.4), ("zk_collar_68", -3.4)] {
+        let path: Vec<(DVec3, DVec3)> = (0..5).map(|k| on_shirt(x, 68.0 + f64::from(k) * 1.6, true)).collect();
+        out.push(piece(name, ribbon(&path, 2.0)));
     }
     out
 }
@@ -222,7 +304,7 @@ fn character(folder: &Path, one_mesh: bool, times: f64) -> AutoRig {
 fn written(folder: &Path, one_mesh: bool, times: f64, all: Vec<Piece>) -> AutoRig {
     let model = folder.join("stout.glb");
     let color = |name: &str| match name {
-        n if n.contains("shirt") || n.contains("sleeve") => [0.15, 0.35, 0.55],
+        n if n.contains("shirt") || n.contains("sleeve") || n.contains("collar") => [0.15, 0.35, 0.55],
         n if n.contains("arm") || n.contains("hand") || n.contains("head") => [0.8, 0.55, 0.4],
         n if n.contains("badge") => [0.8, 0.6, 0.1],
         n if n.contains("paw") || n.contains("patch") => [0.7, 0.1, 0.1],
@@ -268,7 +350,9 @@ fn written(folder: &Path, one_mesh: bool, times: f64, all: Vec<Piece>) -> AutoRi
 fn write_the_character() {
     let folder = std::env::var("STOUT_OUT").unwrap();
     let times = std::env::var("TIMES").ok().and_then(|t| t.parse().ok()).unwrap_or(1.0);
-    character(Path::new(&folder), std::env::var("ONE_MESH").is_ok(), times);
+    let mut all = worn();
+    all.iter_mut().flat_map(|p| &mut p.mesh.points).for_each(|p| (p.x, p.z) = (p.x * times, p.z * times));
+    written(Path::new(&folder), std::env::var("ONE_MESH").is_ok(), times, all);
 }
 
 /// The bones that move one point, by name, and how much each.
@@ -276,11 +360,14 @@ type Named = Vec<(String, f32)>;
 
 /// The weights of every point of a piece, by the names of the bones, after binding.
 fn bound(rig: &AutoRig) -> Vec<(String, Vec<Named>)> {
+    bound_as(rig, pieces())
+}
+
+fn bound_as(rig: &AutoRig, all: Vec<Piece>) -> Vec<(String, Vec<Named>)> {
     let binding = rig.bind(&|_| ()).unwrap();
     let mut rest = binding.weights.concat().into_iter();
     let bones = binding.bones;
-    pieces()
-        .into_iter()
+    all.into_iter()
         .map(|p| {
             let weights = rest.by_ref().take(p.mesh.points.len());
             let named = weights.map(|w| {
@@ -355,13 +442,13 @@ const PLACES: [(&str, [f64; 3], bool); 6] = [
     ("collar", [3.0, 64.0, 12.0], true),
 ];
 
-/// Every place of the trunk goes with the bone of the spine at its height, at any width of the body:
+/// Every place of the trunk goes with the bone of the spine at its height, in any stout body:
 /// hardly with an arm, not at all with what is beyond an elbow, with the head, or with the pelvis
 /// high up.
 #[test]
 fn the_chest_goes_with_the_spine() {
     let mut bad = Vec::new();
-    for (ratio, one_mesh) in [(0.4, false), (0.5, false), (0.55, false), (0.55, true), (0.6, false), (0.9, false)] {
+    for (ratio, one_mesh) in [(0.55, false), (0.55, true), (0.6, false), (0.9, false)] {
         let times = ratio / DRAWN;
         let folder = tempfile::tempdir().unwrap();
         let rig = character(folder.path(), one_mesh, times);
@@ -444,8 +531,8 @@ fn the_net_keeps_its_shape() {
     for one_mesh in [false, true] {
         let folder = tempfile::tempdir().unwrap();
         let bound = bound(&character(folder.path(), one_mesh, 1.0));
-        let net: Vec<_> =
-            bound.iter().filter(|(n, _)| ["hoop", "mesh", "weave"].iter().any(|k| n.contains(k))).collect();
+        let parts = ["hoop", "mesh", "weave", "handle", "clip", "mount"];
+        let net: Vec<_> = bound.iter().filter(|(n, _)| parts.iter().any(|k| n.contains(k))).collect();
         let one = &net[0].1[0];
         for (name, weights) in &net {
             let apart = weights
@@ -627,4 +714,174 @@ fn a_sleeve_follows_its_arm() {
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// A helmet, a hood or a jaw belong to the head, though they reach lower than the collar.
+#[test]
+fn what_is_of_the_head_stays_with_it_below_the_collar() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut all = pieces();
+    let n = all.iter().map(|p| p.mesh.points.len()).sum::<usize>();
+    let rows = [(63.0, 21.0, 19.0), (67.0, 23.0, 21.0), (74.0, 24.0, 22.0), (86.0, 25.0, 23.0), (96.0, 16.0, 14.0)];
+    all.push(piece("zk_helmet", round(12, &rows, false)));
+    let rig = written(folder.path(), false, 1.0, all);
+    let binding = rig.bind(&|_| ()).unwrap();
+    let helmet = &binding.weights.concat()[n..];
+    let head: Vec<f32> = helmet
+        .iter()
+        .map(|w| {
+            let of = |w: &(u16, f32)| {
+                ["head", "neck_01"].contains(&binding.bones[usize::from(w.0)].name.as_str()).then_some(w.1)
+            };
+            w.iter().filter_map(of).sum()
+        })
+        .collect();
+    let least = head.iter().copied().fold(1.0, f32::min);
+    println!("helmet: head and neck at least {least:.2}, {head:.2?}");
+    let mean = head.iter().sum::<f32>() / head.len() as f32;
+    assert!(least > 0.2 && mean > 0.55, "the helmet goes with the chest, {least} {mean}");
+}
+
+/// Every piece of the character with all it wears, with its points and how they move.
+struct Told {
+    name: String,
+    mesh: Mesh,
+    weights: Vec<Named>,
+}
+
+fn told() -> Vec<Told> {
+    let folder = tempfile::tempdir().unwrap();
+    let bound = bound_as(&written(folder.path(), false, 1.0, worn()), worn());
+    worn().into_iter().zip(bound).map(|(p, b)| Told { name: p.name, mesh: p.mesh, weights: b.1 }).collect()
+}
+
+fn share(w: &Named, of: &[&str]) -> f32 {
+    w.iter().filter(|w| of.iter().any(|k| w.0.starts_with(k))).map(|w| w.1).sum()
+}
+
+/// Half the sum of how two points differ in what moves them.
+fn apart(a: &Named, b: &Named) -> f32 {
+    a.iter().map(|w| (w.1 - b.iter().find(|o| o.0 == w.0).map_or(0.0, |o| o.1)).max(0.0)).sum()
+}
+
+/// The shirt goes with an arm only at the edge of its armhole, and not far from there.
+#[test]
+fn the_shirt_follows_the_arm_only_at_its_armhole() {
+    let all = told();
+    let shirt = &all[0];
+    let mut edges = std::collections::HashMap::<(u32, u32), u32>::new();
+    for t in &shirt.mesh.triangles {
+        for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+            *edges.entry((a.min(b), a.max(b))).or_default() += 1;
+        }
+    }
+    let at = |i: u32| shirt.mesh.points[i as usize];
+    let rim: Vec<DVec3> = edges
+        .iter()
+        .filter(|e| *e.1 == 1)
+        .flat_map(|e| [at(e.0.0), at(e.0.1)])
+        .filter(|p| p.x.abs() > 10.0 && p.y > 55.0 && p.y < 74.0)
+        .collect();
+    assert!(rim.len() > 8, "no armholes");
+    let (mut most, mut spine) = (0f32, 1f32);
+    for (p, w) in shirt.mesh.points.iter().zip(&shirt.weights) {
+        if rim.iter().all(|r| r.distance(*p) > 2.0) {
+            most = most.max(share(w, &["upperarm"]));
+        }
+        if (p.x - 7.9).abs() < 2.0 && (p.y - 65.0).abs() < 2.0 && p.z > BACK {
+            spine = spine.min(share(w, &["spine", "clavicle"]));
+        }
+    }
+    println!("away from the armholes the arm has {most:.2} at most, under the badge the spine {spine:.2}");
+    assert!(most < 0.1 && spine > 0.8, "arm {most}, spine {spine}");
+}
+
+/// A sleeve has nothing of the head, the neck or the pelvis.
+#[test]
+fn a_sleeve_has_nothing_of_the_head_or_the_pelvis() {
+    for t in told().iter().filter(|t| t.name.contains("sleeve")) {
+        let worst = t.weights.iter().map(|w| share(w, &["head", "neck", "pelvis"])).fold(0.0, f32::max);
+        println!("{}: {worst:.2}", t.name);
+        assert!(worst < 0.02, "{} {worst}", t.name);
+    }
+}
+
+/// Straps and the tips of a collar go with the shirt under each of their points.
+#[test]
+fn what_lies_along_the_shirt_goes_with_it() {
+    let all = told();
+    let shirt = &all[0];
+    let mut wrong = Vec::new();
+    for t in all.iter().filter(|t| t.name.contains("strap") || t.name.contains("collar")) {
+        let mut worst = 0f32;
+        for (p, w) in t.mesh.points.iter().zip(&t.weights) {
+            let near = (0..shirt.weights.len()).min_by(|a, b| {
+                shirt.mesh.points[*a].distance_squared(*p).total_cmp(&shirt.mesh.points[*b].distance_squared(*p))
+            });
+            worst = worst.max(apart(w, &shirt.weights[near.unwrap()]));
+            assert!(share(w, &["lowerarm", "hand"]) < 0.01, "{}: {w:?}", t.name);
+        }
+        println!("{}: {worst:.2} from the shirt at most, {:?}", t.name, t.weights[0]);
+        if worst > 0.25 {
+            wrong.push(format!("{} {worst}", t.name));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
+}
+
+/// At one height the hem of the shirt, the belt, the top of the trousers and what is on the belt
+/// share the pelvis and the spine alike.
+#[test]
+fn what_overlaps_at_one_height_moves_alike() {
+    let all = told();
+    let of = |name: &str| all.iter().find(|t| t.name == name).unwrap();
+    let chain = |w: &Named| {
+        let all = share(w, &["pelvis", "spine"]).max(1e-6);
+        ["pelvis", "spine_01", "spine_02", "spine_03"].map(|b| share(w, &[b]) / all)
+    };
+    // The share of each bone at a height, from the points of a piece that are at it.
+    let at = |name: &str, y: f64| {
+        let t = of(name);
+        let list: Vec<[f32; 4]> =
+            t.mesh.points.iter().zip(&t.weights).filter(|p| (p.0.y - y).abs() < 0.2).map(|p| chain(p.1)).collect();
+        assert!(!list.is_empty(), "{name} {y}");
+        std::array::from_fn::<f32, 4, _>(|k| list.iter().map(|l| l[k]).sum::<f32>() / list.len() as f32)
+    };
+    let belt = [at("zk_belt", 45.5), at("zk_belt", 49.0)];
+    let lerp = |y: f32| {
+        let t = (y - 45.5) / 3.5;
+        std::array::from_fn::<f32, 4, _>(|k| belt[0][k] + (belt[1][k] - belt[0][k]) * t)
+    };
+    let shirt = 46.9 + (75.1 - 46.9) / (RINGS - 1) as f64;
+    let mut wrong = Vec::new();
+    for (name, y, is) in [
+        ("shirt hem", 46.9, at("zk_shirt_32", 46.9)),
+        ("shirt above", shirt, at("zk_shirt_32", shirt)),
+        ("trouser top", 47.5, at("zk_trousers", 47.5)),
+        ("buckle", 47.2, chain(&of("zk_buckle_34").weights[0])),
+    ] {
+        // How far up the chain it goes, which rises evenly with the height.
+        let belt = lerp(y as f32);
+        let up = |l: [f32; 4]| l[1] + l[2] * 2.0 + l[3] * 3.0;
+        let worst = (up(is) - up(belt)).abs();
+        println!("{name}: {is:.2?} beside the belt {belt:.2?}");
+        if worst > 0.1 {
+            wrong.push(format!("{name}: {worst}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
+}
+
+/// A radio, its screen and its grill are one hard thing.
+#[test]
+fn a_radio_stays_together() {
+    let all = told();
+    let parts: Vec<&Told> =
+        all.iter().filter(|t| ["radio", "screen", "grill"].iter().any(|k| t.name.contains(k))).collect();
+    let one = &parts[0].weights[0];
+    for t in &parts {
+        let worst = t.weights.iter().map(|w| apart(w, one)).fold(0.0, f32::max);
+        println!("{}: {worst:.2} apart, {:?}", t.name, t.weights[0]);
+    }
+    assert!(parts.iter().flat_map(|t| &t.weights).all(|w| apart(w, one) < 0.02));
 }

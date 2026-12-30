@@ -709,6 +709,7 @@ const phrase = (name, bad) => t('Fix in “{name}”: {what}', { name, what: bad
 function overviewSide(c) {
   const checks = S.clip?.checks ?? [];
   const bad = checks.filter((k) => !k.passed);
+  const told = checks.filter((k) => k.warning);
   const marks = S.data.marks.filter((m) => m.clip === c.id);
   const where = (m) => [m.part ? partName(m.part) : t('Whole pose'), m.phase ? t('pose “{pose}”', { pose: m.phase }) : t('frame {from}', { from: m.frame })].join(', ');
   const current = shownVersion();
@@ -717,6 +718,8 @@ function overviewSide(c) {
   const by = (v) => c.accepted === v.number ? sign('ok', t('Accepted'), 'good') : v.by === 'person' ? sign('char', t('Your version'), 'm') : sign('agent', t('Version of the agent'), 'm');
   return [
     h('div', { cls: 'tiles' }, checks.map(tile)),
+    // In words as well as on the tile, since a click hides what the pointer is told.
+    told.length > 0 && h('div', { cls: 'warnings' }, told.map((k) => h('button', { type: 'button', onclick: () => seek(worstFrame(k)) }, h('b', { cls: 'tell' }, `${CHECKS[k.kind][0]}: `), warned(k)))),
     bad.length > 0 && h('div', { cls: 'fix warn' },
       h('div', { cls: 'grow' }, bad.map((k) => h('div', {}, t('{check}: {measured}, should be {wanted}', { check: CHECKS[k.kind][0], measured: measured(k), wanted: wanted(k) })))),
       tool('copy', t('Copy a request for the agent'), phrase(c.name, bad), () => copy(phrase(c.name, bad)))),

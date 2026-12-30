@@ -60,13 +60,14 @@ pub fn bind(
         feels: &|point, cube| regions.is_none_or(|r| r.feels(point, cube.0, cube.1)),
     };
     let (names, mut heat) = warm(volume, bones, model.height * BLUR, &points, &gate, &one_more);
+    let mut trunk = None;
     if file.kind == Kind::Biped {
         free_the_belt(model.height, bones, &points, &names, &mut heat);
         // Where hair or cloth on bones of their own hangs.
         let chains = file.regions.iter().filter(|r| !r.chains.is_empty()).map(|r| format!("{}_", r.name));
         let hung: Vec<Vec3> =
             chains.flat_map(|n| bones.iter().filter(move |b| b.name.starts_with(&n)).map(|b| b.at)).collect();
-        keep_the_trunk(volume, bones, &points, &names, (&skin, &islands, &rims), &hung, &mut heat);
+        trunk = keep_the_trunk(volume, bones, &points, &names, (&skin, &islands, &rims), &hung, &mut heat);
     }
     if let Some(regions) = regions {
         stay_inside(regions, bones, &points, &names, &mut heat);
@@ -100,8 +101,12 @@ pub fn bind(
     };
     let plain = finish(&by_bone, &vec![false; points.len()]);
     let cut = regions.map(|r| welds(r, model, &points, &plain)).unwrap_or_default();
-    let dress = Dress { file, model, bones, regions, layers, points: &points, first: &skin.first, cut: &cut };
-    let weights = dress.choose(by_bone, plain, &finish, &split);
+    let trunk = trunk.as_ref();
+    let dress = Dress { file, model, bones, regions, layers, points: &points, first: &skin.first, cut: &cut, trunk };
+    let mut weights = dress.choose(by_bone, plain, &finish, &split);
+    if let Some(trunk) = trunk {
+        trunk.level(&points, &mut weights);
+    }
     let weights = dress.finish(weights, &split);
     let weights = split(&weights);
     progress(1.0);
@@ -435,9 +440,9 @@ fn free_the_belt(height: f32, bones: &[Bone], points: &[Vec3], names: &[u16], he
 /// From how many radii of the arm away from it, and over how many, the trunk stops being moved by it.
 const OFF_THE_ARM: (f32, f32) = (1.3, 1.0);
 
-/// From which half depth of the trunk, for every unit from the hips up to the shoulders, the below
-/// is done, and over how much more in full. People with usual bodies have less than a third.
-const STOUT: (f32, f32) = (0.34, 0.06);
+/// From which half width of the trunk, for every unit from the hips up to the shoulders, the below
+/// is done, and over how much more in full. People with usual bodies have less than a half.
+const STOUT: (f32, f32) = (0.58, 0.04);
 
 /// Heat spreads through a short wide trunk from every end at once, so the hips and the arms reach
 /// the chest. The trunk goes with the spine: what is off an arm where it leaves the trunk is neither
@@ -451,17 +456,17 @@ fn keep_the_trunk(
     (skin, islands, rims): (&Skin, &[usize], &[bool]),
     hung: &[Vec3],
     heat: &mut [Vec<f32>],
-) {
+) -> Option<Trunk> {
     let of = |name: &str| names.iter().position(|b| bones[*b as usize].name == name);
     let at = |name: &str| bones.iter().find(|b| b.name == name).map(|b| b.at);
     let (Some(pelvis), Some(first), Some(second), Some(third)) =
         (of("pelvis"), of("spine_01"), of("spine_02"), of("spine_03"))
     else {
-        return;
+        return None;
     };
     let chain = [pelvis, first, second, third];
     let at_bone = |k: usize| bones[names[k] as usize].at.y;
-    let (Some(neck), Some(head), Some(hips)) = (at("neck_01"), at("head"), at("pelvis")) else { return };
+    let (neck, head, hips) = (at("neck_01")?, at("head")?, at("pelvis")?);
     let step = |t: f32| {
         let t = t.clamp(0.0, 1.0);
         t * t * (3.0 - 2.0 * t)
@@ -472,7 +477,7 @@ fn keep_the_trunk(
         let (Some(root), Some(elbow), Some(wrist), Some(collar)) =
             (named("upperarm"), named("lowerarm"), named("hand"), named("clavicle"))
         else {
-            return;
+            return None;
         };
         let way = (elbow - root).normalize_or_zero();
         let long = root.distance(elbow);
@@ -483,11 +488,11 @@ fn keep_the_trunk(
         let limbs = ["upperarm", "lowerarm", "hand", "clavicle"].map(|b| of(&format!("{b}_{side}")));
         arms.push((root, elbow, wrist, collar, hole, radius, limbs));
     }
-    // Only for a trunk that is about as deep as it is long. In a slimmer one each bone of the spine
+    // Only for a trunk that is wider than it is long. In a slimmer one each bone of the spine
     // is nearest to its own stretch of the skin, and heat is right as it is.
     let gate = step((stoutness(volume, bones) - STOUT.0) / STOUT.1);
-    if gate <= 0.0 {
-        return;
+    if gate <= 0.01 {
+        return None;
     }
     let pieces = skin.pieces();
     let trunk = trunk_pieces(volume, points, &pieces, (hips, neck, head), &arms);
@@ -503,6 +508,16 @@ fn keep_the_trunk(
             armed.insert(pieces[skin.first[i]]);
         }
     }
+    // What is mostly moved by the head is of the head, a jaw or a hat or hair, wherever it hangs.
+    let mut of_head = std::collections::HashMap::<usize, (f32, f32)>::new();
+    for (i, p) in points.iter().enumerate() {
+        let of = |name: &str| of(name).map_or(0.0, |b| heat[b][i]);
+        let sum = of_head.entry(islands[i]).or_default();
+        sum.0 += of("head") + of("neck_01") - 0.5 * heat.iter().map(|h| h[i]).sum::<f32>();
+        // A whole body reaches lower than anything of a head, however large the head.
+        sum.1 = if p.y < hips.y { f32::MIN } else { sum.1 };
+    }
+    let of_head = |i: usize| of_head.get(&islands[i]).is_some_and(|s| s.0 > 0.0 && s.1 > f32::MIN);
     // The height of one bone of the spine, and the middles of the pelvis and the three.
     let span = ((neck.y - hips.y) / 4.0).max(1e-6);
     let joints = [hips.y, at_bone(first), at_bone(second), at_bone(third), neck.y];
@@ -512,9 +527,37 @@ fn keep_the_trunk(
     if let Some(socket) = at("thigh_l") {
         middles[0] = middles[0].min(socket.y);
     }
+    // The pieces that go round the spine themselves, not by a sleeve that is sewn to them.
+    let spine = |y: f32| hips.lerp(neck, ((y - hips.y) / (neck.y - hips.y).max(1e-6)).clamp(0.0, 1.0));
+    let goes_round = trunk_round(points, islands, spine, (hips, neck, head));
+    let round_islands: std::collections::HashSet<usize> = goes_round.iter().map(|i| islands[*i]).collect();
+    // How far along the cloth each point of a shirt is from the edge of an armhole of it, where it has one.
+    let from_armhole: Vec<Vec<f32>> = arms
+        .iter()
+        .map(|(root, elbow, _, _, _, radius, _)| {
+            let way = (*elbow - *root).normalize_or_zero();
+            let edge = (0..points.len()).filter(|i| {
+                let p = points[*i];
+                let piece = pieces[skin.first[*i]];
+                rims[*i]
+                    && trunk.get(&piece) == Some(&true)
+                    && round_islands.contains(&islands[*i])
+                    && !armed.contains(&piece)
+                    // Out past the shoulder, which the edges at the neck and the hem are not.
+                    && (p - *root).with_y(0.0).dot(way) > 0.0
+                    && line_distance(p, (*root, *elbow)) < *radius * 2.5
+            });
+            along(skin, points, islands, edge.map(|i| skin.first[i]), *radius * 2.0)
+        })
+        .collect();
+    let open: Vec<Vec<usize>> = from_armhole
+        .iter()
+        .map(|far| (0..points.len()).filter(|i| far[skin.first[*i]] == 0.0).map(|i| islands[i]).collect())
+        .collect();
+    let mut by = vec![0.0; points.len()];
     for (i, p) in points.iter().enumerate() {
         let piece = pieces[skin.first[i]];
-        if !trunk.contains(&piece) {
+        if !trunk.contains_key(&piece) || of_head(i) {
             continue;
         }
         let mut taken = 0.0;
@@ -524,7 +567,7 @@ fn keep_the_trunk(
             heat[bone][i] -= moved;
             moved
         };
-        for (root, elbow, wrist, collar, hole, radius, limbs) in &arms {
+        for (k, (root, elbow, wrist, collar, hole, radius, limbs)) in arms.iter().enumerate() {
             let [upper, lower, hand, clavicle] = *limbs;
             // A bone beyond the elbow does not move the trunk. In a whole body it does where the arm is.
             let along = (*p - *root).dot(*elbow - *root) / root.distance_squared(*elbow).max(1e-12);
@@ -538,6 +581,11 @@ fn keep_the_trunk(
             let arm = line_distance(*p, (*hole, *elbow)).min(line_distance(*p, (*elbow, *wrist)));
             let off = |from: f32| step((from / radius - OFF_THE_ARM.0) / OFF_THE_ARM.1) * within;
             taken += take(heat, upper, off(arm));
+            // A shirt with a sleeve put in goes with the arm at the edge of the armhole only, and the
+            // sleeve covers what is near it.
+            if open[k].contains(&islands[i]) {
+                taken += take(heat, upper, step(from_armhole[k][skin.first[i]] / radius));
+            }
             // The collar bone runs through the trunk, so it is measured from its own line.
             taken += take(heat, clavicle, off(arm.min(line_distance(*p, (*collar, *root)))));
         }
@@ -561,6 +609,9 @@ fn keep_the_trunk(
         // All of it only well round on the other side.
         let facing = hung.iter().map(|c| beside(*p).dot(beside(*c))).fold(-1.0, f32::max);
         let by_height = gate * (1.0 - step(facing / 0.6 + 1.0) * level);
+        if trunk[&piece] {
+            by[i] = by_height;
+        }
         for (j, bone) in chain.iter().enumerate() {
             let share = if j == k {
                 1.0 - t
@@ -576,10 +627,16 @@ fn keep_the_trunk(
     }
     let limbs: Vec<usize> = arms.iter().flat_map(|a| a.6[..3].iter().flatten().copied()).collect();
     let upper: Vec<[usize; 1]> = arms.iter().filter_map(|a| a.6[0].map(|u| [u])).collect();
-    let [left, right] = upper[..] else { return };
-    let spine = |y: f32| hips.lerp(neck, ((y - hips.y) / (neck.y - hips.y).max(1e-6)).clamp(0.0, 1.0));
-    let sleeves =
-        sleeves(points, (islands, rims), &trunk_round(points, islands, spine, (hips, neck, head)), spine, &arms);
+    let found = Trunk {
+        stout: gate >= 0.5,
+        round: (0..points.len()).map(|i| trunk.get(&pieces[skin.first[i]]) == Some(&true)).collect(),
+        by_height: by,
+        middles,
+        chain: chain.map(|k| names[k]),
+        collar: neck.y + span * 0.5,
+    };
+    let [left, right] = upper[..] else { return Some(found) };
+    let sleeves = sleeves(points, (islands, rims), &goes_round, spine, &arms);
     for sleeve in sleeves {
         let upper = if sleeve.arm == 0 { left[0] } else { right[0] };
         let short = arms[sleeve.arm].5;
@@ -596,8 +653,91 @@ fn keep_the_trunk(
                 let now = bone[skin.first[under]] / theirs * (1.0 - arm) + away / own * arm;
                 bone[i] += gate * (now - bone[i]);
             }
+            // A sleeve has nothing of the head, the neck or the pelvis, whatever the shirt has of
+            // them where it goes in.
+            let arm = step(out / short);
+            // Where it goes in, that share is the spine's, so that the two still agree there.
+            // Farther out it is left out, so that the arm has the more.
+            for (from, to) in [("head", third), ("neck_01", third), ("pelvis", first)] {
+                if let Some(from) = of(from) {
+                    let moved = gate * heat[from][i];
+                    heat[from][i] -= moved;
+                    heat[to][i] += moved * (1.0 - arm);
+                }
+            }
         }
     }
+    Some(found)
+}
+
+/// What is known of a stout trunk, for what has to follow it after the shirt and the trousers have
+/// their weights.
+pub struct Trunk {
+    /// Whether the body is stout enough for what is done in full or not at all.
+    pub stout: bool,
+    /// Whether each point is of a piece that goes round the spine.
+    pub round: Vec<bool>,
+    /// How far each point shares the pelvis and the spine by its height.
+    by_height: Vec<f32>,
+    middles: [f32; 4],
+    chain: [u16; 4],
+    /// The height up to which nothing of the trunk has the head.
+    pub collar: f32,
+}
+
+impl Trunk {
+    /// Gives what overlaps at one height, such as the hem of a shirt, a belt and the top of the
+    /// trousers, the same share of the pelvis and of each bone of the spine.
+    fn level(&self, points: &[Vec3], weights: &mut [Weights]) {
+        for ((weights, p), by) in weights.iter_mut().zip(points).zip(&self.by_height) {
+            let of = |bone: u16| weights.iter().filter(|w| w.0 == bone).map(|w| w.1).sum::<f32>();
+            let all: f32 = self.chain.iter().map(|b| of(*b)).sum();
+            if *by <= 0.0 || all <= 0.0 {
+                continue;
+            }
+            let k = self.middles.iter().rposition(|m| p.y >= *m).unwrap_or(0).min(2);
+            let t = ((p.y - self.middles[k]) / (self.middles[k + 1] - self.middles[k]).max(1e-6)).clamp(0.0, 1.0);
+            let shares: [(u16, f32); 4] = std::array::from_fn(|j| {
+                let share = if j == k {
+                    1.0 - t
+                } else if j == k + 1 {
+                    t
+                } else {
+                    0.0
+                };
+                let now = of(self.chain[j]);
+                (self.chain[j], now + by * (all * share - now))
+            });
+            let others = weights.iter().copied().filter(|w| !self.chain.contains(&w.0));
+            *weights = strongest(others.chain(shares));
+        }
+    }
+}
+
+/// How far each point is along the surface of its own piece from the nearest of these, up to `far`.
+fn along(skin: &Skin, points: &[Vec3], islands: &[usize], from: impl Iterator<Item = usize>, far: f32) -> Vec<f32> {
+    let beside = skin.beside();
+    let mut out = vec![f32::MAX; points.len()];
+    // In millionths of the reach, to be ordered.
+    let order = |d: f32| std::cmp::Reverse((d / far * 1e6) as u32);
+    let mut next = std::collections::BinaryHeap::new();
+    for i in from {
+        out[i] = 0.0;
+        next.push((order(0.0), i));
+    }
+    while let Some((at, i)) = next.pop() {
+        if at != order(out[i]) {
+            continue;
+        }
+        for n in beside.of(i).iter().map(|n| *n as usize) {
+            let d = out[i] + points[i].distance(points[n]);
+            if islands[n] == islands[i] && d < out[n] && d < far {
+                out[n] = d;
+                next.push((order(d), n));
+            }
+        }
+    }
+    out
 }
 
 /// A sleeve: the arm it is of, and for each of its points the point of the shirt nearest to it and
@@ -727,7 +867,7 @@ fn trunk_pieces(
     pieces: &[usize],
     (hips, neck, head): (Vec3, Vec3, Vec3),
     arms: &[Arm],
-) -> std::collections::HashSet<usize> {
+) -> std::collections::HashMap<usize, bool> {
     let mut of = std::collections::BTreeMap::<usize, Vec<Vec3>>::new();
     points.iter().zip(pieces).for_each(|(p, piece)| of.entry(*piece).or_default().push(*p));
     let height = head.y - hips.y;
@@ -764,35 +904,39 @@ fn trunk_pieces(
     };
     let on = |all: &[Vec3]| all.iter().filter(|p| reaches(**p)).count() * 5 >= all.len() * 4;
     of.into_iter()
-        .filter(|(_, all)| round(all) || small(all) && !armed(all) && on(all))
-        .map(|(piece, _)| piece)
+        .filter_map(|(piece, all)| {
+            let goes = round(&all);
+            (goes || small(&all) && !armed(&all) && on(&all)).then_some((piece, goes))
+        })
         .collect()
 }
 
-fn forward(bones: &[Bone]) -> Option<Vec3> {
-    let at = |name: &str| bones.iter().find(|b| b.name == name).map(|b| b.at);
-    let (hips, left, right) = (at("pelvis")?, at("upperarm_l")?, at("upperarm_r")?);
-    Some((left - right).cross((left + right) / 2.0 - hips).normalize_or(Vec3::Z))
-}
-
-/// Half the depth of the trunk for every unit of the way from the hips up to the shoulders.
+/// Half the width of the trunk for every unit of the way from the hips up to the shoulders: the
+/// middle one of what three heights of its lower half show. It is measured from the spine to the
+/// first air on either side, so hair, a cape or gear that hangs off the trunk does not count, and a
+/// trunk that is only ribs round a spine has hardly any.
 fn stoutness(volume: &Volume, bones: &[Bone]) -> f32 {
     let at = |name: &str| bones.iter().find(|b| b.name == name).map(|b| b.at);
     let (Some(hips), Some(left), Some(right)) = (at("pelvis"), at("upperarm_l"), at("upperarm_r")) else {
         return 0.0;
     };
     let shoulders = (left + right) / 2.0;
-    let middle = hips.lerp(shoulders, 0.6);
-    let Some(forward) = forward(bones) else { return 0.0 };
-    // The furthest thing there is, so that a shirt with nothing under it counts as well.
-    let long = hips.distance(shoulders).max(1e-6);
-    let reach = |way: Vec3| {
-        let steps = (long / (volume.cell * 0.5)).ceil() as usize;
-        let far = (1..=steps).rev().find(|s| volume.is_solid(middle + way * (*s as f32 * volume.cell * 0.5)));
-        far.map_or(0.0, |s| s as f32 * volume.cell * 0.5)
-    };
-    // Both sides together, so that it does not matter where between them the joints were marked.
-    (reach(forward) + reach(-forward)) / 2.0 / long
+    let across = (left - right).with_y(0.0).normalize_or(Vec3::X);
+    let step = volume.cell * 0.5;
+    let mut half = [0.25, 0.35, 0.45].map(|up| {
+        let middle = hips.lerp(shoulders, up);
+        let reach = |way: Vec3| {
+            let mut steps = 0;
+            while steps < 2000 && volume.is_solid(middle + way * ((steps + 1) as f32 * step)) {
+                steps += 1;
+            }
+            steps as f32 * step
+        };
+        // Both sides together, so that it does not matter where between them the joints were marked.
+        (reach(across) + reach(-across)) / 2.0
+    });
+    half.sort_by(f32::total_cmp);
+    half[1] / hips.distance(shoulders).max(1e-6)
 }
 
 /// How thick a limb is around a joint: the middle one of the ways out of it, across the limb.
@@ -1017,6 +1161,7 @@ pub fn bone_of(file: &RigFile, bones: &[Bone], joint: &str) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::Surface;
 
     #[test]
     fn the_fifth_bone_does_not_tear_the_skin() {
@@ -1027,6 +1172,62 @@ mod tests {
         for bone in 0..5 {
             assert!((of(&before, bone) - of(&after, bone)).abs() < 0.02, "{before:?} {after:?}");
         }
+    }
+
+    /// A closed box, as a part of a model.
+    fn solid_box(at: Vec3, half: Vec3) -> Surface {
+        let corner = |k: u32| {
+            let way = |bit: u32| if k & bit == 0 { -1.0 } else { 1.0 };
+            at + half * Vec3::new(way(1), way(2), way(4))
+        };
+        let faces = [[0, 4, 6, 2], [1, 3, 7, 5], [0, 1, 5, 4], [2, 6, 7, 3], [0, 2, 3, 1], [4, 5, 7, 6]];
+        Surface {
+            node: 0,
+            primitive: 0,
+            name: String::new(),
+            points: (0..8).map(corner).collect(),
+            normals: Vec::new(),
+            tangents: Vec::new(),
+            uv: Vec::new(),
+            triangles: faces.iter().flat_map(|[a, b, c, d]| [[*a, *b, *c], [*a, *c, *d]]).collect(),
+            color: [0.5; 3],
+            texture: None,
+            place: glam::Mat4::IDENTITY,
+            was_skinned: false,
+        }
+    }
+
+    /// How stout a trunk of these parts is, with the hips at nothing and the shoulders at one.
+    fn stout(parts: &[Surface]) -> f32 {
+        let bone = |name: &str, at: Vec3| Bone { name: name.into(), parent: None, at, lines: Vec::new() };
+        let bones = [
+            bone("pelvis", Vec3::ZERO),
+            bone("upperarm_l", Vec3::new(0.3, 1.0, 0.0)),
+            bone("upperarm_r", Vec3::new(-0.3, 1.0, 0.0)),
+        ];
+        stoutness(&Volume::of(&parts.iter().collect::<Vec<_>>()), &bones)
+    }
+
+    #[test]
+    fn only_the_width_of_the_trunk_itself_makes_it_stout() {
+        let trunk = |half: f32| solid_box(Vec3::new(0.0, 0.5, 0.0), Vec3::new(half, 0.6, 0.25));
+        assert!(stout(&[trunk(0.66)]) >= STOUT.0 + STOUT.1);
+        // Hair or a cape down the back, and gear in front, make it deep and no wider.
+        let cape = solid_box(Vec3::new(0.0, 0.5, -0.55), Vec3::new(0.8, 0.6, 0.3));
+        let gear = solid_box(Vec3::new(0.0, 0.3, 0.4), Vec3::new(0.2, 0.2, 0.16));
+        let slim = stout(&[trunk(0.4), cape, gear]);
+        assert!(slim <= STOUT.0, "{slim}");
+        // A skeleton is ribs round a spine, with air between.
+        let mut ribs = vec![solid_box(Vec3::new(0.0, 0.5, 0.0), Vec3::new(0.06, 0.6, 0.06))];
+        for k in 0..7 {
+            let y = 0.2 + k as f32 * 0.12;
+            for side in [-1.0, 1.0] {
+                ribs.push(solid_box(Vec3::new(side * 0.66, y, 0.0), Vec3::new(0.04, 0.03, 0.3)));
+                ribs.push(solid_box(Vec3::new(0.0, y, side * 0.3), Vec3::new(0.66, 0.03, 0.04)));
+            }
+        }
+        let bare = stout(&ribs);
+        assert!(bare <= STOUT.0, "{bare}");
     }
 
     #[test]

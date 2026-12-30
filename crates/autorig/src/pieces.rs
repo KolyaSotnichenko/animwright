@@ -31,10 +31,19 @@ const OVER: f32 = 0.03;
 const LARGE: f32 = 0.25;
 /// And a cluster farther than this from everything else stays as it is.
 const FREE: f32 = 0.07;
+/// What lies this near to the trunk all over, in parts of the height, lies along it.
+const ALONG: f32 = 0.015;
+/// And nothing this far across is a band on it, but a cape.
+const BAND: f32 = 0.45;
+/// A net or a tassel has at least this many strands.
+const STRANDS: usize = 3;
 /// Weights that differ from those under the cluster by no more than this share move nearly alike.
 const NEARLY: f32 = 0.25;
 
 type Box3 = (Vec3, Vec3);
+
+/// Pieces that move as one thing, each with places on its surface.
+type Group = Vec<(usize, Vec<Vec3>)>;
 
 fn bounds(points: &[Vec3], of: &[usize]) -> Box3 {
     let all = of.iter().map(|p| points[*p]);
@@ -142,6 +151,14 @@ fn lines(dress: &Dress) -> Vec<(Vec3, Vec3)> {
     dress.bones.iter().flat_map(|b| b.lines.iter().copied()).collect()
 }
 
+fn find(cluster: &mut [usize], mut i: usize) -> usize {
+    while cluster[i] != i {
+        cluster[i] = cluster[cluster[i]];
+        i = cluster[i];
+    }
+    i
+}
+
 /// Which of these pieces, each given by its points, are small and mostly tucked under larger ones.
 pub fn tucked(dress: &Dress, pieces: &[Vec<usize>]) -> Vec<bool> {
     let height = dress.model.height;
@@ -193,17 +210,130 @@ pub fn pin(dress: &Dress, weights: &mut [Weights]) -> Vec<Vec<usize>> {
     // What can lie over something, or under something.
     let large: Vec<Vec<[Vec3; 3]>> =
         (0..islands.len()).filter(|i| across(*i) >= height * SMALL).map(|i| triangles[i].clone()).collect();
+    let open = |i: usize| {
+        let mut edges = std::collections::HashMap::<[[u32; 3]; 2], usize>::new();
+        for [a, b, c] in &triangles[i] {
+            for (a, b) in [(a, b), (b, c), (c, a)] {
+                let (a, b) = (a.to_array().map(f32::to_bits), b.to_array().map(f32::to_bits));
+                if a != b {
+                    *edges.entry([a.min(b), a.max(b)]).or_default() += 1;
+                }
+            }
+        }
+        edges.values().any(|n| *n == 1)
+    };
+    let plain = |i: usize| {
+        let of_a_hand: f32 = islands[i].iter().flat_map(|p| weights[*p]).filter(|w| hand(w.0)).map(|w| w.1).sum();
+        of_a_hand < islands[i].len() as f32 * 0.3 && !islands[i].iter().any(|p| marked(*p))
+    };
+    let stout = dress.trunk.filter(|t| t.stout);
+    let goes_round = |i: usize| stout.is_some_and(|t| islands[i].iter().any(|p| t.round[*p]));
+    // Straps and the tips of a collar lie along a stout trunk. They go with it at every point of theirs.
+    let mut band = vec![false; islands.len()];
+    let trunk_surface = stout.map(|_| layers.surface(height * FREE, &goes_round));
+    if let (Some(trunk), Some(under)) = (stout, &trunk_surface) {
+        for i in 0..islands.len() {
+            let long = across(i) >= height * SMALL;
+            let high = boxes[i].1.y > trunk.collar;
+            if goes_round(i) || !plain(i) || across(i) >= height * BAND || !(long || high) {
+                continue;
+            }
+            // Given up at the first fifth that does not lie there, since looking far for nothing is slow.
+            let places = Skin::new(triangles[i].clone()).places;
+            let mut off = 0;
+            band[i] = !places.is_empty()
+                && places.iter().all(|p| {
+                    off += usize::from(!under.spot(p.0).is_some_and(|s| s.1 <= height * ALONG));
+                    off * 5 <= places.len()
+                });
+        }
+    }
+    // A net and what it hangs by are one hard thing, whatever the sizes of its parts and the bones
+    // that run past it, when most of it lies on nothing.
+    let mut hanging: Vec<Vec<usize>> = Vec::new();
+    if stout.is_some() {
+        let head = |i: usize| {
+            let of = |p: &usize| {
+                let of_head = |w: &&(u16, f32)| {
+                    let name = dress.bones[usize::from(w.0)].name.as_str();
+                    name == "head" || name.starts_with("neck")
+                };
+                weights[*p].iter().filter(of_head).map(|w| w.1).sum::<f32>()
+            };
+            islands[i].iter().map(of).sum::<f32>() > islands[i].len() as f32 * 0.5
+        };
+        let parts: Vec<(usize, Skin)> = (1..islands.len())
+            .filter(|i| across(*i) < height * LARGE && !goes_round(*i) && !band[*i] && plain(*i) && !head(*i))
+            .map(|i| (i, Skin::new(triangles[i].clone())))
+            .collect();
+        let near = height * TOUCH;
+        let strand = |k: usize| parts[k].1.area < across(parts[k].0).powi(2) * STRAND;
+        let strands = (0..parts.len()).filter(|k| strand(*k)).count();
+        let mut group: Vec<usize> = (0..parts.len()).collect();
+        // Without strands there is nothing of the kind, and much need not be looked through.
+        for a in 0..parts.len() * usize::from(strands >= STRANDS) {
+            for b in a + 1..parts.len() {
+                let ((low, high), (other_low, other_high)) = (boxes[parts[a].0], boxes[parts[b].0]);
+                let margin = Vec3::splat(near);
+                if (high + margin).cmpge(other_low).all()
+                    && (low - margin).cmple(other_high).all()
+                    && (parts[a].1.on(&parts[b].1, near) > 0.0 || parts[b].1.on(&parts[a].1, near) > 0.0)
+                {
+                    let (a, b) = (find(&mut group, a), find(&mut group, b));
+                    group[a] = b;
+                }
+            }
+        }
+        let mut groups = std::collections::BTreeMap::<usize, Vec<usize>>::new();
+        for i in 0..parts.len() {
+            groups.entry(find(&mut group, i)).or_default().push(i);
+        }
+        for members in groups.values() {
+            let strands = members.iter().filter(|k| strand(**k)).count();
+            let all: Vec<usize> = members.iter().flat_map(|k| islands[parts[*k].0].iter().copied()).collect();
+            let (low, high) = bounds(points, &all);
+            if strands < STRANDS || low.distance(high) > height * LARGE {
+                continue;
+            }
+            let mut within = vec![false; islands.len()];
+            members.iter().for_each(|k| within[parts[*k].0] = true);
+            let others = layers.surface(height * FREE, &|i| !within[i]);
+            let places: Vec<Vec3> = members.iter().flat_map(|k| parts[*k].1.places.iter().map(|p| p.0)).collect();
+            let lies = |p: &&Vec3| others.spot(**p).is_some_and(|s| s.1 <= near);
+            if places.iter().filter(lies).count() * 2 < places.len() {
+                hanging.push(members.iter().map(|k| parts[*k].0).collect());
+            }
+        }
+    }
+    let mut hung = vec![false; islands.len()];
+    hanging.iter().flatten().for_each(|i| hung[*i] = true);
     // What is loose and small, and no part of the body that a bone runs through. What is tucked under
     // a garment is no thing that lies on it.
-    let loose: Vec<usize> = (1..islands.len())
-        .filter(|i| {
-            let of_a_hand: f32 = islands[*i].iter().flat_map(|p| weights[*p]).filter(|w| hand(w.0)).map(|w| w.1).sum();
-            across(*i) < height * SMALL
-                && of_a_hand < islands[*i].len() as f32 * 0.3
-                && !islands[*i].iter().any(|p| marked(*p))
-                && !through(boxes[*i])
-        })
+    let mut loose: Vec<usize> = (1..islands.len())
+        .filter(|i| across(*i) < height * SMALL && plain(*i) && !band[*i] && !hung[*i] && !through(boxes[*i]))
         .collect();
+    // On a stout body, a closed thing a little larger that carries small ones, as the case of a
+    // radio its screen and grill, is one thing with them.
+    if stout.is_some() {
+        let carriers: Vec<usize> = (1..islands.len())
+            .filter(|i| {
+                let size = across(*i);
+                size >= height * SMALL && size < height * LARGE * 0.8
+            })
+            .filter(|i| plain(*i) && !band[*i] && !hung[*i] && !goes_round(*i) && !through(boxes[*i]) && !open(*i))
+            .filter(|i| {
+                let own = Skin::new(triangles[*i].clone());
+                let margin = Vec3::splat(height * TOUCH);
+                loose.iter().any(|k| {
+                    let ((low, high), (other_low, other_high)) = (boxes[*i], boxes[*k]);
+                    (high + margin).cmpge(other_low).all()
+                        && (low - margin).cmple(other_high).all()
+                        && Skin::new(triangles[*k].clone()).on(&own, height * TOUCH) >= LYING
+                })
+            })
+            .collect();
+        loose.extend(carriers);
+    }
     let small: Vec<(usize, Skin)> = loose
         .into_par_iter()
         .map(|i| (i, Skin::new(triangles[i].clone())))
@@ -230,13 +360,6 @@ pub fn pin(dress: &Dress, weights: &mut [Weights]) -> Vec<Vec<usize>> {
     // What hangs together first, and then from the closest contact on.
     pairs.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.total_cmp(&a.1)));
     let mut cluster: Vec<usize> = (0..small.len()).collect();
-    fn find(cluster: &mut [usize], mut i: usize) -> usize {
-        while cluster[i] != i {
-            cluster[i] = cluster[cluster[i]];
-            i = cluster[i];
-        }
-        i
-    }
     // How far each cluster reaches, and how far across its largest piece is.
     let mut reach: Vec<(Box3, f32)> = small.iter().map(|(i, _)| (boxes[*i], across(*i))).collect();
     for (hangs, _, a, b) in pairs {
@@ -257,7 +380,7 @@ pub fn pin(dress: &Dress, weights: &mut [Weights]) -> Vec<Vec<usize>> {
     for i in 0..small.len() {
         clusters.entry(find(&mut cluster, i)).or_default().push(i);
     }
-    let mut own = vec![false; islands.len()];
+    let mut own = hung.clone();
     small.iter().for_each(|(i, _)| own[*i] = true);
     // What the clusters sit on, as a whole and piece by piece, each sorted once. No place beyond
     // reach counts.
@@ -266,15 +389,26 @@ pub fn pin(dress: &Dress, weights: &mut [Weights]) -> Vec<Vec<usize>> {
     let mut apart = std::collections::HashMap::new();
     let mut place = vec![None; points.len()];
     let mut moved = Vec::new();
-    for members in clusters.values() {
-        let all: Vec<usize> = members.iter().flat_map(|k| islands[small[*k].0].iter().copied()).collect();
+    let mut together: Vec<(Group, bool)> = clusters
+        .values()
+        .map(|members| {
+            let of = |k: &usize| (small[*k].0, small[*k].1.places.iter().map(|p| p.0).collect());
+            (members.iter().map(of).collect(), false)
+        })
+        .collect();
+    together.extend(hanging.iter().map(|members| {
+        let of = |i: &usize| (*i, Skin::new(triangles[*i].clone()).places.iter().map(|p| p.0).collect());
+        (members.iter().map(of).collect(), true)
+    }));
+    for (members, hangs) in &together {
+        let all: Vec<usize> = members.iter().flat_map(|m| islands[m.0].iter().copied()).collect();
         let (low, high) = bounds(points, &all);
         if low.distance(high) > height * LARGE {
             continue;
         }
         // What it sits on is the piece that is nearest to most of the places where it is attached,
         // and the place is the one right behind the middle of those.
-        let samples: Vec<Vec3> = members.iter().flat_map(|k| small[*k].1.places.iter().map(|p| p.0)).collect();
+        let samples: Vec<Vec3> = members.iter().flat_map(|m| m.1.iter().copied()).collect();
         let step = samples.len().div_ceil(200).max(1);
         let spots: Vec<(Vec3, usize, f32)> = samples
             .par_iter()
@@ -312,17 +446,42 @@ pub fn pin(dress: &Dress, weights: &mut [Weights]) -> Vec<Vec<usize>> {
             from.iter().map(|o| (o.1 - has(o.0)).max(0.0)).sum::<f32>()
         };
         let first = weights[all[0]];
-        // What is stacked has to be one hard thing, or one part of it comes through another.
-        let slack = if members.len() > 1 { 0.01 } else { NEARLY };
-        if all.iter().all(|p| differs(&weights[*p], &one) <= NEARLY && differs(&weights[*p], &first) <= slack) {
+        // What is stacked has to be one hard thing, or one part of it comes through another. On a
+        // stout trunk a small thing takes what is under it closely, such as a buckle the belt's.
+        let on_trunk = goes_round(under);
+        let nearly = if on_trunk { NEARLY / 5.0 } else { NEARLY };
+        let slack = if members.len() > 1 { 0.01 } else { nearly };
+        if !hangs && all.iter().all(|p| differs(&weights[*p], &one) <= nearly && differs(&weights[*p], &first) <= slack)
+        {
             continue;
         }
         all.iter().for_each(|p| place[*p] = Some(one));
-        moved.push(all);
+        // What hangs keeps its shape whatever that does elsewhere. Bent, it looks far worse.
+        if !hangs {
+            moved.push(all);
+        }
     }
     for (weights, first) in weights.iter_mut().zip(dress.first) {
         if let Some(one) = place[*first] {
             *weights = one;
+        }
+    }
+    if let Some(under) = &trunk_surface {
+        let held = weights.to_vec();
+        for i in (0..islands.len()).filter(|i| band[*i]) {
+            for p in islands[i] {
+                let Some((spot, _)) = under.spot(points[*p]) else { continue };
+                let mut sums = vec![0.0; dress.bones.len()];
+                for (corner, share) in spot {
+                    held[dress.first[corner]].iter().for_each(|(b, w)| sums[usize::from(*b)] += w * share);
+                }
+                place[*p] = Some(strongest(sums.into_iter().enumerate().map(|(b, w)| (b as u16, w))));
+            }
+        }
+        for (weights, first) in weights.iter_mut().zip(dress.first) {
+            if let Some(one) = place[*first] {
+                *weights = one;
+            }
         }
     }
     moved

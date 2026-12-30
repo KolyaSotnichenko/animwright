@@ -64,6 +64,8 @@ pub struct Dress<'a> {
     /// The first point in the same place as each.
     pub first: &'a [usize],
     pub cut: &'a Cut,
+    /// Of a stout trunk, where it is one.
+    pub trunk: Option<&'a bind::Trunk>,
 }
 
 /// What goes wrong in the poses with one thing: in which pose, what, how much, and how deep at worst.

@@ -74,9 +74,6 @@ const NAIL: f32 = 0.12;
 const ROUND: i32 = 3;
 /// How far the borders between the bones of a finger are evened out, in shares of its length.
 const BLUR: f32 = 0.05;
-/// How wide the way from one finger to the next is where they touch, in parts of the distance between
-/// their bones.
-const GROOVE: f32 = 0.15;
 
 /// A finger: its knuckle, its two bends and its tip.
 #[derive(Debug, Clone, PartialEq)]
@@ -150,8 +147,6 @@ pub struct Hands {
     pub whole: Vec<Whole>,
     /// Whether what was taken for fingers lies inside a block, on each side.
     pub block: [bool; 2],
-    /// Whether the fingers of a side were told apart by their round ends alone, as those that touch are.
-    grooved: [bool; 2],
     /// What was seen of each hand, and why it was taken or not.
     pub why: [Vec<String>; 2],
 }
@@ -188,28 +183,26 @@ pub fn all(file: &RigFile, model: &Model, marks: &[Mark], loose: &(dyn Fn(usize)
     let found = |side: usize| {
         let suffix = ["l", "r"][side];
         let ends = of(format!("lower_arm_{suffix}")).zip(of(format!("hand_{suffix}")));
-        let Some((elbow, wrist)) = ends.filter(|_| !stiff[side]) else { return (None, Vec::new(), Vec::new(), false) };
+        let Some((elbow, wrist)) = ends.filter(|_| !stiff[side]) else { return (None, Vec::new(), Vec::new()) };
         let look = |wider: f32| {
             let hand = Hand::new(model, |name| file.rigid.contains_key(name), loose, elbow, wrist, wider);
-            let (fingers, seen, cut) = hand.as_ref().map(Hand::fingers).unwrap_or_default();
+            let (fingers, seen) = hand.as_ref().map(Hand::fingers).unwrap_or_default();
             let why = hand.as_ref().map(|h| h.explain(model.height, &seen, &fingers)).unwrap_or_default();
-            (hand, fingers, why, cut)
+            (hand, fingers, why)
         };
-        let (hand, fingers, why, cut) = look(1.0);
+        let (hand, fingers, why) = look(1.0);
         // A large hand on a short arm may end beyond where it was looked at, with its tips cut off.
         let cut_off = |h: &Hand| fingers.iter().any(|f| f.at[3].distance(h.wrist) > h.reach * NEAR_EDGE);
-        if hand.as_ref().is_some_and(cut_off) { look(WIDE_HAND) } else { (hand, fingers, why, cut) }
+        if hand.as_ref().is_some_and(cut_off) { look(WIDE_HAND) } else { (hand, fingers, why) }
     };
     let (left, right) = rayon::join(|| found(0), || found(1));
     let mut out = [left.1.clone(), right.1.clone()];
-    let mut grooved = [left.3, right.3];
     // Most bodies are alike on both sides, so the better seen hand helps the other one.
-    for (side, (hand, own, ..), other) in [(0, &left, &right.1), (1, &right, &left.1)] {
+    for (side, (hand, own, _), other) in [(0, &left, &right.1), (1, &right, &left.1)] {
         let mirrored: Vec<Finger> = other.iter().map(Finger::mirrored).collect();
         let fits = |hand: &Hand| mirrored.iter().flat_map(|f| &f.at[1..]).all(|p| hand.volume.is_solid(*p));
         if other.len() > own.len() && hand.as_ref().is_some_and(fits) {
             out[side] = mirrored;
-            grooved[side] = [left.3, right.3][1 - side];
         }
     }
     let by_hand = [!given[0].is_empty(), !given[1].is_empty()];
@@ -246,7 +239,7 @@ pub fn all(file: &RigFile, model: &Model, marks: &[Mark], loose: &(dyn Fn(usize)
             Whole { side: name, why }
         })
         .collect();
-    Ok(Hands { fingers: out, own, hands, given: by_hand, whole, block, grooved, why: [left.2, right.2] })
+    Ok(Hands { fingers: out, own, hands, given: by_hand, whole, block, why: [left.2, right.2] })
 }
 
 impl Hands {
@@ -275,8 +268,7 @@ pub fn bones(fingers: &[Vec<Finger>; 2], bones: &mut Vec<Bone>) {
 
 /// Shares out the skin that a hand moves among the hand and its fingers.
 pub fn share(hands: &Hands, bones: &[Bone], points: &[Vec3], weights: &mut [Vec<f32>]) {
-    for (((side, fingers), hand), grooved) in ["l", "r"].iter().zip(&hands.fingers).zip(&hands.hands).zip(hands.grooved)
-    {
+    for ((side, fingers), hand) in ["l", "r"].iter().zip(&hands.fingers).zip(&hands.hands) {
         let own = |name: &str| bones.iter().position(|b| b.name == name);
         let (Some(hand), Some(palm)) = (hand, own(&format!("hand_{side}"))) else { continue };
         if fingers.is_empty() {
@@ -284,7 +276,7 @@ pub fn share(hands: &Hands, bones: &[Bone], points: &[Vec3], weights: &mut [Vec<
         }
         let moved: Vec<usize> = (0..points.len()).filter(|i| weights[palm][*i] > 0.0).collect();
         let near: Vec<Vec3> = moved.iter().map(|i| points[*i]).collect();
-        let shares = hand.shares(fingers, &near, grooved);
+        let shares = hand.shares(fingers, &near);
         let names = fingers.iter().flat_map(|f| (1..=3).map(|k| format!("{}_{k:02}_{side}", DIGITS[f.digit])));
         for (name, share) in names.zip(&shares[1..]) {
             let Some(bone) = own(&name) else { continue };
@@ -460,7 +452,7 @@ impl Hand {
     }
 
     /// How much of each point the palm moves, and then the three bones of every finger.
-    fn shares(&self, fingers: &[Finger], points: &[Vec3], grooved: bool) -> Vec<Vec<f32>> {
+    fn shares(&self, fingers: &[Finger], points: &[Vec3]) -> Vec<Vec<f32>> {
         let long = fingers.iter().map(|f| f.at[0].distance(f.at[3])).fold(0.0, f32::max);
         let bone = |lines| Bone { name: String::new(), parent: None, at: self.wrist, lines };
         let mut palm = vec![(self.wrist - self.ahead * long * 0.5, self.wrist)];
@@ -503,49 +495,10 @@ impl Hand {
                 out[0][i] = 1.0;
             }
         }
-        if grooved {
-            self.part_along_grooves(fingers, points, &of_point, &mut out);
-        }
         out
     }
 
-    /// Where two fingers of the row touch, their skin goes over from one to the other across the
-    /// groove between them. Left to the nearer bone, each point there would take its own side.
-    fn part_along_grooves(&self, fingers: &[Finger], points: &[Vec3], of: &[Option<usize>], shares: &mut [Vec<f32>]) {
-        let spot = |f: &Finger, p: Vec3| {
-            let along = f.at.windows(2).map(|w| {
-                let way = w[1] - w[0];
-                w[0] + way * ((p - w[0]).dot(way) / way.length_squared().max(1e-12)).clamp(0.0, 1.0)
-            });
-            along.min_by(|a, b| a.distance_squared(p).total_cmp(&b.distance_squared(p))).unwrap_or(f.at[0])
-        };
-        for (i, (p, own)) in points.iter().zip(of).enumerate() {
-            let Some(a) = own.filter(|a| fingers[*a].digit != 0) else { continue };
-            let near = spot(&fingers[a], *p);
-            let next = (0..fingers.len())
-                .filter(|b| *b != a && fingers[*b].digit != 0)
-                .map(|b| (b, spot(&fingers[b], *p)))
-                .min_by(|x, y| x.1.distance_squared(*p).total_cmp(&y.1.distance_squared(*p)));
-            let Some((b, other)) = next else { continue };
-            let gap = near.distance(other);
-            let nearer = other.distance(*p) - near.distance(*p);
-            // Only where there is flesh all the way between them. Fingers with air between stay apart.
-            let joined = (1..8).all(|k| self.volume.is_solid(near.lerp(other, k as f32 / 8.0)));
-            if nearer >= gap * GROOVE || !joined {
-                continue;
-            }
-            let t = (0.5 + nearer / (gap * GROOVE * 2.0).max(1e-9)).clamp(0.0, 1.0);
-            let kept = t * t * (3.0 - 2.0 * t);
-            for k in 0..3 {
-                let (from, to) = (1 + 3 * a + k, 1 + 3 * b + k);
-                let all = shares[from][i] + shares[to][i];
-                shares[from][i] = all * kept;
-                shares[to][i] = all * (1.0 - kept);
-            }
-        }
-    }
-
-    fn fingers(&self) -> (Vec<Finger>, Vec<Seen>, bool) {
+    fn fingers(&self) -> (Vec<Finger>, Vec<Seen>) {
         let solid = self.volume.core.iter().zip(&self.volume.solid).map(|(core, solid)| *core && *solid).collect();
         let lean = Self { volume: Volume { solid, core: Vec::new(), ..self.volume }, ..*self };
         let (lean_limbs, full_limbs) = rayon::join(|| lean.find(self), || self.find(self));
@@ -563,7 +516,7 @@ impl Hand {
         // second look, which takes long.
         let plausible = self.is_plausible(&plain, &limbs.taken);
         if plausible && plain.len() == 5 {
-            return (plain, seen, false);
+            return (plain, seen);
         }
         let (lean_stubs, full_stubs) = rayon::join(|| lean.find_stubby(self), || self.find_stubby(self));
         let (stubby, width) = if lean_stubs.0.taken.len() > full_stubs.0.taken.len() { lean_stubs } else { full_stubs };
@@ -589,7 +542,7 @@ impl Hand {
             && row(&cut) > row(&fingers)
             && (row(&fingers) < 3 || fused)
         {
-            return (cut, seen, true);
+            return (cut, seen);
         }
         // What a mitten has besides its thumb reaches beyond it. Otherwise it is one block with a bump.
         let along = |f: &Finger| (f.at[3] - self.wrist).dot(self.ahead);
@@ -597,7 +550,7 @@ impl Hand {
             [thumb, mitten] if mitten.digit == MITTEN && along(mitten) < along(thumb) => Vec::new(),
             _ => fingers,
         };
-        (fingers, seen, false)
+        (fingers, seen)
     }
 
     /// Three or four fingers, and the thumb, from the round ends that stand side by side at the far
@@ -1219,36 +1172,6 @@ mod tests {
         (0.919, -2.17, 1.0, "stub"),
         (0.621, 3.58, 1.23, "stub"),
     ];
-
-    /// Where two fingers touch, their skin goes over from one to the other once, and alike all the
-    /// way along the groove, not now one and now the other from point to point.
-    #[test]
-    fn touching_fingers_part_along_their_groove() {
-        let (width, far) = (0.0313, 0.1865);
-        let (hand, seen) = measured(width, far, &ONE, None);
-        let (fingers, _) = hand.cut(&seen).expect("no fingers");
-        // The share of each finger of the row at a place on top of the hand.
-        let of = |points: &[Vec3]| -> Vec<Vec<f32>> {
-            let shares = hand.shares(&fingers, points, true);
-            let one = |i: usize| (1..5).map(|f| (0..3).map(|k| shares[1 + 3 * f + k][i]).sum()).collect();
-            (0..points.len()).map(one).collect()
-        };
-        for pair in fingers[1..].windows(2) {
-            let groove = (pair[0].at[3].z + pair[1].at[3].z) / 2.0;
-            // Along the groove, a hair to this side and to that in turn, as vertices of a mesh lie.
-            let along: Vec<Vec3> = (0..24)
-                .map(|i| {
-                    let aside = if i % 2 == 0 { 0.01 } else { -0.01 };
-                    Vec3::new(far * (0.82 + i as f32 * 0.006), width * 0.5, groove + aside * width)
-                })
-                .collect();
-            let found = of(&along);
-            for two in found.windows(2) {
-                let apart: f32 = two[0].iter().zip(&two[1]).map(|(a, b)| (a - b).abs()).sum::<f32>() / 2.0;
-                assert!(apart < 0.2, "from one point to the next {two:?}");
-            }
-        }
-    }
 
     #[test]
     fn a_finger_without_an_end_of_its_own_is_found_in_its_gap() {
