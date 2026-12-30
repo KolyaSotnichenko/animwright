@@ -104,8 +104,11 @@ scenario('sprites are baked, do not overlap, and reads answer meanwhile', knight
     await window.__TAURI__.core.invoke('overview');
     return { baking, ms: performance.now() - from, still: save().disabled };
   });
-  assert.ok(read.baking && read.still, `the read was answered while the sprites were baked (${JSON.stringify(read)})`);
+  // On a fast machine the atlas can be ready by the time the read is answered, so that the read did
+  // not wait for it shows only in how soon it came, and in the bake still going when it lasted longer.
+  assert.ok(read.baking, `the sprites were being baked when the read was asked (${JSON.stringify(read)})`);
   assert.ok(read.ms < 2000, `overview took ${Math.round(read.ms)} ms while sprites were baked`);
+  assert.ok(read.still || read.ms < 500, `the read was answered while the sprites were baked (${JSON.stringify(read)})`);
   await window.until('the large atlas', ready);
   const stale = await window.run(() => window.__offers.filter(([choices, atlas]) => window.__offers.some((o) => o[1] === atlas && o[0] !== choices)).map(([choices]) => choices));
   assert.deepEqual(stale, [], 'an atlas could be saved under choices that it was not made with');
