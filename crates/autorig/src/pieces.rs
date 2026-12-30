@@ -334,6 +334,20 @@ pub fn pin(dress: &Dress, weights: &mut [Weights]) -> Vec<Vec<usize>> {
     // Which things lie on a garment, or on what lies on one, such as a flap on a pocket and a snap on
     // the flap: how far from the garment each is in such steps. Straps, collars and pockets are half
     // sunk into what carries them, so inside counts like near.
+    // What moves with an arm and yet lies on what goes round the trunk, as a strap on top of a shoulder
+    // does: the sleeve under it takes it along, and it is not held.
+    let mut shouldered = vec![false; islands.len()];
+    if stout.is_some() {
+        let cloth = layers.surface(height * DEEPEST, &|i| garment[i] && goes_round(i));
+        for i in (0..islands.len()).filter(|i| !garment[*i] && plain(*i)) {
+            if !moves_with(i, &["upperarm", "lowerarm", "hand"]) {
+                continue;
+            }
+            let thick = thickness(&triangles[i], open(i)).max(height * ALONG);
+            let lies = islands[i].iter().filter(|p| cloth.spot(points[**p]).is_some_and(|s| s.1 <= thick)).count();
+            shouldered[i] = lies as f32 >= islands[i].len() as f32 * MOSTLY;
+        }
+    }
     // What several things sit on is a thing of its own, as the case of a radio is.
     let mut bears = vec![false; islands.len()];
     let step_of: Vec<Option<usize>> = {
@@ -346,7 +360,8 @@ pub fn pin(dress: &Dress, weights: &mut [Weights]) -> Vec<Vec<usize>> {
                 .into_par_iter()
                 .map(|i| {
                     // What an arm carries lies on nothing: it is held.
-                    if garment[i] || !plain(i) || moves_with(i, &["upperarm", "lowerarm", "hand"]) {
+                    let held = !shouldered[i] && moves_with(i, &["upperarm", "lowerarm", "hand"]);
+                    if garment[i] || !plain(i) || held {
                         return None;
                     }
                     let thick = thickness(&triangles[i], open(i));
@@ -682,8 +697,16 @@ pub fn pin(dress: &Dress, weights: &mut [Weights]) -> Vec<Vec<usize>> {
             continue;
         }
         let under = layers.surface(height * DEEPEST, &|i| garment[i] || band[i] && step_of[i] < Some(step));
+        // A strap on a shoulder goes with the shirt, not with the sleeve that is in it there.
+        let trunk_under = now.iter().any(|i| shouldered[*i]).then(|| {
+            layers.surface(height * DEEPEST, &|i| garment[i] && goes_round(i) || band[i] && step_of[i] < Some(step))
+        });
         let held = weights.to_vec();
         for i in now {
+            let under = match &trunk_under {
+                Some(trunk) if shouldered[i] => trunk,
+                _ => &under,
+            };
             let mut all = vec![0.0; dress.bones.len()];
             // How many of its places have under them what goes round the trunk, or is hard on that.
             let (mut places, mut round) = (0, 0);

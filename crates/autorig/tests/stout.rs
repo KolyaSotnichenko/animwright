@@ -154,6 +154,11 @@ fn pieces() -> Vec<Piece> {
 
 /// The same with sleeves that begin `from` this far from the middle.
 fn pieces_with(from: f64) -> Vec<Piece> {
+    pieces_sleeved(from, true)
+}
+
+/// The same with sleeves that are closed at their ends, or open tubes.
+fn pieces_sleeved(from: f64, closed: bool) -> Vec<Piece> {
     let mut out = vec![piece("shirt", round(SIDES as u32, &shirt_rows(), true))];
     // The shorts are two solids, a hip and a leg each, one in the other in the middle.
     for (name, side) in [("shorts_l", 1.0), ("shorts_r", -1.0)] {
@@ -197,7 +202,7 @@ fn pieces_with(from: f64) -> Vec<Piece> {
                 (v(x, SLEEVE_AT, SHOULDER.z), SLEEVE_RADIUS, SLEEVE_RADIUS)
             })
             .collect();
-        let sleeve = tube(10, &rings, DVec3::Y, DVec3::Z, true);
+        let sleeve = tube(10, &rings, DVec3::Y, DVec3::Z, closed);
         out.push(piece(&format!("sleeve_{side}"), turn(sleeve)));
         let cuff = [(v(20.8, SLEEVE_AT, SHOULDER.z), 6.2, 7.2), (v(23.5, SLEEVE_AT, SHOULDER.z), 6.2, 7.2)];
         out.push(piece(&format!("cuff_{side}"), turn(tube(10, &cuff, DVec3::Y, DVec3::Z, true))));
@@ -764,18 +769,18 @@ fn the_trunk_twists_ring_by_ring() {
     }
 }
 
-/// A sleeve that begins anywhere inside the shirt: where it comes out it moves as the shirt does,
+/// A sleeve that is an open tube, beginning anywhere inside the shirt: where it comes out it moves as the shirt does,
 /// a little farther along the arm it follows the arm.
 #[test]
 fn a_sleeve_follows_its_arm() {
     let mut wrong = Vec::new();
     for from in [SLEEVE_FROM, 10.0] {
         let folder = tempfile::tempdir().unwrap();
-        let rig = written(folder.path(), false, 1.0, pieces_with(from));
+        let rig = written(folder.path(), false, 1.0, pieces_sleeved(from, false));
         let binding = rig.bind(&|_| ()).unwrap();
         let weights = binding.weights.concat();
         let mut rest = weights.iter();
-        let all: Vec<(String, Vec<(DVec3, Named)>)> = pieces_with(from)
+        let all: Vec<(String, Vec<(DVec3, Named)>)> = pieces_sleeved(from, false)
             .into_iter()
             .map(|piece| {
                 let named = |w: &animwright_autorig::Weights| {
@@ -795,7 +800,7 @@ fn a_sleeve_follows_its_arm() {
             let arm = ["upperarm", "lowerarm", "hand"];
             w.iter().filter(|w| arm.iter().any(|b| w.0.starts_with(b))).map(|w| w.1).sum::<f32>()
         };
-        let meshes = pieces_with(from);
+        let meshes = pieces_sleeved(from, false);
         let shares: Vec<Named> = all[0].1.iter().map(|p| p.1.clone()).collect();
         let shirt: Vec<_> = faces(&meshes[0].mesh, &shares).collect();
         for (name, points) in all.iter().filter(|a| a.0.contains("sleeve")) {
@@ -826,31 +831,6 @@ fn a_sleeve_follows_its_arm() {
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
-}
-
-/// Where a sleeve is in the shirt or at its surface the two move alike by every bone, or one comes
-/// through the other.
-#[test]
-fn a_sleeve_and_its_shirt_move_alike_where_they_overlap() {
-    let all = told();
-    let shirt: Vec<_> = faces(&all[0].mesh, &all[0].weights).collect();
-    for t in all.iter().filter(|t| t.name.starts_with("sleeve")) {
-        let within: Vec<f32> = t
-            .mesh
-            .points
-            .iter()
-            .zip(&t.weights)
-            .filter(|(p, _)| {
-                let (across, deep) = girth(p.y.clamp(46.9, 75.1));
-                let (x, z) = (p.x, p.z - BACK);
-                (x.hypot(z)) * (1.0 - 1.0 / ((x / across).powi(2) + (z / deep).powi(2)).sqrt()) < 1.0
-            })
-            .map(|(p, w)| apart(w, &just_under(&shirt, *p)))
-            .collect();
-        let worst = within.iter().copied().fold(0.0, f32::max);
-        println!("{}: {worst:.2} apart at most on {} points in the shirt", t.name, within.len());
-        assert!(within.len() >= 10 && worst < 0.1, "{}: {worst} on {}", t.name, within.len());
-    }
 }
 
 /// A helmet, a hood or a jaw belong to the head, though they reach lower than the collar.
@@ -933,13 +913,62 @@ fn the_shirt_follows_the_arm_only_at_its_armhole() {
     assert!(most < 0.1 && badge.0 < 0.1 && badge.1 > 0.8, "arm {most}, badge {badge:?}");
 }
 
-/// A sleeve has nothing of the head, the neck or the pelvis.
+/// A sleeve that is an open tube has nothing of the head, the neck or the pelvis.
 #[test]
 fn a_sleeve_has_nothing_of_the_head_or_the_pelvis() {
-    for t in told().iter().filter(|t| t.name.contains("sleeve")) {
+    let all = told_of(|| pieces_sleeved(SLEEVE_FROM, false));
+    for t in all.iter().filter(|t| t.name.contains("sleeve")) {
         let worst = t.weights.iter().map(|w| share(w, &["head", "neck", "pelvis"])).fold(0.0, f32::max);
         println!("{}: {worst:.2}", t.name);
         assert!(worst < 0.02, "{} {worst}", t.name);
+    }
+}
+
+/// A sleeve that is a closed solid keeps the weights of the arm it is round: the shirt it is pushed
+/// into does not take it along.
+#[test]
+fn a_closed_sleeve_stays_with_its_arm() {
+    for t in told().iter().filter(|t| t.name.contains("sleeve")) {
+        let spine: f32 = t.weights.iter().map(|w| share(w, &["spine"])).sum::<f32>() / t.weights.len() as f32;
+        let arm = ["clavicle", "upperarm", "lowerarm"];
+        let least = t.weights.iter().map(|w| share(w, &arm)).fold(1.0, f32::min);
+        println!("{}: spine {spine:.2} on the whole, arm at least {least:.2}", t.name);
+        assert!(spine < 0.1, "{} {spine}", t.name);
+    }
+}
+
+/// A small strap on top of a shoulder, on the shirt where the sleeve goes into it, goes with the
+/// shirt: it is no stiff plate that the head and the forearm take along.
+#[test]
+fn a_strap_on_a_shoulder_goes_with_the_shirt() {
+    let strapped = || {
+        let mut all = worn();
+        all.retain(|p| !p.name.starts_with("strap"));
+        // A narrower head, to leave room for the straps on the shoulders.
+        let head = all.iter_mut().find(|p| p.name == "head").unwrap();
+        head.mesh.points.iter_mut().for_each(|p| (p.x, p.z) = (p.x * 0.45, BACK + (p.z - BACK) * 0.45));
+        for (name, side) in [("epaulette_l", 1.0), ("epaulette_r", -1.0)] {
+            // Made along the other way across and turned, so that it is wide from front to back.
+            let path = [(9.0, 74.2), (10.0, 73.8), (11.0, 73.2), (12.0, 72.0), (13.0, 70.8), (14.0, 69.2)]
+                .map(|(x, y)| (v(0.0, y, x), DVec3::Y));
+            let mut mesh = ribbon(&path, 2.5, STRAP);
+            mesh.points.iter_mut().for_each(|p| *p = v(side * p.z, p.y, SHOULDER.z + p.x));
+            if side > 0.0 {
+                mesh.triangles.iter_mut().for_each(|t| t.swap(1, 2));
+            }
+            all.push(piece(name, mesh));
+        }
+        all
+    };
+    let all = told_of(strapped);
+    let shirt: Vec<_> = faces(&all[0].mesh, &all[0].weights).collect();
+    for t in all.iter().filter(|t| t.name.starts_with("epaulette")) {
+        let of = |names: &[&str]| t.weights.iter().map(|w| share(w, names)).fold(0.0, f32::max);
+        let worst =
+            t.mesh.points.iter().zip(&t.weights).map(|(p, w)| apart(w, &just_under(&shirt, *p))).fold(0.0, f32::max);
+        let (head, forearm) = (of(&["head", "neck"]), of(&["lowerarm", "hand"]));
+        println!("{}: {worst:.2} from the shirt, head {head:.2}, forearm {forearm:.2} {:?}", t.name, t.weights);
+        assert!(worst < 0.25 && head < 0.1 && forearm < 0.02, "{}: {worst} {head} {forearm}", t.name);
     }
 }
 

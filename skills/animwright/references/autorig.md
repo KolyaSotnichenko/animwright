@@ -73,7 +73,7 @@ kind = "leg"
 bones = ["leg_back_l_1", "leg_back_l_2", "leg_back_l_3"]
 ```
 
-Known limits with a stout cartoon body of many coarse pieces, which no new `bind` mends: where a mesh has only a few wide rings, such as the band of a shirt above a belt, a twist folds its long faces into saw teeth. What is hard and hangs, such as a net, keeps its shape, so a knee or the belly can come through it in a deep squat, and a pocket beside it in a twist. A thick strap over a shoulder can stretch and skew in a run and be squeezed with the arms up.
+Known limits with a stout cartoon body of many coarse pieces, which no new `bind` mends: where a mesh has only a few wide rings, such as the band of a shirt above a belt, a twist folds its long faces into saw teeth. What is hard and hangs, such as a net, keeps its shape, so a knee or the belly can come through it in a deep squat, and a pocket beside it in a twist. A thick strap over a shoulder can stretch and skew in a run and be squeezed with the arms up. A small strap on top of a shoulder goes with the shirt, so the sleeve under it can come through it with the arms up or in a twist.
 
 ## Look at the model
 

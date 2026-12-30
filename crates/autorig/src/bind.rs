@@ -53,7 +53,7 @@ pub fn bind(
     let count = bones.iter().filter(|b| !b.lines.is_empty()).count().max(1);
     let one_more = || progress((done.fetch_add(1, Ordering::Relaxed) + 1) as f32 / (count + 1) as f32);
     let mut skin = Skin::new(model);
-    let islands = skin.pieces();
+    let (islands, rims) = (skin.pieces(), rims(model, &skin.first));
     skin.sew(model, |name| file.rigid.contains_key(name));
     let gate = Gate {
         passes: &|a, b| regions.is_none_or(|r| r.passes(volume, model.height, a, b)),
@@ -67,7 +67,7 @@ pub fn bind(
         let chains = file.regions.iter().filter(|r| !r.chains.is_empty()).map(|r| format!("{}_", r.name));
         let hung: Vec<Vec3> =
             chains.flat_map(|n| bones.iter().filter(move |b| b.name.starts_with(&n)).map(|b| b.at)).collect();
-        trunk = keep_the_trunk(volume, bones, &points, &names, (&skin, &islands, layers), &hung, &mut heat);
+        trunk = keep_the_trunk(volume, bones, &points, &names, (&skin, &islands, &rims, layers), &hung, &mut heat);
     }
     if let Some(regions) = regions {
         stay_inside(regions, bones, &points, &names, &mut heat);
@@ -108,10 +108,7 @@ pub fn bind(
         trunk.level(&points, &mut weights);
         trunk.bare(&mut weights, dress.layers);
     }
-    let mut weights = dress.finish(weights, &split);
-    if let Some(trunk) = trunk {
-        trunk.join(&mut weights);
-    }
+    let weights = dress.finish(weights, &split);
     let weights = split(&weights);
     progress(1.0);
     Ok(Binding { weights, cut })
@@ -446,10 +443,6 @@ const OFF_THE_ARM: (f32, f32) = (1.3, 1.0);
 
 /// Up to how many widths of a sleeve from the arm's line the shirt is where the sleeve goes into it.
 const GOES_IN: f32 = 1.05;
-/// A sleeve begins to be the arm's this far out of the shirt, in its widths, and is all the arm's at one.
-const BEGINS: f32 = 0.1;
-/// Out of a shirt with no hole for the arm, which the two cross more, it begins farther out.
-const BEGINS_SHUT: f32 = 0.25;
 /// The shirt goes with the arm no farther from where the sleeve goes in, in widths of the arm.
 const FADE: f32 = 0.6;
 /// A piece with more than this share of the head and the neck is of the head.
@@ -472,7 +465,7 @@ fn keep_the_trunk(
     points: &[Vec3],
     names: &[u16],
     // With the seams between pieces sewn, and the pieces as they were before.
-    (skin, islands, layers): (&Skin, &[usize], &Layers),
+    (skin, islands, rims, layers): (&Skin, &[usize], &[bool], &Layers),
     hung: &[Vec3],
     heat: &mut [Vec<f32>],
 ) -> Option<Trunk> {
@@ -666,15 +659,12 @@ fn keep_the_trunk(
         }
     }
     let limbs: Vec<usize> = arms.iter().flat_map(|a| a.6[..3].iter().flatten().copied()).collect();
-    let upper: Vec<[usize; 1]> = arms.iter().filter_map(|a| a.6[0].map(|u| [u])).collect();
+    let upper: Vec<usize> = arms.iter().filter_map(|a| a.6[0]).collect();
     let mut sleeved = vec![false; points.len()];
     sleeves.iter().flat_map(|s| &s.points).for_each(|p| sleeved[p.0] = true);
     let found = Trunk {
-        joined: Vec::new(),
-        limbs: Vec::new(),
         never: Vec::new(),
         inside: Vec::new(),
-        gate,
         sleeved,
         stout: gate >= 0.5,
         round: (0..points.len()).map(|i| trunk.get(&pieces[skin.first[i]]) == Some(&true)).collect(),
@@ -683,47 +673,32 @@ fn keep_the_trunk(
         chain: chain.map(|k| names[k]),
     };
     let [left, right] = upper[..] else { return Some(found) };
-    let mut found = found;
-    for sleeve in sleeves {
-        let upper = if sleeve.arm == 0 { left[0] } else { right[0] };
+    // An open tube with a rim inside the shirt and one outside goes with the shirt where it goes in.
+    let rimmed = |sleeve: &&Sleeve| {
+        let radius = arms[sleeve.arm].5;
+        sleeve.points.iter().any(|p| rims[p.0] && p.2 < 0.0) && sleeve.points.iter().any(|p| rims[p.0] && p.2 > radius)
+    };
+    for sleeve in sleeves.iter().filter(rimmed) {
+        let upper = if sleeve.arm == 0 { left } else { right };
         let short = arms[sleeve.arm].5;
-        let begins = if sleeve.shut { BEGINS_SHUT } else { BEGINS };
-        for (i, under, out) in sleeve.points {
+        for &(i, _, out) in &sleeve.points {
+            let far = |r: &&usize| points[**r].distance_squared(points[i]);
+            let Some(&under) = goes_round.iter().min_by(|a, b| far(a).total_cmp(&far(b))) else { continue };
             // Where it comes out of the shirt both move alike, and a little farther out it is the
-            // arm's alone. It begins just outside, so that how rough the shirt is is not taken for the
-            // way out.
-            let arm = step((out / short - begins) / (1.0 - begins));
-            // A shirt that is closed all over is a lump that the sleeve is pushed into. Its bulge at
-            // the shoulder goes with the arm whatever is done to it later, so the sleeve takes what it
-            // has in the end.
-            if sleeve.shut {
-                let under = under.map(|(u, share)| (skin.first[u], share));
-                found.joined.push(Joined { point: i, under, arm, upper: names[upper] });
-                continue;
-            }
-            // What the shirt has just under there, between the corners of its face.
-            let theirs: Vec<f32> = (0..heat.len())
-                .map(|b| {
-                    let at = |(u, share): &(usize, f32)| {
-                        let u = skin.first[*u];
-                        share * heat[b][u] / heat.iter().map(|h| h[u]).sum::<f32>().max(1e-9)
-                    };
-                    under.iter().map(at).sum()
-                })
-                .collect();
+            // arm's alone.
+            let arm = step(out / short);
             let all = |i: usize| heat.iter().map(|h| h[i]).sum::<f32>().max(1e-9);
-            let own = all(i);
+            let (own, theirs) = (all(i), all(skin.first[under]));
             let others: f32 = (0..heat.len()).filter(|b| !limbs.contains(b)).map(|b| heat[b][i]).sum();
             for (b, bone) in heat.iter_mut().enumerate() {
                 let mut away = if limbs.contains(&b) { bone[i] } else { 0.0 };
                 away += if b == upper { others } else { 0.0 };
-                let now = theirs[b] * (1.0 - arm) + away / own * arm;
+                let now = bone[skin.first[under]] / theirs * (1.0 - arm) + away / own * arm;
                 bone[i] += gate * (now - bone[i]);
             }
             // A sleeve has nothing of the head, the neck or the pelvis, whatever the shirt has of
-            // them where it goes in.
-            // Where it goes in, that share is the spine's, so that the two still agree there.
-            // Farther out it is left out, so that the arm has the more.
+            // them where it goes in. Where it goes in, that share is the spine's, so that the two
+            // still agree there. Farther out it is left out, so that the arm has the more.
             for (from, to) in [("head", third), ("neck_01", third), ("pelvis", first)] {
                 if let Some(from) = of(from) {
                     let moved = gate * heat[from][i];
@@ -733,9 +708,18 @@ fn keep_the_trunk(
             }
         }
     }
-    found.limbs = limbs.iter().map(|b| names[*b]).collect();
+    // Where a sleeve is in a shirt that is closed all over, the shirt under it has nothing of the
+    // head, the neck or the pelvis. The sleeve itself keeps the weights it has.
     let mut under = vec![false; points.len()];
-    found.joined.iter().filter(|j| j.arm < 1.0).flat_map(|j| j.under).for_each(|(u, _)| under[u] = true);
+    for sleeve in sleeves.iter().filter(|s| s.shut) {
+        let short = arms[sleeve.arm].5;
+        for (_, corners, out) in &sleeve.points {
+            if *out < short {
+                corners.iter().for_each(|(corner, _)| under[skin.first[*corner]] = true);
+            }
+        }
+    }
+    let mut found = found;
     found.inside = (0..points.len()).filter(|i| under[skin.first[*i]]).collect();
     for (from, to) in [("head", third), ("neck_01", third), ("pelvis", first)] {
         found.never.extend(of(from).map(|from| (names[from], names[to])));
@@ -756,33 +740,18 @@ pub struct Trunk {
     chain: [u16; 4],
     /// Whether each point is of a sleeve.
     pub sleeved: Vec<bool>,
-    /// How each point of a sleeve goes with the shirt, and the bones of the arms.
-    joined: Vec<Joined>,
-    limbs: Vec<u16>,
-    /// What a sleeve never has, whatever the shirt has of it, and the bone of the spine for it.
+    /// What a shirt has none of where a sleeve is in it, and the bone of the spine for it.
     never: Vec<(u16, u16)>,
     /// The points of the shirt that a sleeve is in.
     inside: Vec<usize>,
-    /// How stout the trunk is, from not at all to fully.
-    gate: f32,
-}
-
-/// A point of a sleeve, the corners of the shirt that it goes with and their shares, how much it is
-/// the arm's alone, and the bone of the upper arm.
-struct Joined {
-    point: usize,
-    under: [(usize, f32); 3],
-    arm: f32,
-    upper: u16,
 }
 
 impl Trunk {
-    /// A sleeve has nothing of the head, the neck or the pelvis, so the shirt where a sleeve is in
-    /// it has none either: what it had of them is the spine's. Not a piece that is mostly of the
-    /// head, such as a helmet that reaches down to the shoulders.
+    /// The shirt where a sleeve is in it has nothing of the head, the neck or the pelvis: what it
+    /// had of them is the spine's. Not a piece that is mostly of the head, such as a helmet that reaches down to the shoulders.
     fn bare(&self, weights: &mut [Weights], layers: &Layers) {
         let spine = |bone: u16| self.never.iter().find(|n| n.0 == bone).map_or(bone, |n| n.1);
-        // The head and the neck are the first of what a sleeve never has.
+        // The head and the neck are the first two.
         let above = |w: &&(u16, f32)| self.never.iter().take(2).any(|n| n.0 == w.0);
         let mut of_the_head = vec![false; weights.len()];
         for island in layers.islands() {
@@ -793,24 +762,6 @@ impl Trunk {
             let mut sums = std::collections::BTreeMap::<u16, f32>::new();
             weights[point].iter().for_each(|w| *sums.entry(spine(w.0)).or_default() += w.1);
             weights[point] = strongest(sums.into_iter());
-        }
-    }
-
-    /// Lets a sleeve move as the shirt does where the two are in each other, whatever was done to
-    /// either, so that neither comes through the other. Out of the shirt it goes over to the arm.
-    fn join(&self, weights: &mut [Weights]) {
-        let held = weights.to_vec();
-        for joined in &self.joined {
-            let theirs = joined.under.iter().flat_map(|(u, share)| held[*u].iter().map(move |w| (w.0, w.1 * share)));
-            // What of its own is not of the arm goes to the upper arm.
-            let own = held[joined.point].iter().copied();
-            let own = own.map(|w| if self.limbs.contains(&w.0) { w } else { (joined.upper, w.1) });
-            let mut sums = std::collections::BTreeMap::<u16, f32>::new();
-            theirs.for_each(|w| *sums.entry(w.0).or_default() += w.1 * (1.0 - joined.arm) * self.gate);
-            own.for_each(|w| *sums.entry(w.0).or_default() += w.1 * joined.arm * self.gate);
-            // A body that is only nearly stout keeps as much of what it had.
-            held[joined.point].iter().for_each(|w| *sums.entry(w.0).or_default() += w.1 * (1.0 - self.gate));
-            weights[joined.point] = strongest(sums.into_iter());
         }
     }
 
@@ -871,6 +822,24 @@ fn along(skin: &Skin, points: &[Vec3], islands: &[usize], from: impl Iterator<It
 /// A point of a sleeve, the corners of the shirt just under it with their shares, and how far out of
 /// the shirt it is.
 type SleevePoint = (usize, [(usize, f32); 3], f32);
+
+/// The points at an open edge: one that only one triangle has.
+fn rims(model: &Model, first: &[usize]) -> Vec<bool> {
+    let mut edges = std::collections::HashMap::<(usize, usize), usize>::new();
+    let mut base = 0;
+    for part in &model.parts {
+        for t in &part.triangles {
+            let [a, b, c] = t.map(|i| first[base + i as usize]);
+            for (a, b) in [(a, b), (b, c), (c, a)] {
+                *edges.entry((a.min(b), a.max(b))).or_default() += 1;
+            }
+        }
+        base += part.points.len();
+    }
+    let mut out = vec![false; first.len()];
+    edges.into_iter().filter(|e| e.1 == 1).for_each(|((a, b), _)| (out[a], out[b]) = (true, true));
+    (0..first.len()).map(|i| out[first[i]]).collect()
+}
 
 /// A sleeve: the arm it is of, and its points.
 struct Sleeve {
