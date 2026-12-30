@@ -53,8 +53,8 @@ pub struct Dress<'a> {
     pub cut: &'a Cut,
 }
 
-/// What goes wrong in the poses with one thing: in which pose, what, and how much.
-type Harm = Vec<((usize, usize), f32)>;
+/// What goes wrong in the poses with one thing: in which pose, what, how much, and how deep at worst.
+type Harm = Vec<((usize, usize), f32, f32)>;
 
 impl Dress<'_> {
     /// The weights of every point: `plain` ones, or those of a dressed body where they are no worse.
@@ -111,11 +111,15 @@ impl Dress<'_> {
         let (before, after) = (measure(&weights), measure(&pinned));
         for cluster in clusters {
             let cluster: HashSet<usize> = cluster.into_iter().collect();
-            let of = |harm: &[Harm]| -> f32 {
-                let its = shells.iter().zip(harm).filter(|(shell, _)| !shell.is_disjoint(&cluster));
-                its.flat_map(|(_, harm)| harm).map(|h| h.1).sum()
+            // Its own pieces, and those whose borders are together with them.
+            let mut near = cluster.clone();
+            near.extend(self.layers.joins().filter(|(a, _)| cluster.contains(a)).map(|(_, b)| b));
+            near.extend(self.layers.joins().filter(|(_, b)| cluster.contains(b)).map(|(a, _)| a));
+            let of = |harm: &[Harm]| -> Harm {
+                let its = shells.iter().zip(harm).filter(|(shell, _)| !shell.is_disjoint(&near));
+                its.flat_map(|(_, harm)| harm.iter().copied()).collect()
             };
-            if of(&after) > of(&before) {
+            if !keeps(&of(&before), &of(&after)) {
                 for (i, one) in pinned.iter_mut().enumerate() {
                     if cluster.contains(&self.first[i]) {
                         *one = weights[i];
@@ -327,18 +331,38 @@ impl Dress<'_> {
                 base += mesh.points.len();
             }
             for (k, edges) in torn.iter().enumerate().filter(|t| *t.1 >= 3.0) {
-                out[k].push(((pose, 0), *edges));
+                out[k].push(((pose, 0), *edges, 0.0));
             }
             for (k, harm, places, worst) in self.layers.by_shell(&posed, self.cut, &swings) {
-                let amount = match harm {
-                    shell::Harm::Crushed => 100.0 - worst,
-                    _ => places as f32,
+                let (amount, worst) = match harm {
+                    shell::Harm::Crushed => (100.0 - worst, 100.0 - worst),
+                    _ => (places as f32, worst),
                 };
-                out[k].push(((pose, harm as usize + 1), amount));
+                out[k].push(((pose, harm as usize + 1), amount, worst));
             }
         }
         out
     }
+}
+
+/// Whether a cluster may move as one thing: in no pose does any kind of harm get more places or go
+/// deeper, and where there is harm, some of it gets better. A tie leaves it as it was.
+fn keeps(before: &[((usize, usize), f32, f32)], after: &[((usize, usize), f32, f32)]) -> bool {
+    // Of each pose and kind, the places of all pieces together and the worst of them.
+    let sum = |harm: &[((usize, usize), f32, f32)]| {
+        let mut out = std::collections::BTreeMap::<(usize, usize), (f32, f32)>::new();
+        for (what, places, worst) in harm {
+            let one = out.entry(*what).or_default();
+            *one = (one.0 + places, one.1.max(*worst));
+        }
+        out
+    };
+    let (before, after) = (sum(before), sum(after));
+    let worse = after.iter().any(|(what, now)| {
+        let was = before.get(what).copied().unwrap_or_default();
+        now.0 > was.0 || now.1 > was.1 * 1.001
+    });
+    !worse && (before != after || before.is_empty())
 }
 
 /// Which units have points whose borders are together with each.
@@ -401,7 +425,7 @@ fn total(harm: &[Harm]) -> f32 {
 
 /// Whether something new goes wrong, or more in all.
 fn worse(now: &Harm, before: &Harm) -> bool {
-    let new = now.iter().any(|(what, _)| !before.iter().any(|b| b.0 == *what));
+    let new = now.iter().any(|(what, ..)| !before.iter().any(|b| b.0 == *what));
     let sum = |h: &Harm| h.iter().map(|h| h.1).sum::<f32>();
     !now.is_empty() && (new || sum(now) > sum(before))
 }
@@ -444,12 +468,28 @@ mod tests {
         let units: Vec<HashSet<usize>> = first.iter().map(|p| HashSet::from([*p])).collect();
         let joined = vec![Vec::new(); 4];
         let measure = |weights: &[Weights]| -> Vec<Harm> {
-            let harm = |yes: bool| if yes { vec![((0, 1), 5.0)] } else { Vec::new() };
+            let harm = |yes: bool| if yes { vec![((0, 1), 5.0, 1.0)] } else { Vec::new() };
             vec![harm(false), harm(weights[1][0].0 == 1), harm(weights[2][0].0 == 0), harm(true)]
         };
         let of_plain = measure(&plain);
         let (picked, left, body_back) = pick(dressed, &plain, &first, &units, &joined, &of_plain, &measure);
         assert_eq!(picked, [w(1), w(0), w(1), w(1)]);
         assert_eq!((left, body_back), (5.0, false));
+    }
+
+    #[test]
+    fn a_cluster_stays_as_it_was_unless_it_does_no_more_harm() {
+        let (squat, turn, lifted, through) = (0, 2, 2, 1);
+        let before = [((squat, through), 13.0, 2.4)];
+        // Fewer places but deeper, and fewer of one kind with another one new.
+        assert!(!keeps(&before, &[((squat, through), 12.0, 3.3)]));
+        assert!(!keeps(&before, &[((squat, through), 2.0, 1.0), ((squat, lifted), 4.0, 3.3)]));
+        // More places though shallower, harm in another pose, and a tie.
+        assert!(!keeps(&[((squat, through), 4.0, 1.1)], &[((squat, through), 9.0, 1.0)]));
+        assert!(!keeps(&before, &[((turn, through), 1.0, 0.5)]));
+        assert!(!keeps(&before, &before));
+        // Better, and nothing wrong either way, as with what is far from the body.
+        assert!(keeps(&before, &[((squat, through), 12.0, 2.4)]));
+        assert!(keeps(&before, &[]) && keeps(&[], &[]));
     }
 }

@@ -1399,6 +1399,79 @@ fn hands_without_fingers_stay_whole_and_that_is_said() {
     }
 }
 
+/// The cartoon body with a hand of long fingers, as meshes of the names given.
+fn long_fingers(meshes: impl FnOnce(Vec<f32>, Vec<u32>) -> Vec<Mesh>) -> (tempfile::TempDir, AutoRig) {
+    let folder = tempfile::tempdir().unwrap();
+    let model = folder.path().join("cartoon.glb");
+    let (points, triangles) = fine(0.5, |p| cartoon(p) || hand_with_palm(p, 7.0, 4, 2.2, 3.0));
+    write_meshes(&model, &meshes(points, triangles));
+    let mut file = RigFile::new(&model).unwrap();
+    cartoon_joints(&mut file);
+    let path = RigFile::beside(&model);
+    file.save(&path).unwrap();
+    (folder, AutoRig::open(&path, Kind::Biped).unwrap())
+}
+
+/// A nail on each finger of both hands, each a small box of its own that lies flush in the skin.
+fn nails() -> Mesh {
+    let mut nails: Mesh = ("Nails", Vec::new(), Vec::new());
+    let thumb = DVec3::new(38.45, 74.85, 5.0) + DVec3::new(0.6, 0.0, 0.8) * 5.8;
+    let fingers = (0..4).map(|i| DVec3::new(47.9, 74.85, -4.4 + 2.933 * f64::from(i)));
+    for at in fingers.chain([thumb]) {
+        for side in [1.0, -1.0] {
+            let start = nails.1.len() as u32 / 3;
+            for k in 0..8u32 {
+                let s = |b: u32| if k >> b & 1 == 1 { 1.0 } else { -1.0 };
+                let p = DVec3::new(side * (at.x + 0.8 * s(0)), at.y + 0.15 * s(1), at.z + 0.5 * s(2));
+                nails.1.extend(p.to_array().map(|v| (v * 0.017) as f32));
+            }
+            for [a, b, c, d] in [[0, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]] {
+                nails.2.extend([a, b, c, a, c, d].map(|k: u32| start + k));
+            }
+        }
+    }
+    nails
+}
+
+/// The same body with the last third of every finger as a closed piece of its own, which begins a
+/// hair beyond where the rest ends.
+fn last_segments() -> Vec<Mesh> {
+    let whole = |p: DVec3| cartoon(p) || hand_with_palm(p, 7.0, 4, 2.2, 3.0);
+    let end = |p: DVec3| {
+        let (x, z) = (p.x.abs(), p.z);
+        let thumb = (x - 38.45) * 0.6 + (z - 5.0) * 0.8;
+        x > 47.0 || (z > 6.5 && thumb > 5.0)
+    };
+    let (points, triangles) = fine(0.5, |p| whole(p) && !end(p));
+    let (mut ends, of_ends) = fine(0.5, |p| whole(p) && end(p));
+    ends.chunks_mut(3).for_each(|p| p[0] += 0.03 * 0.017 * p[0].signum());
+    vec![("Body", points, triangles), ("Ends", ends, of_ends)]
+}
+
+/// A nail or the last segment of a finger is a piece of its own and no finger: the fingers stay
+/// where they are found in the whole hand.
+#[test]
+fn a_piece_at_the_end_of_a_finger_is_not_taken_for_it() {
+    let (_plain_folder, plain) = long_fingers(|points, triangles| vec![("Body", points, triangles)]);
+    let plain = plain.fingers().unwrap();
+    assert!(plain.iter().all(|hand| hand.len() == 5), "{plain:?}");
+    let with_nails = long_fingers(|points, triangles| vec![("Body", points, triangles), nails()]);
+    for (name, (_folder, rig)) in [("nails", with_nails), ("segments", long_fingers(|_, _| last_segments()))] {
+        let found = rig.fingers().unwrap();
+        for (found, plain) in found.iter().zip(&plain) {
+            assert_eq!(found.len(), plain.len(), "{name}");
+            for (found, plain) in found.iter().zip(plain) {
+                // In percent of the height, which is 100. A piece of its own changes a little what is seen.
+                let off = found.at.iter().zip(plain.at).map(|(a, b)| a.distance(b) / 0.017).fold(0.0, f32::max);
+                assert!(off < 1.5, "{name}: finger {} is {off} off", plain.digit);
+            }
+        }
+        let bound = rig.bind(&|_| ()).unwrap();
+        let fists = bound.poses.iter().find(|p| p.name == "fists").unwrap();
+        assert!(fists.fingers.is_empty() && fists.open.is_empty(), "{name}: {:?} {:?}", fists.fingers, fists.open);
+    }
+}
+
 /// A mesh with a name of its own.
 type Mesh = (&'static str, Vec<f32>, Vec<u32>);
 

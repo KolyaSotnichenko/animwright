@@ -195,7 +195,7 @@ pub fn pin(dress: &Dress, weights: &mut [Weights]) -> Vec<Vec<usize>> {
         (0..islands.len()).filter(|i| across(*i) >= height * SMALL).map(|i| triangles[i].clone()).collect();
     // What is loose and small, and no part of the body that a bone runs through. What is tucked under
     // a garment is no thing that lies on it.
-    let small: Vec<(usize, Skin)> = (1..islands.len())
+    let loose: Vec<usize> = (1..islands.len())
         .filter(|i| {
             let of_a_hand: f32 = islands[*i].iter().flat_map(|p| weights[*p]).filter(|w| hand(w.0)).map(|w| w.1).sum();
             across(*i) < height * SMALL
@@ -203,6 +203,9 @@ pub fn pin(dress: &Dress, weights: &mut [Weights]) -> Vec<Vec<usize>> {
                 && !islands[*i].iter().any(|p| marked(*p))
                 && !through(boxes[*i])
         })
+        .collect();
+    let small: Vec<(usize, Skin)> = loose
+        .into_par_iter()
         .map(|i| (i, Skin::new(triangles[i].clone())))
         .filter(|(_, skin)| skin.covered(&large, &lines, height * OVER) < COVERED)
         .collect();
@@ -256,6 +259,11 @@ pub fn pin(dress: &Dress, weights: &mut [Weights]) -> Vec<Vec<usize>> {
     }
     let mut own = vec![false; islands.len()];
     small.iter().for_each(|(i, _)| own[*i] = true);
+    // What the clusters sit on, as a whole and piece by piece, each sorted once. No place beyond
+    // reach counts.
+    let near_enough = height * FREE + near;
+    let rest = layers.surface(near_enough, &|i| !own[i]);
+    let mut apart = std::collections::HashMap::new();
     let mut place = vec![None; points.len()];
     let mut moved = Vec::new();
     for members in clusters.values() {
@@ -266,13 +274,12 @@ pub fn pin(dress: &Dress, weights: &mut [Weights]) -> Vec<Vec<usize>> {
         }
         // What it sits on is the piece that is nearest to most of the places where it is attached,
         // and the place is the one right behind the middle of those.
-        let on = |i: usize| !own[i];
         let samples: Vec<Vec3> = members.iter().flat_map(|k| small[*k].1.places.iter().map(|p| p.0)).collect();
         let step = samples.len().div_ceil(200).max(1);
         let spots: Vec<(Vec3, usize, f32)> = samples
-            .iter()
+            .par_iter()
             .step_by(step)
-            .filter_map(|p| layers.spot(*p, &on).map(|(corners, far)| (*p, island[corners[0].0], far)))
+            .filter_map(|p| rest.spot(*p).map(|(corners, far)| (*p, island[corners[0].0], far)))
             .collect();
         let Some(closest) = spots.iter().map(|s| s.2).min_by(f32::total_cmp) else { continue };
         if closest > height * FREE {
@@ -285,7 +292,10 @@ pub fn pin(dress: &Dress, weights: &mut [Weights]) -> Vec<Vec<usize>> {
         };
         let held: Vec<Vec3> = attached.iter().filter(|s| s.1 == under).map(|s| s.0).collect();
         let middle = held.iter().sum::<Vec3>() / held.len() as f32;
-        let Some((spot, _)) = layers.spot(middle, &|i| i == under) else { continue };
+        let support = apart.entry(under).or_insert_with(|| layers.surface(near_enough, &|i| i == under));
+        // The middle of what is held around a bend may be farther off than any one of its places.
+        let nearest = || held.iter().min_by(|a, b| a.distance_squared(middle).total_cmp(&b.distance_squared(middle)));
+        let Some((spot, _)) = support.spot(middle).or_else(|| support.spot(*nearest()?)) else { continue };
         let mut sums = vec![0.0; dress.bones.len()];
         for (corner, share) in spot {
             weights[dress.first[corner]].iter().for_each(|(b, w)| sums[usize::from(*b)] += w * share);

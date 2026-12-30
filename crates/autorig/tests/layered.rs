@@ -370,8 +370,56 @@ pub fn pieces(hands: Hands) -> Vec<Piece> {
     out
 }
 
+/// Every triangle of a mesh cut into four, `times` over, with the new corners shared.
+fn finer(mesh: &Mesh, times: u32) -> Mesh {
+    let mut out = mesh.clone();
+    for _ in 0..times {
+        let mut middles = std::collections::HashMap::new();
+        let mut triangles = Vec::new();
+        for [a, b, c] in std::mem::take(&mut out.triangles) {
+            let mut middle = |i: u32, j: u32| {
+                *middles.entry((i.min(j), i.max(j))).or_insert_with(|| {
+                    out.points.push((out.points[i as usize] + out.points[j as usize]) / 2.0);
+                    out.points.len() as u32 - 1
+                })
+            };
+            let (ab, bc, ca) = (middle(a, b), middle(b, c), middle(c, a));
+            triangles.extend([[a, ab, ca], [ab, b, bc], [ca, bc, c], [ab, bc, ca]]);
+        }
+        out.triangles = triangles;
+    }
+    out
+}
+
+/// The character with a dense body, over a hundred thousand triangles, and hundreds of small things
+/// on it.
+fn heavy() -> Vec<Piece> {
+    let mut all = pieces(Hands::Stubs);
+    for p in &mut all {
+        let times = match p.name.as_str() {
+            "zk_shirt_32" => 5,
+            "zk_trousers" | "zk_head" | "zk_undershirt_66" => 3,
+            n if n.starts_with("zk_arm") || n.starts_with("zk_sleeve") || n.starts_with("zk_strap") => 3,
+            _ => 1,
+        };
+        p.mesh = finer(&p.mesh, times);
+    }
+    for row in 0..12 {
+        for k in 0..20 {
+            let (x, y) = (-4.3 + 0.45 * f64::from(k), 38.0 + 1.2 * f64::from(row));
+            let stud = finer(&on_front(x, y, 0.1, v(0.15, 0.15, 0.1)), 1);
+            all.push(hard(&format!("zk_stud_{}", 200 + row * 20 + k), stud, "shirt"));
+        }
+    }
+    all
+}
+
 /// Writes the character and its rig file into a folder. As one mesh, all the pieces are islands of it.
 pub fn character(folder: &Path, one_mesh: bool, hands: Hands) -> AutoRig {
+    written(folder, one_mesh, pieces(hands))
+}
+
+fn written(folder: &Path, one_mesh: bool, all: Vec<Piece>) -> AutoRig {
     let model = folder.join("layered.glb");
     let color = |name: &str| match name {
         n if n.contains("shirt") || n.contains("sleeve") || n.contains("collar") => [0.15, 0.35, 0.55],
@@ -382,7 +430,6 @@ pub fn character(folder: &Path, one_mesh: bool, hands: Hands) -> AutoRig {
         n if n.contains("mesh") || n.contains("weave") => [0.8, 0.8, 0.8],
         _ => [0.25, 0.12, 0.05],
     };
-    let all = pieces(hands);
     let meshes: Vec<(&str, [f32; 3], Mesh)> = if one_mesh {
         let mut one = Mesh::default();
         for p in &all {
@@ -465,6 +512,21 @@ fn a_seam_of_two_pieces_moves_as_one() {
             assert!(apart < 0.05, "{sleeve} at {k} is {apart} apart from the shirt: {a:?} {b:?}");
         }
     }
+}
+
+/// Binds the heavy character and prints how long that takes. Writes it where `LAYERED_OUT` says.
+#[test]
+#[ignore = "takes long, to measure"]
+fn a_heavy_character_is_bound_in_good_time() {
+    let folder = tempfile::tempdir().unwrap();
+    let to = std::env::var("LAYERED_OUT").map(std::path::PathBuf::from);
+    let folder = to.as_deref().unwrap_or(folder.path());
+    let all = heavy();
+    let triangles: usize = all.iter().map(|p| p.mesh.triangles.len()).sum();
+    let rig = written(folder, false, all);
+    let start = std::time::Instant::now();
+    rig.bind(&|_| ()).unwrap();
+    println!("{triangles} triangles bound in {:.1} s", start.elapsed().as_secs_f64());
 }
 
 /// Writes the character where `LAYERED_OUT` says, to look at it with the program.

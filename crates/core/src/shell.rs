@@ -427,6 +427,22 @@ pub fn nearest(p: Vec3, a: Vec3, b: Vec3, c: Vec3) -> [f32; 3] {
     [1.0 - v - w, v, w]
 }
 
+/// A surface that places are asked for, see `Layers::surface`.
+pub struct Places<'a> {
+    layers: &'a Layers,
+    grid: Grid,
+    reach: f32,
+}
+
+impl Places<'_> {
+    /// The nearest place to `p` within reach: the corners with their shares, and how far it is.
+    pub fn spot(&self, p: Vec3) -> Option<([(usize, f32); 3], f32)> {
+        let (points, triangles) = (&self.layers.points, &self.layers.triangles);
+        let (t, share, far) = self.grid.find(p, self.reach, points, triangles, |_, far| Some(far))?;
+        Some((std::array::from_fn(|k| (triangles[t][k], share[k])), far))
+    }
+}
+
 /// Triangles by the cubes of space that they pass.
 struct Grid {
     cell: f32,
@@ -715,18 +731,13 @@ impl Layers {
         self.pieces.iter().map(|p| p.points.as_slice())
     }
 
-    /// The nearest place to `p` on the pieces that `on` takes, which are counted as `islands` gives
-    /// them: the corners with their shares, and how far it is.
-    pub fn spot(&self, p: Vec3, on: &dyn Fn(usize) -> bool) -> Option<([(usize, f32); 3], f32)> {
+    /// The surface of the pieces that `on` takes, which are counted as `islands` gives them, to be
+    /// asked for places up to `reach` away. Sorting it once takes long, and each question then little.
+    pub fn surface(&self, reach: f32, on: &dyn Fn(usize) -> bool) -> Places<'_> {
         let taken = self.pieces.iter().enumerate().filter(|(i, _)| on(*i));
-        let places = taken.flat_map(|(_, piece)| &piece.triangles).map(|t| {
-            let corners = self.triangles[*t];
-            let [a, b, c] = corners.map(|i| self.points[i]);
-            let share = nearest(p, a, b, c);
-            let far = p.distance(a * share[0] + b * share[1] + c * share[2]);
-            (std::array::from_fn(|k| (corners[k], share[k])), far)
-        });
-        places.min_by(|a: &([(usize, f32); 3], f32), b| a.1.total_cmp(&b.1))
+        let all = taken.flat_map(|(_, piece)| piece.triangles.iter().copied());
+        let grid = Grid::new(reach / 8.0, &self.points, &self.triangles, all);
+        Places { layers: self, grid, reach }
     }
 
     /// The points of every shell with the body under each: the point, the corners of the triangle
