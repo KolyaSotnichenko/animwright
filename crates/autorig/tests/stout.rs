@@ -4,7 +4,7 @@
 
 use std::path::Path;
 
-use animwright_autorig::{AutoRig, Joint, Kind, RigFile};
+use animwright_autorig::{AutoRig, Joint, Kind, Region, RigFile, Side, Stroke};
 use glam::{DVec3, Quat, Vec3};
 
 mod common;
@@ -93,6 +93,11 @@ fn piece(name: &str, mesh: Mesh) -> Piece {
 }
 
 fn pieces() -> Vec<Piece> {
+    pieces_with(SHOULDER.x)
+}
+
+/// The same with sleeves that begin `from` this far from the middle.
+fn pieces_with(from: f64) -> Vec<Piece> {
     let rows: Vec<_> = (0..RINGS)
         .map(|k| {
             let y = 46.9 + (75.1 - 46.9) * k as f64 / (RINGS - 1) as f64;
@@ -137,8 +142,15 @@ fn pieces() -> Vec<Piece> {
             }
         };
         let number = |l: u32, r: u32| if flip { r } else { l };
-        // A sleeve begins where the arm leaves the shirt.
-        let sleeve = along(SHOULDER.lerp(ELBOW, 0.7), ELBOW, 5.5, 4.6, false);
+        // Real sleeves begin inside the shirt. More rings than the forearm, to fold at the armhole.
+        let start = SHOULDER.lerp(ELBOW, (from - SHOULDER.x) / (ELBOW.x - SHOULDER.x));
+        let rings: Vec<_> = (0..7)
+            .map(|k| {
+                let t = f64::from(k) / 6.0;
+                (start.lerp(ELBOW, t), 5.5 - 0.9 * t, 5.5 - 0.9 * t)
+            })
+            .collect();
+        let sleeve = tube(10, &rings, across, DVec3::Z, false);
         out.push(piece(&format!("zk_sleeve_{}", number(38, 52)), turn(sleeve)));
         let forearm = along(ELBOW - DVec3::X, WRIST, 4.0, 3.2, true);
         out.push(piece(&format!("zk_arm_{}", number(40, 54)), turn(forearm)));
@@ -204,6 +216,10 @@ fn wide(times: f64) -> Vec<Piece> {
 
 /// Writes the character and its rig file into a folder. As one mesh, all the pieces are islands of it.
 fn character(folder: &Path, one_mesh: bool, times: f64) -> AutoRig {
+    written(folder, one_mesh, times, wide(times))
+}
+
+fn written(folder: &Path, one_mesh: bool, times: f64, all: Vec<Piece>) -> AutoRig {
     let model = folder.join("stout.glb");
     let color = |name: &str| match name {
         n if n.contains("shirt") || n.contains("sleeve") => [0.15, 0.35, 0.55],
@@ -213,7 +229,6 @@ fn character(folder: &Path, one_mesh: bool, times: f64) -> AutoRig {
         n if n.contains("mesh") || n.contains("weave") || n.contains("hoop") => [0.85, 0.85, 0.85],
         _ => [0.25, 0.12, 0.05],
     };
-    let all = wide(times);
     let meshes: Vec<(&str, [f32; 3], Mesh)> = if one_mesh {
         let mut one = Mesh::default();
         for p in &all {
@@ -274,6 +289,59 @@ fn bound(rig: &AutoRig) -> Vec<(String, Vec<Named>)> {
             (p.name, named.collect())
         })
         .collect()
+}
+
+/// Hair with bones of its own that hangs down the back costs the front of the trunk nothing.
+#[test]
+fn hair_down_the_back_leaves_the_front_of_the_trunk_as_it_is() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut rig = character(folder.path(), false, 1.0);
+    let down = |a: f64, b: f64| Stroke { from: Side::Back, at: vec![[0.0, a], [0.0, b]], cut: None };
+    let body = Region {
+        name: "body".into(),
+        paint: vec![
+            Stroke { from: Side::Front, at: vec![[0.0, 95.0], [0.0, 40.0]], cut: None },
+            Stroke { from: Side::Back, at: vec![[-14.0, 55.0], [-8.0, 45.0]], cut: None },
+        ],
+        on: Vec::new(),
+        root: None,
+        chains: Vec::new(),
+        bones: None,
+        loose: None,
+        stiffness: None,
+        air: None,
+    };
+    rig.file.regions = vec![
+        body,
+        Region {
+            name: "hair".into(),
+            paint: vec![down(98.0, 80.0)],
+            on: vec!["head".into()],
+            root: None,
+            chains: vec![down(96.0, 60.0)],
+            bones: Some(5),
+            loose: None,
+            stiffness: None,
+            air: None,
+        },
+    ];
+    let binding = rig.bind(&|_| ()).unwrap();
+    assert!(binding.bones.iter().any(|b| b.name == "hair_1_5"));
+    let weights = binding.weights.concat();
+    let shirt = &pieces()[0].mesh.points;
+    for (name, [x, y, z], beside) in PLACES.into_iter().filter(|p| p.1[2] > 0.0) {
+        let at = v(x, y, z);
+        let mut near: Vec<_> = shirt.iter().zip(&weights).collect();
+        near.sort_by(|a, b| a.0.distance(at).total_cmp(&b.0.distance(at)));
+        let of = |bone: &str| {
+            let own =
+                near[..12].iter().flat_map(|p| p.1).filter(|w| binding.bones[usize::from(w.0)].name.starts_with(bone));
+            own.map(|w| w.1).sum::<f32>() / 12.0
+        };
+        let spine = of("spine") + if beside { of("clavicle") } else { 0.0 };
+        println!("{name}: spine {spine:.2}, arm {:.2}", of("upperarm"));
+        assert!(spine >= 0.8 && of("upperarm") < 0.15, "{name}: spine {spine}, arm {}", of("upperarm"));
+    }
 }
 
 /// Places of the shirt of the real character: what is there, where it is, and whether only the spine
@@ -434,16 +502,15 @@ fn the_trunk_twists_ring_by_ring() {
             .collect();
         // The shirt is the first piece: rings of sixteen points, from below.
         let (sides, rows) = (SIDES, RINGS);
+        let axis = bones.iter().find(|b| b.name == "spine_01").unwrap().at.z;
+        let turn = |i: usize| {
+            let (a, b): (Vec3, Vec3) = (points[i], posed[i]);
+            let (z, t) = (a.z - axis, b.z - axis);
+            (z * b.x - a.x * t).atan2(a.x * b.x + z * t).to_degrees()
+        };
         let mut turns = Vec::new();
         for row in 0..rows {
-            let ring: Vec<f32> = (row * sides..(row + 1) * sides)
-                .map(|i| {
-                    let (a, b) = (points[i], posed[i]);
-                    let axis = bones.iter().find(|b| b.name == "spine_01").unwrap().at.z;
-                    let (z, t) = (a.z - axis, b.z - axis);
-                    (z * b.x - a.x * t).atan2(a.x * b.x + z * t).to_degrees()
-                })
-                .collect();
+            let ring: Vec<f32> = (row * sides..(row + 1) * sides).map(turn).collect();
             let mean = ring.iter().sum::<f32>() / sides as f32;
             let spread = ring.iter().fold(0f32, |m, t| m.max((t - mean).abs()));
             turns.push((mean, spread));
@@ -459,6 +526,36 @@ fn the_trunk_twists_ring_by_ring() {
                 }
             }
         }
+        // The hips of the trousers and the belt, the same way, from the crotch up.
+        let mut hips: Vec<(f32, f32, f32)> = Vec::new();
+        let mut start = 0;
+        for piece in wide(1.0) {
+            let rings: Vec<(usize, usize)> = match piece.name.as_str() {
+                "zk_belt" => (0..2).map(|k| (k * 16, 16)).collect(),
+                "zk_trousers" => (0..4).map(|k| (k * 12, 12)).collect(),
+                _ => Vec::new(),
+            };
+            for (from, n) in rings {
+                let ring: Vec<f32> = (start + from..start + from + n).map(turn).collect();
+                let mean = ring.iter().sum::<f32>() / n as f32;
+                let spread = ring.iter().fold(0f32, |m, t| m.max((t - mean).abs()));
+                hips.push((piece.mesh.points[from].y as f32, mean, spread));
+            }
+            start += piece.mesh.points.len();
+        }
+        hips.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let told: Vec<String> = hips.iter().map(|h| format!("{:.1}: {:.0}+-{:.0}", h.0, h.1, h.2)).collect();
+        println!("one mesh {one_mesh}: hips {}", told.join(", "));
+        assert!(hips.iter().all(|h| h.2 < 4.0), "one mesh {one_mesh}: not alike all round, {told:?}");
+        assert!(hips[0].1 < 1.0, "one mesh {one_mesh}: the legs' end turns, {told:?}");
+        for w in hips.windows(2) {
+            let rise = w[1].1 - w[0].1;
+            assert!(rise > -3.0 && rise < 3.0 + 2.0 * (w[1].0 - w[0].0), "one mesh {one_mesh}: a jump, {told:?}");
+        }
+        // Halfway from the crotch to the lower spine the turn has already begun.
+        let at = |y: f32| hips.iter().find(|h| (h.0 - y).abs() < 0.1).unwrap().1;
+        assert!(at(42.0) > at(47.5) * 0.35, "one mesh {one_mesh}: the turn begins too high, {told:?}");
+
         let text: Vec<String> = turns.iter().map(|t| format!("{:.0}+-{:.0}", t.0, t.1)).collect();
         println!("one mesh {one_mesh}: turns {}, worst edge {worst:.2}", text.join(" "));
         assert!(turns.windows(2).all(|w| w[1].0 > w[0].0 - 0.5), "one mesh {one_mesh}: {text:?}");
@@ -468,20 +565,66 @@ fn the_trunk_twists_ring_by_ring() {
     }
 }
 
-/// Out of the trunk a sleeve follows its arm as fully as if nothing was done for the chest.
+/// A sleeve that begins anywhere inside the shirt: where it comes out it moves as the shirt does,
+/// a little farther along the arm it follows the arm.
 #[test]
 fn a_sleeve_follows_its_arm() {
-    let folder = tempfile::tempdir().unwrap();
-    let bound = bound(&character(folder.path(), false, 1.0));
-    for ((name, weights), piece) in bound.iter().zip(pieces()).filter(|b| b.0.0.contains("sleeve")) {
-        let out: Vec<&Named> =
-            weights.iter().zip(&piece.mesh.points).filter(|(_, p)| p.x.abs() > SHIRT[2].1).map(|w| w.0).collect();
-        let of = |w: &Named| {
-            w.iter().filter(|w| w.0.starts_with("upperarm") || w.0.starts_with("lowerarm")).map(|w| w.1).sum::<f32>()
+    let mut wrong = Vec::new();
+    for from in [SHOULDER.x, 14.0, 16.5] {
+        let folder = tempfile::tempdir().unwrap();
+        let rig = written(folder.path(), false, 1.0, pieces_with(from));
+        let binding = rig.bind(&|_| ()).unwrap();
+        let weights = binding.weights.concat();
+        let mut rest = weights.iter();
+        let all: Vec<(String, Vec<(DVec3, Named)>)> = pieces_with(from)
+            .into_iter()
+            .map(|piece| {
+                let named = |w: &animwright_autorig::Weights| {
+                    let w = w.iter().filter(|w| w.1 > 0.0);
+                    w.map(|(b, w)| (binding.bones[usize::from(*b)].name.clone(), *w)).collect::<Named>()
+                };
+                (piece.name, piece.mesh.points.iter().zip(rest.by_ref()).map(|(p, w)| (*p, named(w))).collect())
+            })
+            .collect();
+        // How far a point is out of the shirt, across.
+        let out_of = |p: DVec3| {
+            let (across, deep) = girth(p.y.clamp(46.9, 75.1));
+            let (x, z) = (p.x, p.z - BACK);
+            (x.hypot(z)) * (1.0 - 1.0 / ((x / across).powi(2) + (z / deep).powi(2)).sqrt())
         };
-        let least = out.iter().map(|w| of(w)).fold(1.0, f32::min);
-        let mean = out.iter().map(|w| of(w)).sum::<f32>() / out.len() as f32;
-        println!("{name}: {} points out of the trunk, arm at least {least:.2}, mean {mean:.2}", out.len());
-        assert!(least > 0.9, "{name}: {least}");
+        let of = |w: &Named| {
+            let arm = ["upperarm", "lowerarm", "hand"];
+            w.iter().filter(|w| arm.iter().any(|b| w.0.starts_with(b))).map(|w| w.1).sum::<f32>()
+        };
+        for (name, points) in all.iter().filter(|a| a.0.contains("sleeve")) {
+            let out: Vec<_> = points.iter().filter(|(p, _)| out_of(*p) > 3.0).collect();
+            let least = out.iter().map(|w| of(&w.1)).fold(1.0, f32::min);
+            // Where it comes out of the shirt, both move nearly alike.
+            let apart = points
+                .iter()
+                .filter(|(p, _)| out_of(*p).abs() < 1.0)
+                .map(|(p, w)| {
+                    let near = all[0].1.iter().min_by(|a, b| a.0.distance(*p).total_cmp(&b.0.distance(*p))).unwrap();
+                    (of(w) - of(&near.1)).abs()
+                })
+                .fold(0.0, f32::max);
+            println!(
+                "from {from} {name}: arm at least {least:.2} on {} points out, {apart:.2} apart at the seam",
+                out.len()
+            );
+            if !(least > 0.84 && apart < 0.15) {
+                wrong.push(format!("from {from} {name}: arm {least:.2}, seam {apart:.2}"));
+            }
+        }
+        // The arm swings down about a joint deep inside the shirt, so some of the two still cross. But
+        // the sleeve does not stand off the shirt all round.
+        for pose in binding.poses.iter().filter(|p| p.name != "fists") {
+            let sleeves = pose.damage.iter().filter(|d| d.piece.contains("sleeve"));
+            let lifted: usize = sleeves.filter(|d| format!("{:?}", d.harm) == "Lifted").map(|d| d.places).sum();
+            if lifted > 25 {
+                wrong.push(format!("from {from} {}: the sleeves stand off in {lifted} places", pose.name));
+            }
+        }
     }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
