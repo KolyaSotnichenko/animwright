@@ -1,8 +1,9 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use glam::DVec3;
+use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::anatomy::{self, Forward};
@@ -11,7 +12,7 @@ use crate::creature::Plan;
 use crate::detail::{Details, attach, cloth};
 use crate::skeleton::Skeleton;
 use crate::solve::Frame;
-use crate::{Error, Result, biped, creature, object};
+use crate::{Error, Result, biped, creature, object, own};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Side {
@@ -146,6 +147,9 @@ pub struct Character {
     /// What a creature or an object is made of. Found from the model when left out.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub part: Vec<anatomy::Part>,
+    /// The nodes that the motion files kept beside the character move, by their names. Not of the file.
+    #[serde(skip)]
+    pub moved: BTreeSet<String>,
 }
 
 fn is_default<T: Default + PartialEq>(value: &T) -> bool {
@@ -156,7 +160,7 @@ impl Character {
     /// Reads the file alone, without the model.
     pub fn read(path: &Path) -> Result<Self> {
         let invalid = |what: String| Error::Invalid(format!("{}: {what}", path.display()));
-        let character: Self = toml::from_str(&crate::read_text(path)?).map_err(|e| {
+        let mut character: Self = toml::from_str(&crate::read_text(path)?).map_err(|e| {
             let text = e.to_string();
             match text.contains("missing field `model`") {
                 true => invalid(format!(
@@ -167,6 +171,7 @@ impl Character {
             }
         })?;
         character.validate().map_err(|e| invalid(e.to_string()))?;
+        character.moved = own::moved_by_files(path.parent().unwrap_or(Path::new("")));
         Ok(character)
     }
 
@@ -209,7 +214,10 @@ impl Character {
     pub fn load(path: &Path) -> Result<(Self, Rig)> {
         let mut character = Self::read(path)?;
         character.model = path.parent().unwrap_or(Path::new("")).join(&character.model);
-        let rig = Rig::from_glb(&crate::read(&character.model)?, &character)?;
+        let model = crate::read(&character.model)?;
+        let folder = character.model.parent().unwrap_or(Path::new(""));
+        let whole = crate::textures::embed(&model, folder)?.0;
+        let rig = Rig::from_glb(whole.as_deref().unwrap_or(&model), &character)?;
         Ok((character, rig))
     }
 }
@@ -306,6 +314,9 @@ pub struct Rig {
     pub mesh: Mesh,
     /// Fingers, face and cloth.
     pub details: Details,
+    /// What lies over what, found at the first check. Only for a model whose skeleton Animwright made
+    /// and that has thin things over its body.
+    pub(crate) layers: Option<std::sync::Arc<std::sync::OnceLock<crate::shell::Layers>>>,
 }
 
 /// Height of the example that the default limits were chosen on.
@@ -494,9 +505,7 @@ impl Rig {
                 (biped::bones(&names), biped::feet(&joints), biped::channels())
             }
         };
-        for points in surface.values_mut() {
-            *points = outline(points);
-        }
+        surface.par_iter_mut().for_each(|(_, points)| *points = outline(points));
         let mut found = skeleton.found.clone();
         for chain in &found.fingers {
             if let Some(tip) = chain.tip {
@@ -512,7 +521,11 @@ impl Rig {
             }
             false => surface.values().flatten().map(|p| p.z).fold(joints[&Bone::Head].z, f64::max),
         };
+        let marked = document.as_json().asset.extras.as_ref().is_some_and(|extras| {
+            serde_json::from_str::<serde_json::Value>(extras.get()).is_ok_and(|v| v[crate::shell::MARK] == true)
+        });
         let mut rig = Self {
+            layers: marked.then(Default::default),
             kind: character.kind,
             bones,
             feet,

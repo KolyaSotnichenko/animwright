@@ -151,7 +151,7 @@ channels = ["hips_turn.yaw", "chest.yaw"]
 
 ## Another character
 
-`animwright carry <character.toml> <other/character.toml>` takes the whole set to another character of the same kind. Steps are fitted to the new legs and every clip is checked. Fix only the clips that fail there, and look at the rest once: another body can pass every check and still look wrong.
+`animwright carry <character.toml> <other/character.toml>` takes the whole set to another character of the same kind. Steps are fitted to the new legs and every clip is checked. Motion files added to it (`motions/`) go along where the bones suit. Fix only the clips that fail there, and look at the rest once: another body can pass every check and still look wrong.
 
 ## Common mistakes
 
@@ -161,5 +161,6 @@ channels = ["hips_turn.yaw", "chest.yaw"]
 - **Weapon or hand below the ground:** the chest leans, see above. Or `[lag]` still carries it down after the body has stopped: lower its lag, and key it a little higher at the landing.
 - **Jump or step in the air:** raise the feet together with the hips, or use `legs_hang` on a creature. On landing, put the feet down first and let the hips sink after them.
 - **Body comes through the cloth, or the cloth stretches:** the body moves too far in one frame there. Give it a frame more, or make the cloth stiffer. If it is crushed where nobody sees it, set `max_cloth_overlap`.
+- **A line about clothes (`! clothes`):** a warning about how a shirt, belt or other piece lies over the body in some frames, for a model that Animwright gave a skeleton. It does not fail the clip, and no pose has to be changed for it unless the pictures show it. If they do, bend less in those frames. Skin damage is reported in full by `bind`.
 - **Strike at the wrong frame:** a key stands on the hit and the motion slows into it. Read "Between keys". `hit_frame` allows one frame either way; when the person named an exact frame, read the frame that `check` prints. If it is too early, key the weapon one frame before the hit, only a little past the top of its path; if too late, shorten what follows the hit.
 - **Strike has no force:** "the strike is weak" means that the same limb moves almost as fast at another moment, often while it is lifted. Slow that part down or give the strike fewer frames. Then the hips should lead, then the chest, then the arm, and the body must move into the blow.

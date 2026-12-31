@@ -22,10 +22,12 @@ pub enum Kind {
     Cloth,
     Limit,
     Through,
+    /// Clothes and other thin things over the body.
+    Pieces,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 11] = [
+    pub const ALL: [Kind; 12] = [
         Kind::Hit,
         Kind::Force,
         Kind::Slide,
@@ -35,6 +37,7 @@ impl Kind {
         Kind::Fingers,
         Kind::Face,
         Kind::Cloth,
+        Kind::Pieces,
         Kind::Limit,
         Kind::Through,
     ];
@@ -52,6 +55,7 @@ impl Kind {
             Kind::Cloth => "cloth",
             Kind::Limit => "limit",
             Kind::Through => "through",
+            Kind::Pieces => "pieces",
         }
     }
 }
@@ -65,6 +69,8 @@ pub struct Check {
     pub frames: RangeInclusive<usize>,
     pub value: f64,
     pub limit: f64,
+    /// For a piece over the body: what is wrong with it in the worst frame, and which frame that is.
+    pub damage: Option<(usize, crate::shell::Damage)>,
 }
 
 #[derive(Debug, Clone)]
@@ -86,11 +92,23 @@ impl Check {
     pub fn passed(&self) -> bool {
         self.value <= self.limit
     }
+
+    /// Whether going over the limit fails the clip. How the skin lies under clothes is only told:
+    /// no clip can mend it.
+    pub fn counts(&self) -> bool {
+        self.kind != Kind::Pieces
+    }
 }
 
 impl Report {
+    /// What fails the clip.
     pub fn issues(&self) -> impl Iterator<Item = &Check> {
-        self.checks.iter().filter(|c| !c.passed())
+        self.checks.iter().filter(|c| !c.passed() && c.counts())
+    }
+
+    /// What is wrong and does not fail it.
+    pub fn warnings(&self) -> impl Iterator<Item = &Check> {
+        self.checks.iter().filter(|c| !c.passed() && !c.counts())
     }
 
     pub fn passed(&self) -> bool {
@@ -105,7 +123,8 @@ impl Report {
 
     /// How much of the allowed limits is used up, for ranking variants.
     pub fn strain(&self) -> f64 {
-        self.checks.iter().map(|c| c.value / c.limit.max(1e-9)).map(|x| if x > 1.0 { 10.0 * x } else { x }).sum()
+        let shares = self.checks.iter().filter(|c| c.counts()).map(|c| c.value / c.limit.max(1e-9));
+        shares.map(|x| if x > 1.0 { 10.0 * x } else { x }).sum()
     }
 }
 
@@ -156,6 +175,7 @@ pub fn check(clip: &Clip, rig: &Rig, motion: &Motion) -> Report {
     }
 
     detail::check(clip, rig, frames, &mut checks);
+    crate::shell::check(clip, rig, frames, &mut checks);
     for fault in object::faults(clip, rig, frames) {
         match fault {
             Fault::Limit(what, over) => worst(Kind::Limit, &over, 0.0, what, &mut checks),
@@ -178,6 +198,7 @@ pub fn check(clip: &Clip, rig: &Rig, motion: &Motion) -> Report {
             frames: frame..=frame,
             value: off as f64,
             limit: 1.0,
+            damage: None,
         });
         if let Some((other, speed)) = rival(&speeds, frame - 1) {
             checks.push(Check {
@@ -186,6 +207,7 @@ pub fn check(clip: &Clip, rig: &Rig, motion: &Motion) -> Report {
                 frames: other + 1..=other + 1,
                 value: speed / speeds[frame - 1].max(1e-9),
                 limit: require.max_rival_speed.unwrap_or(0.85),
+                damage: None,
             });
         }
     }
@@ -261,7 +283,7 @@ pub(crate) fn worst(kind: Kind, values: &[f64], limit: f64, what: String, checks
     let Some(peak) = (0..values.len()).max_by(|a, b| values[*a].total_cmp(&values[*b])) else { return };
     let start = (0..peak).rev().take_while(|i| values[*i] > limit).last().unwrap_or(peak);
     let end = (peak..values.len()).take_while(|i| values[*i] > limit).last().unwrap_or(peak);
-    checks.push(Check { kind, what, frames: start..=end, value: values[peak], limit });
+    checks.push(Check { kind, what, frames: start..=end, value: values[peak], limit, damage: None });
 }
 
 /// Measures every stretch of contact separately and records the worst. When the character runs in
@@ -303,6 +325,7 @@ fn foot_slide(clip: &Clip, rig: &Rig, foot: &Foot, frames: &[Frame], on: &[bool]
                 frames: start..=end,
                 value: slide,
                 limit,
+                damage: None,
             });
         }
         start = end + 1;

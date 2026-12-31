@@ -101,6 +101,79 @@ fn human(change: impl Fn(&mut RigFile)) -> (tempfile::TempDir, AutoRig) {
     (folder, rig)
 }
 
+/// The example with joints marked by hand, while its sword was part of the model. `ahead` moves all of
+/// them forward, in percent of the height.
+fn marked_human(hide: &[&str], ahead: f64) -> (tempfile::TempDir, AutoRig) {
+    let folder = tempfile::tempdir().unwrap();
+    let model = folder.path().join("human.glb");
+    std::fs::copy(Path::new(HUMAN).join("human.glb"), &model).unwrap();
+    let mut file = RigFile::new(&model).unwrap();
+    file.replace_skeleton = true;
+    file.hide = hide.iter().map(|h| (*h).to_owned()).collect();
+    for (name, left, up, forward) in [
+        ("chest", 0.0, 70.8, None),
+        ("foot_l", 11.8, 5.4, Some(-22.4)),
+        ("foot_r", -11.2, 5.4, Some(-22.4)),
+        ("hand_l", 28.9, 61.4, Some(-11.2)),
+        ("hand_r", -28.8, 61.5, Some(-11.2)),
+        ("head", 0.0, 89.4, Some(-20.6)),
+        ("hips", 0.0, 54.2, None),
+        ("lower_arm_l", 21.2, 69.1, Some(-20.9)),
+        ("lower_arm_r", -21.2, 69.1, Some(-20.9)),
+        ("lower_leg_l", 9.4, 28.9, None),
+        ("lower_leg_r", -8.9, 28.9, None),
+        ("toes_l", 11.8, 1.5, Some(-14.8)),
+        ("toes_r", -11.5, 1.5, Some(-14.8)),
+        ("upper_arm_l", 11.2, 77.9, Some(-22.4)),
+        ("upper_arm_r", -11.2, 77.9, Some(-22.4)),
+        ("upper_leg_l", 7.0, 51.4, None),
+        ("upper_leg_r", -6.7, 51.4, None),
+    ] {
+        let forward = forward.map(|f: f64| f + ahead);
+        file.joints.insert(name.into(), Joint { left, up, forward, ..Joint::default() });
+    }
+    let path = RigFile::beside(&model);
+    file.save(&path).unwrap();
+    let rig = AutoRig::open(&path, Kind::Biped).unwrap();
+    (folder, rig)
+}
+
+/// Forward is counted from the middle of what is shown, so hiding the sword moves that far back.
+#[test]
+fn joints_left_behind_the_body_do_not_stop_the_binding() {
+    let (_folder, rig) = marked_human(&["Sword"], 0.0);
+    let bound = rig.bind(&|_| ()).unwrap();
+    assert_eq!(bound.whole.len(), 2);
+    // The same joints where the body is now.
+    let (_folder, rig) = marked_human(&["Sword"], 16.1);
+    let bound = rig.bind(&|_| ()).unwrap();
+    assert_eq!(bound.whole, []);
+    assert_eq!(bound.bones.len(), 53);
+    let fists = bound.poses.iter().find(|p| p.name == "fists").unwrap();
+    assert_eq!((&fists.torn, &fists.open), (&Vec::new(), &Vec::new()));
+}
+
+/// Hands whose fingers are limbs of their own are what rigs in use have. Nothing that is done for
+/// other hands may move them by a hair.
+#[test]
+fn the_fingers_of_a_usual_hand_stay_where_they_were() {
+    let (_folder, rig) = marked_human(&[], 0.0);
+    let found = rig.picture(&Sight { near: Some("hand_l".into()), ..Sight::default() }).unwrap().fingers;
+    let was = [
+        "thumb_l = [[28.5, -7.2, 60.4], [27.8, -5.7, 59.6], [27.3, -4.5, 59.1], [26.9, -3.4, 58.5]]",
+        "index_l = [[30.6, -6.0, 59.3], [30.9, -3.9, 57.8], [30.9, -2.5, 56.8], [30.9, -1.3, 56.0]]",
+        "middle_l = [[31.2, -6.7, 58.5], [31.9, -4.9, 56.5], [32.4, -3.6, 55.3], [32.7, -2.5, 54.2]]",
+        "ring_l = [[31.8, -7.6, 58.0], [32.7, -6.2, 56.0], [33.2, -5.4, 54.6], [33.7, -4.6, 53.4]]",
+        "pinky_l = [[32.2, -8.5, 57.4], [32.7, -7.8, 55.8], [33.0, -7.4, 54.8], [33.3, -7.0, 53.9]]",
+        "thumb_r = [[-28.6, -7.1, 60.3], [-27.9, -5.7, 59.6], [-27.2, -4.7, 59.1], [-26.6, -3.8, 58.5]]",
+        "index_r = [[-30.9, -4.0, 58.2], [-30.9, -2.6, 56.9], [-31.0, -1.6, 56.4], [-31.2, -0.5, 56.2]]",
+        "middle_r = [[-31.4, -6.4, 58.2], [-32.0, -4.7, 56.4], [-32.4, -3.6, 55.2], [-32.7, -2.5, 54.2]]",
+        "ring_r = [[-32.1, -7.2, 57.4], [-32.8, -6.0, 55.6], [-33.3, -5.3, 54.5], [-33.7, -4.5, 53.5]]",
+        "pinky_r = [[-32.3, -8.3, 57.0], [-32.7, -7.8, 55.6], [-33.0, -7.3, 54.7], [-33.2, -6.8, 54.0]]",
+    ];
+    assert_eq!(found, was);
+}
+
 #[test]
 fn fingers_are_found_and_close_without_tearing() {
     let (_folder, rig) = human(|_| ());
@@ -1166,4 +1239,418 @@ fn a_knee_is_not_taken_into_a_sleeve_that_hangs_beside_it() {
         upright(p) || arms_out(p) || sleeve || standing(p)
     });
     feet_are_in_the_legs(&rig);
+}
+
+/// The surface of a solid in cubes of `step` percent, over the space that a cartoon body takes.
+fn fine(step: f64, solid: impl Fn(DVec3) -> bool) -> (Vec<f32>, Vec<u32>) {
+    let low = DVec3::new(-58.0, 0.0, -14.0);
+    let size = [116.0, 100.0, 28.0].map(|far: f64| (far / step).ceil() as i32);
+    let at = |c: [i32; 3]| low + DVec3::new(f64::from(c[0]), f64::from(c[1]), f64::from(c[2])) * step;
+    let index = |c: [i32; 3]| ((c[0] * size[1] + c[1]) * size[2] + c[2]) as usize;
+    let cubes = || (0..size[0]).flat_map(|x| (0..size[1]).flat_map(move |y| (0..size[2]).map(move |z| [x, y, z])));
+    let filled: Vec<bool> = cubes().map(|c| solid(at(c) + step / 2.0)).collect();
+    let is = |c: [i32; 3]| (0..3).all(|k| c[k] >= 0 && c[k] < size[k]) && filled[index(c)];
+    let mut known = std::collections::HashMap::new();
+    let (mut points, mut triangles) = (Vec::<f32>::new(), Vec::<u32>::new());
+    for c in cubes().filter(|c| is(*c)) {
+        for (axis, way) in [(0, 1), (0, -1), (1, 1), (1, -1), (2, 1), (2, -1)] {
+            let mut beside = c;
+            beside[axis] += way;
+            if is(beside) {
+                continue;
+            }
+            let (u, v) = if way > 0 { ((axis + 1) % 3, (axis + 2) % 3) } else { ((axis + 2) % 3, (axis + 1) % 3) };
+            let corner = [(0, 0), (1, 0), (1, 1), (0, 1)].map(|(a, b)| {
+                let mut p = c;
+                p[axis] += i32::from(way > 0);
+                p[u] += a;
+                p[v] += b;
+                *known.entry(p).or_insert_with(|| {
+                    points.extend(at(p).to_array().map(|v| (v * 0.017) as f32));
+                    points.len() as u32 / 3 - 1
+                })
+            });
+            triangles.extend([corner[0], corner[1], corner[2], corner[0], corner[2], corner[3]]);
+        }
+    }
+    (points, triangles)
+}
+
+fn round(p: DVec3, a: DVec3, b: DVec3, thick: f64) -> bool {
+    let t = ((p - a).dot(b - a) / (b - a).length_squared()).clamp(0.0, 1.0);
+    p.distance(a + (b - a) * t) < thick
+}
+
+/// A stylised body with level arms that end at the wrists, 36 percent to each side.
+fn cartoon(p: DVec3) -> bool {
+    let limb = |x: f64| round(p, DVec3::new(x, 46.0, 0.0), DVec3::new(x * 7.0 / 6.0, 3.0, 0.0), 4.5);
+    let foot = |x: f64| within(p, [x - 5.0, 0.0, -4.0], [x + 5.0, 5.0, 10.0]);
+    within(p, [-11.0, 44.0, -7.0], [11.0, 78.0, 7.0])
+        || within(p, [-4.0, 76.0, -4.0], [4.0, 82.0, 4.0])
+        || round(p, DVec3::new(0.0, 89.0, 0.0), DVec3::new(0.0, 91.0, 0.0), 9.0)
+        || round(p, DVec3::new(-36.0, 74.0, 0.0), DVec3::new(36.0, 74.0, 0.0), 3.5)
+        || limb(6.0)
+        || limb(-6.0)
+        || foot(7.0)
+        || foot(-7.0)
+}
+
+/// Short thick fingers on a chunky palm, and a thumb that points forward. The right hand of `q` is
+/// the mirror of the left one. `long` is how much of a finger sticks out, in shares of its width.
+fn cartoon_hand(q: DVec3, count: usize, thick: f64, long: f64) -> bool {
+    hand_with_palm(q, 7.0, count, thick, long)
+}
+
+fn hand_with_palm(q: DVec3, palm: f64, count: usize, thick: f64, long: f64) -> bool {
+    let q = DVec3::new(q.x.abs(), q.y, q.z);
+    let (wrist, gap) = (36.0, thick / 3.0);
+    let long = long * thick;
+    let wide = count as f64 * thick + (count as f64 - 1.0) * gap;
+    let finger = |i: usize| {
+        let z = -wide / 2.0 + thick / 2.0 + i as f64 * (thick + gap);
+        let tip = DVec3::new(wrist + palm + long - thick / 2.0, 74.0, z);
+        round(q, DVec3::new(wrist + palm - 1.0, 74.0, z), tip, thick / 2.0)
+    };
+    let thumb = DVec3::new(wrist + palm * 0.35, 74.0, wide / 2.0 - 0.5);
+    within(q, [wrist, 74.0 - thick * 0.75, -wide / 2.0], [wrist + palm, 74.0 + thick * 0.75, wide / 2.0])
+        || (0..count).any(finger)
+        || round(q, thumb, thumb + DVec3::new(0.6, 0.0, 0.8) * (long + 0.5), thick * 0.55)
+}
+
+/// The joints of the cartoon body. Its right side mirrors them.
+fn cartoon_joints(file: &mut RigFile) {
+    for (name, left, up) in [
+        ("hips", 0.0, 48.0),
+        ("chest", 0.0, 66.0),
+        ("head", 0.0, 81.0),
+        ("upper_arm_l", 11.0, 74.0),
+        ("lower_arm_l", 23.0, 74.0),
+        ("hand_l", 36.0, 74.0),
+        ("upper_leg_l", 6.0, 45.0),
+        ("lower_leg_l", 6.5, 25.0),
+        ("foot_l", 7.0, 6.0),
+        ("toes_l", 7.0, 2.0),
+    ] {
+        let forward = Some(if name == "toes_l" { 6.0 } else { 0.0 });
+        file.joints.insert(name.into(), Joint { left, up, forward, ..Joint::default() });
+    }
+}
+
+fn cartoon_with(hands: impl Fn(DVec3) -> bool) -> (tempfile::TempDir, AutoRig) {
+    let folder = tempfile::tempdir().unwrap();
+    let model = folder.path().join("cartoon.glb");
+    let (points, triangles) = fine(0.5, |p| cartoon(p) || hands(p));
+    write_glb(&model, &points, &triangles);
+    let mut file = RigFile::new(&model).unwrap();
+    cartoon_joints(&mut file);
+    let path = RigFile::beside(&model);
+    file.save(&path).unwrap();
+    (folder, AutoRig::open(&path, Kind::Biped).unwrap())
+}
+
+#[test]
+fn short_thick_fingers_of_a_cartoon_are_found() {
+    // A hand with three fingers is not made to have five.
+    for (count, thick, long) in [(4, 2.2, 1.2), (3, 2.8, 1.2), (3, 3.6, 2.0), (4, 3.0, 1.5)] {
+        let (_folder, rig) = cartoon_with(|p| cartoon_hand(p, count, thick, long));
+        let expected: Vec<usize> = (0..=count).collect();
+        for found in rig.fingers().unwrap() {
+            let digits: Vec<usize> = found.iter().map(|f| f.digit).collect();
+            assert_eq!(digits, expected, "{count} fingers {thick} thick, {long} long");
+        }
+        let bound = rig.bind(&|_| ()).unwrap();
+        assert_eq!(bound.whole, []);
+        let fists = bound.poses.iter().find(|p| p.name == "fists").expect("the hands close");
+        // Stubs that close all the way stretch a little, far from what would give the hand up.
+        assert!(fists.torn.iter().all(|t| t.worst < 6.0), "{count} fingers {thick} thick: {:?}", fists.torn);
+    }
+}
+
+#[test]
+fn hands_without_fingers_stay_whole_and_that_is_said() {
+    type Hand = fn(DVec3) -> bool;
+    let stump: Hand = |q| round(q, DVec3::new(36.0, 74.0, 0.0), DVec3::new(42.0, 74.0, 0.0), 3.5);
+    let block: Hand = |q| within(q, [36.0, 71.0, -5.0], [47.0, 77.0, 5.0]);
+    let fist: Hand = |q| {
+        let knuckle = |i: i32| {
+            let z = -4.5 + 3.0 * f64::from(i);
+            round(q, DVec3::new(45.0, 74.0, z), DVec3::new(45.5, 74.0, z), 1.6)
+        };
+        round(q, DVec3::new(41.0, 74.0, -2.0), DVec3::new(41.0, 74.0, 2.0), 5.0) || (0..4).any(knuckle)
+    };
+    let mitten: Hand = |q| {
+        within(q, [36.0, 72.0, -5.0], [43.0, 76.0, 5.0])
+            || round(q, DVec3::new(42.0, 74.0, -1.5), DVec3::new(48.0, 74.0, -1.5), 3.2)
+            || round(q, DVec3::new(39.0, 74.0, 4.0), DVec3::new(43.0, 74.0, 9.0), 1.6)
+    };
+    for (name, hand) in [("stump", stump), ("block", block), ("fist", fist), ("mitten", mitten)] {
+        let (_folder, rig) = cartoon_with(|p| hand(DVec3::new(p.x.abs(), p.y, p.z)));
+        assert!(rig.fingers().unwrap().iter().all(Vec::is_empty), "{name}");
+        if name == "stump" {
+            let bound = rig.bind(&|_| ()).unwrap();
+            let said: Vec<String> = bound.whole.iter().map(|w| w.describe()).collect();
+            let line = |side| {
+                format!(
+                    "hand_{side}: no separate fingers found, it moves as a whole; mark them in [fingers] if it has some"
+                )
+            };
+            assert_eq!(said, [line("l"), line("r")]);
+        }
+    }
+}
+
+/// The cartoon body with a hand of long fingers, as meshes of the names given.
+fn long_fingers(meshes: impl FnOnce(Vec<f32>, Vec<u32>) -> Vec<Mesh>) -> (tempfile::TempDir, AutoRig) {
+    let folder = tempfile::tempdir().unwrap();
+    let model = folder.path().join("cartoon.glb");
+    let (points, triangles) = fine(0.5, |p| cartoon(p) || hand_with_palm(p, 7.0, 4, 2.2, 3.0));
+    write_meshes(&model, &meshes(points, triangles));
+    let mut file = RigFile::new(&model).unwrap();
+    cartoon_joints(&mut file);
+    let path = RigFile::beside(&model);
+    file.save(&path).unwrap();
+    (folder, AutoRig::open(&path, Kind::Biped).unwrap())
+}
+
+/// A nail on each finger of both hands, each a small box of its own that lies flush in the skin.
+fn nails() -> Mesh {
+    let mut nails: Mesh = ("Nails", Vec::new(), Vec::new());
+    let thumb = DVec3::new(38.45, 74.85, 5.0) + DVec3::new(0.6, 0.0, 0.8) * 5.8;
+    let fingers = (0..4).map(|i| DVec3::new(47.9, 74.85, -4.4 + 2.933 * f64::from(i)));
+    for at in fingers.chain([thumb]) {
+        for side in [1.0, -1.0] {
+            let start = nails.1.len() as u32 / 3;
+            for k in 0..8u32 {
+                let s = |b: u32| if k >> b & 1 == 1 { 1.0 } else { -1.0 };
+                let p = DVec3::new(side * (at.x + 0.8 * s(0)), at.y + 0.15 * s(1), at.z + 0.5 * s(2));
+                nails.1.extend(p.to_array().map(|v| (v * 0.017) as f32));
+            }
+            for [a, b, c, d] in [[0, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]] {
+                nails.2.extend([a, b, c, a, c, d].map(|k: u32| start + k));
+            }
+        }
+    }
+    nails
+}
+
+/// The same body with the last third of every finger as a closed piece of its own, which begins a
+/// hair beyond where the rest ends.
+fn last_segments() -> Vec<Mesh> {
+    let whole = |p: DVec3| cartoon(p) || hand_with_palm(p, 7.0, 4, 2.2, 3.0);
+    let end = |p: DVec3| {
+        let (x, z) = (p.x.abs(), p.z);
+        let thumb = (x - 38.45) * 0.6 + (z - 5.0) * 0.8;
+        x > 47.0 || (z > 6.5 && thumb > 5.0)
+    };
+    let (points, triangles) = fine(0.5, |p| whole(p) && !end(p));
+    let (mut ends, of_ends) = fine(0.5, |p| whole(p) && end(p));
+    ends.chunks_mut(3).for_each(|p| p[0] += 0.03 * 0.017 * p[0].signum());
+    vec![("Body", points, triangles), ("Ends", ends, of_ends)]
+}
+
+/// A nail or the last segment of a finger is a piece of its own and no finger: the fingers stay
+/// where they are found in the whole hand.
+#[test]
+fn a_piece_at_the_end_of_a_finger_is_not_taken_for_it() {
+    let (_plain_folder, plain) = long_fingers(|points, triangles| vec![("Body", points, triangles)]);
+    let plain = plain.fingers().unwrap();
+    assert!(plain.iter().all(|hand| hand.len() == 5), "{plain:?}");
+    let with_nails = long_fingers(|points, triangles| vec![("Body", points, triangles), nails()]);
+    for (name, (_folder, rig)) in [("nails", with_nails), ("segments", long_fingers(|_, _| last_segments()))] {
+        let found = rig.fingers().unwrap();
+        for (found, plain) in found.iter().zip(&plain) {
+            assert_eq!(found.len(), plain.len(), "{name}");
+            for (found, plain) in found.iter().zip(plain) {
+                // In percent of the height, which is 100. A piece of its own changes a little what is seen.
+                let off = found.at.iter().zip(plain.at).map(|(a, b)| a.distance(b) / 0.017).fold(0.0, f32::max);
+                assert!(off < 1.5, "{name}: finger {} is {off} off", plain.digit);
+            }
+        }
+        let bound = rig.bind(&|_| ()).unwrap();
+        let fists = bound.poses.iter().find(|p| p.name == "fists").unwrap();
+        assert!(fists.fingers.is_empty() && fists.open.is_empty(), "{name}: {:?} {:?}", fists.fingers, fists.open);
+    }
+}
+
+/// A mesh with a name of its own.
+type Mesh = (&'static str, Vec<f32>, Vec<u32>);
+
+fn write_meshes(path: &Path, meshes: &[Mesh]) {
+    let mut data: Vec<u8> = Vec::new();
+    let (mut views, mut accessors, mut shapes, mut nodes) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    for (i, (name, points, triangles)) in meshes.iter().enumerate() {
+        let from = data.len();
+        data.extend(points.iter().flat_map(|v| v.to_le_bytes()));
+        let split = data.len();
+        data.extend(triangles.iter().flat_map(|v| v.to_le_bytes()));
+        views.push(json!({"buffer": 0, "byteOffset": from, "byteLength": split - from}));
+        views.push(json!({"buffer": 0, "byteOffset": split, "byteLength": data.len() - split}));
+        accessors.push(json!({"bufferView": 2 * i, "componentType": 5126, "count": points.len() / 3, "type": "VEC3",
+                              "min": [-9, -9, -9], "max": [9, 9, 9]}));
+        accessors
+            .push(json!({"bufferView": 2 * i + 1, "componentType": 5125, "count": triangles.len(), "type": "SCALAR"}));
+        shapes.push(json!({"primitives": [{"attributes": {"POSITION": 2 * i}, "indices": 2 * i + 1}]}));
+        nodes.push(json!({"name": name, "mesh": i}));
+    }
+    let mut text = json!({
+        "asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": (0..meshes.len()).collect::<Vec<_>>()}],
+        "nodes": nodes, "meshes": shapes, "buffers": [{"byteLength": data.len()}], "bufferViews": views,
+        "accessors": accessors
+    })
+    .to_string();
+    while !text.len().is_multiple_of(4) {
+        text.push(' ');
+    }
+    let mut out = b"glTF".to_vec();
+    out.extend([2, (28 + text.len() + data.len()) as u32, text.len() as u32].iter().flat_map(|v| v.to_le_bytes()));
+    out.extend(b"JSON");
+    out.extend(text.as_bytes());
+    out.extend((data.len() as u32).to_le_bytes());
+    out.extend(b"BIN\0");
+    out.extend(data);
+    std::fs::write(path, out).unwrap();
+}
+
+/// Adds a tube around a line. Its section has the half widths `half` along `across`, and is the
+/// rounder the nearer `round` is to 1. `skip` leaves out what is inside an armhole.
+fn tube(
+    mesh: &mut Mesh,
+    [from, to]: [DVec3; 2],
+    across: [DVec3; 2],
+    half: [f64; 2],
+    round: f64,
+    skip: &dyn Fn(DVec3) -> bool,
+) {
+    const AROUND: u32 = 48;
+    let rows = from.distance(to).ceil() as u32;
+    let start = mesh.1.len() as u32 / 3;
+    let mut places = Vec::new();
+    for row in 0..=rows {
+        let center = from.lerp(to, f64::from(row) / f64::from(rows));
+        for k in 0..AROUND {
+            let turn = f64::from(k) / f64::from(AROUND) * std::f64::consts::TAU;
+            let shape = |v: f64| v.signum() * v.abs().powf(round);
+            let p = center + across[0] * shape(turn.cos()) * half[0] + across[1] * shape(turn.sin()) * half[1];
+            places.push(p);
+            mesh.1.extend(p.to_array().map(|v| (v * 0.017) as f32));
+        }
+    }
+    for row in 0..rows {
+        for k in 0..AROUND {
+            let at = |row: u32, k: u32| row * AROUND + k % AROUND;
+            for t in
+                [[at(row, k), at(row + 1, k), at(row + 1, k + 1)], [at(row, k), at(row + 1, k + 1), at(row, k + 1)]]
+            {
+                if !t.iter().all(|i| skip(places[*i as usize])) {
+                    mesh.2.extend(t.map(|i| start + i));
+                }
+            }
+        }
+    }
+}
+
+/// The cartoon body in a shirt, a collar and a belt of separate flaps, each a thin shell `off`
+/// percent from the body.
+fn dressed_cartoon(off: f64) -> (tempfile::TempDir, AutoRig) {
+    let v = DVec3::new;
+    let (points, triangles) = fine(0.8, |p| cartoon(p) || hand_with_palm(p, 6.0, 4, 2.6, 1.6));
+    let body: Mesh = ("Body", points, triangles);
+    let mut shirt: Mesh = ("Shirt", Vec::new(), Vec::new());
+    let armhole = |p: DVec3| p.x.abs() > 9.0 && (p.y - 74.0).hypot(p.z) < 3.5 + off;
+    tube(
+        &mut shirt,
+        [v(0.0, 53.0, 0.0), v(0.0, 76.0, 0.0)],
+        [DVec3::X, DVec3::Z],
+        [11.0 + off, 7.0 + off],
+        0.3,
+        &armhole,
+    );
+    for side in [1.0, -1.0] {
+        let ends = [v(12.0 * side, 74.0, 0.0), v(24.0 * side, 74.0, 0.0)];
+        tube(&mut shirt, ends, [DVec3::Y * side, DVec3::Z], [3.5 + off; 2], 1.0, &|_| false);
+    }
+    let mut collar: Mesh = ("Collar", Vec::new(), Vec::new());
+    let around = [4.0 + off; 2];
+    tube(&mut collar, [v(0.0, 77.0, 0.0), v(0.0, 79.0, 0.0)], [DVec3::X, DVec3::Z], around, 0.3, &|_| false);
+    // Twelve flaps with small gaps between them, as a net of straps is made.
+    let mut belt: Mesh = ("Belt", Vec::new(), Vec::new());
+    for flap in 0..12 {
+        let start = belt.1.len() as u32 / 3;
+        for row in 0..=6 {
+            for k in 0..=4 {
+                let turn = (f64::from(flap) + 0.04 + 0.23 * f64::from(k)) / 12.0 * std::f64::consts::TAU;
+                let shape = |v: f64| v.signum() * v.abs().powf(0.3);
+                let p = v(
+                    shape(turn.cos()) * (11.0 + off),
+                    46.0 + 4.0 * f64::from(row) / 6.0,
+                    shape(turn.sin()) * (7.0 + off),
+                );
+                belt.1.extend(p.to_array().map(|v| (v * 0.017) as f32));
+            }
+        }
+        for (row, k) in (0..6).flat_map(|row| (0..4).map(move |k| (row, k))) {
+            let at = |row: u32, k: u32| start + row * 5 + k;
+            belt.2.extend([
+                at(row, k),
+                at(row + 1, k),
+                at(row + 1, k + 1),
+                at(row, k),
+                at(row + 1, k + 1),
+                at(row, k + 1),
+            ]);
+        }
+    }
+    let folder = tempfile::tempdir().unwrap();
+    let model = folder.path().join("dressed.glb");
+    write_meshes(&model, &[body, shirt, collar, belt]);
+    let mut file = RigFile::new(&model).unwrap();
+    cartoon_joints(&mut file);
+    let path = RigFile::beside(&model);
+    file.save(&path).unwrap();
+    (folder, AutoRig::open(&path, Kind::Biped).unwrap())
+}
+
+#[test]
+fn clothes_that_lie_over_the_body_move_with_it() {
+    // Close, far enough for a sleeve and the side of the shirt to be joined up in the voxels, and loose.
+    for off in [1.0, 2.8, 3.0] {
+        let (_folder, rig) = dressed_cartoon(off);
+        let bound = rig.bind(&|_| ()).unwrap();
+        for pose in bound.poses.iter().filter(|p| p.name != "fists") {
+            assert_eq!(pose.damage, [], "{off} {}", pose.name);
+            assert_eq!(pose.torn, [], "{off} {}", pose.name);
+        }
+    }
+}
+
+#[test]
+fn a_clip_is_checked_for_what_lies_over_the_body() {
+    let (_folder, rig) = dressed_cartoon(2.8);
+    let saved = rig.save(&rig.bind(&|_| ()).unwrap()).unwrap();
+    let (_, mut new) = Character::load(&saved.character).unwrap();
+    let lean = "name = \"t\"\nframes = 20\n[[key]]\nframe = 0\n[key.set]\nchest = [0, 0, 0]\n\
+                [[key]]\nframe = 10\n[key.set]\nchest = [10, 25, 0]\n";
+    let clip = Clip::parse(lean).unwrap();
+    let lines = |rig: &core::Rig| {
+        let report = check(&clip, rig, &solve(&clip, rig));
+        report.checks.into_iter().filter(|c| c.kind == core::check::Kind::Pieces).collect::<Vec<_>>()
+    };
+    let right = lines(&new);
+    assert!(!right.is_empty() && right.iter().all(|c| c.passed()), "{right:?}");
+
+    // A shirt that goes only half the way of the body under it, as with weights of its own.
+    let shirt = new.mesh.parts.iter().find(|p| p.node == "Shirt").unwrap().vertices.clone();
+    for vertex in &mut new.mesh.vertices[shirt] {
+        vertex.weights.iter_mut().for_each(|w| w.1 /= 2.0);
+        vertex.weights.push((Bone::Hips, 0.5));
+    }
+    let wrong = lines(&new);
+    let shirt: Vec<_> = wrong.iter().filter(|c| !c.passed() && c.what.starts_with("Shirt at ")).collect();
+    // One line for the piece, however many things are wrong with it and in however many frames.
+    let [shirt] = shirt.as_slice() else { panic!("{wrong:?}") };
+    assert!(shirt.what.contains("the body comes through it") && shirt.frames.contains(&10), "{shirt:?}");
+    // It is told and does not fail the clip, because nobody can repair skin from a clip.
+    let report = check(&clip, &new, &solve(&clip, &new));
+    assert!(report.warnings().any(|c| c.what == shirt.what));
+    assert!(report.issues().all(|c| c.kind != core::check::Kind::Pieces), "{:?}", report.issues().collect::<Vec<_>>());
 }

@@ -3,6 +3,7 @@
 //! `character.toml` and the clip, so nothing here is about any one kind of object.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::sync::OnceLock;
 
 use glam::{DMat3, DMat4, DQuat, DVec3};
 use rayon::prelude::*;
@@ -18,7 +19,7 @@ use crate::rig::{Bone, Character, Kind, Mesh, Rig, RigBone};
 use crate::skeleton::{Joints, Skeleton};
 use crate::solid::{Solid, sample};
 use crate::solve::{Curves, Frame, Placed};
-use crate::{Error, Result, material};
+use crate::{Error, Result, material, own};
 
 /// How a part may move in one way: `slide`, `turn` or `size` of a `[[part]]`.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -70,7 +71,27 @@ pub struct Piece {
     pub low: DVec3,
     pub high: DVec3,
     /// What the checks of parts that pass through each other need, one for each bone.
-    solids: Vec<Option<Hull>>,
+    solids: Vec<Solids>,
+}
+
+/// The triangles that a bone moves, and the simple shape around them once a check has asked for it.
+/// Building it takes seconds for a large model, and a picture of the model does without it.
+#[derive(Debug, Clone)]
+struct Solids {
+    triangles: Vec<[DVec3; 3]>,
+    /// Small parts of a large object need no more detail than the whole.
+    least: f64,
+    built: OnceLock<Option<Hull>>,
+}
+
+impl Solids {
+    fn hull(&self) -> Option<&Hull> {
+        let build = || {
+            let solid = Solid::new(&self.triangles)?;
+            Some(Hull { solid, points: sample(&self.triangles, self.least) })
+        };
+        self.built.get_or_init(build).as_ref()
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -190,6 +211,10 @@ pub(crate) fn prepare(model: &[u8], character: &Character) -> Result<Option<Vec<
     for part in &character.part {
         wanted.extend(named(part, &names)?);
     }
+    // What a motion of a file moves has to be able to move, whether or not it was called a part.
+    if !character.part.is_empty() {
+        wanted.extend(animated(&document, &character.moved));
+    }
 
     let scene = document.default_scene().or_else(|| document.scenes().next());
     let Some(scene) = scene else { return invalid("the model has no scene".into()) };
@@ -254,6 +279,13 @@ pub(crate) fn prepare(model: &[u8], character: &Character) -> Result<Option<Vec<
 
 fn matrix(m: [[f32; 4]; 4]) -> DMat4 {
     glam::Mat4::from_cols_array_2d(&m).as_dmat4()
+}
+
+/// The nodes that the model's own animations move, or the motion files beside the character.
+pub(crate) fn animated(document: &gltf::Document, by_files: &BTreeSet<String>) -> BTreeSet<usize> {
+    let own = own::moved(document).map(|node| node.index());
+    let named = document.nodes().filter(|n| n.name().is_some_and(|name| by_files.contains(name)));
+    own.chain(named.map(|n| n.index())).collect()
 }
 
 /// The nodes that a part names. A name that ends in `*` stands for every node that starts so, in the
@@ -391,11 +423,13 @@ pub fn posed(rig: &Rig, channel: &str, value: f64) -> Frame {
         Some(c) => c.default.clone(),
         None => vec![0.0; 3],
     };
-    solve_frame(&pose, rig)
+    let mut frame = solve_frame(&pose, rig);
+    crate::detail::hold(rig, &mut frame);
+    frame
 }
 
 /// Reads a model that `prepare` has seen: every part is a joint, and one joint carries all others.
-pub(crate) fn find(joints: &Joints, character: &Character) -> Result<Build> {
+pub(crate) fn find(joints: &Joints, character: &Character, moved: &BTreeSet<usize>) -> Result<Build> {
     let is_top = |i: &&usize| !joints.line(**i).skip(1).any(|p| joints.all.contains(&p));
     let Some(root) = joints.all.iter().find(is_top).copied() else {
         return invalid("the model has nothing that can move".into());
@@ -439,6 +473,22 @@ pub(crate) fn find(joints: &Joints, character: &Character) -> Result<Build> {
             nodes.truncate(1);
         }
         parts.push(PartNodes { given: given.clone(), nodes, parent: None });
+    }
+    // What is no part but moves in a motion of a file is one that no pose can set.
+    if !character.part.is_empty() {
+        let given: HashSet<usize> = parts.iter().flat_map(|p| &p.nodes).chain(follows.keys()).copied().collect();
+        let mut order: Vec<usize> =
+            moved.iter().copied().filter(|i| *i != root && joints.all.contains(i) && !given.contains(i)).collect();
+        order.sort_by_key(|i| (depth(*i), *i));
+        for node in order {
+            let base = Some(plain(joints.names[node])).filter(|n| !n.is_empty() && n != BODY && n != "weapon");
+            let base = base.unwrap_or_else(|| format!("node_{node}"));
+            let free = |n: &String| parts.iter().all(|p| p.given.name != *n);
+            let name =
+                std::iter::once(base.clone()).chain((2..).map(|i| format!("{base}_{i}"))).find(free).unwrap_or(base);
+            let given = Part { name, still: true, ..Part::default() };
+            parts.push(PartNodes { given, nodes: vec![node], parent: None });
+        }
     }
     let mut owner: HashMap<usize, usize> = HashMap::new();
     for (i, part) in parts.iter().enumerate() {
@@ -520,7 +570,8 @@ pub(crate) fn plan(
     let given: Vec<&Part> = std::iter::once(&body).chain(build.parts.iter().map(|p| &p.given)).collect();
     let mut drives: Vec<[Option<Drive>; 3]> = Vec::new();
     for part in &given {
-        let free = part.slide.is_none() && part.turn.is_none() && part.size.is_none() && part.aim.is_none();
+        let free =
+            !part.still && part.slide.is_none() && part.turn.is_none() && part.size.is_none() && part.aim.is_none();
         let track = part.kind == PartKind::Track;
         let fill = |own: &Option<Drive>, wanted: bool| own.clone().or_else(|| (free && wanted).then(Drive::default));
         let own = [fill(&part.slide, true), fill(&part.turn, !track), fill(&part.size, !track)];
@@ -618,8 +669,9 @@ pub(crate) fn plan(
 
     let places = || mesh.vertices.iter().map(|v| v.position);
     let whole = places().fold(DVec3::MIN, DVec3::max) - places().fold(DVec3::MAX, DVec3::min);
-    // Small parts of a large object need no more detail than the whole.
     let least = whole.length() / 150.0;
+    // Sorted by bone in one pass, and then each bone by itself: a large model has many of both.
+    let mut moved = triangles_of(mesh);
     let mut pieces: Vec<Piece> = Vec::new();
     for (i, (part, own)) in given.iter().zip(&drives).enumerate() {
         let nodes = i.checked_sub(1).map_or(vec![build.root], |p| build.parts[p].nodes.clone());
@@ -655,8 +707,13 @@ pub(crate) fn plan(
         } else {
             None
         };
-        let hulls: Vec<Option<(Vec<[DVec3; 3]>, Hull)>> = bones.iter().map(|b| hull(*b, mesh, least)).collect();
-        let corners = || hulls.iter().flatten().flat_map(|(t, _)| t.iter().flatten().copied());
+        let solids: Vec<Solids> = bones
+            .iter()
+            .map(|b| Solids { triangles: moved.remove(b).unwrap_or_default(), least, built: OnceLock::new() })
+            .collect();
+        // What has no surface at all has no size.
+        let filled = solids.iter().filter(|s| s.triangles.iter().any(crate::solid::has_area));
+        let corners = || filled.clone().flat_map(|s| s.triangles.iter().flatten().copied());
         let tip =
             corners().max_by(|a, b| a.distance_squared(pivot).total_cmp(&b.distance_squared(pivot))).unwrap_or(pivot);
         let low = corners().reduce(DVec3::min).unwrap_or(pivot);
@@ -667,7 +724,7 @@ pub(crate) fn plan(
             size: motor(&part.name, "size", "_size", &own[2])?,
             name: part.name.clone(),
             parent: i.checked_sub(1).map(|p| build.parts[p].parent.map_or(0, |p| p + 1)),
-            solids: hulls.into_iter().map(|h| h.map(|h| h.1)).collect(),
+            solids,
             bones,
             pivot,
             aim,
@@ -711,18 +768,18 @@ fn joined(pieces: &[Piece], mesh: &Mesh) -> HashSet<(usize, usize)> {
     pairs
 }
 
-/// The triangles that a bone moves, and points spread over them.
-fn hull(bone: Bone, mesh: &Mesh, least: f64) -> Option<(Vec<[DVec3; 3]>, Hull)> {
-    let strongest = |i: usize| mesh.vertices[i].weights.iter().max_by(|a, b| a.1.total_cmp(&b.1)).map(|w| w.0);
-    let triangles: Vec<[DVec3; 3]> = mesh
-        .triangles
-        .iter()
-        .filter(|t| t.vertices.iter().all(|i| strongest(*i) == Some(bone)))
-        .map(|t| t.vertices.map(|i| mesh.vertices[i].position))
-        .collect();
-    let solid = Solid::new(&triangles)?;
-    let points = sample(&triangles, least);
-    Some((triangles, Hull { solid, points }))
+/// The triangles that each bone moves as a whole.
+fn triangles_of(mesh: &Mesh) -> HashMap<Bone, Vec<[DVec3; 3]>> {
+    let strongest: Vec<Option<Bone>> =
+        mesh.vertices.iter().map(|v| v.weights.iter().max_by(|a, b| a.1.total_cmp(&b.1)).map(|w| w.0)).collect();
+    let mut out: HashMap<Bone, Vec<[DVec3; 3]>> = HashMap::new();
+    for triangle in &mesh.triangles {
+        let [a, b, c] = triangle.vertices.map(|i| strongest[i]);
+        if let Some(bone) = a.filter(|_| a == b && a == c) {
+            out.entry(bone).or_default().push(triangle.vertices.map(|i| mesh.vertices[i].position));
+        }
+    }
+    out
 }
 
 impl Plan {
@@ -890,7 +947,7 @@ fn overlaps(plan: &Plan, rig: &Rig, frames: &[Frame]) -> Vec<Fault> {
         let mut tested = false;
         for (hx, mx) in a.solids.iter().zip(&all[i]) {
             for (hy, my) in b.solids.iter().zip(&all[j]) {
-                let (Some(hx), Some(hy)) = (hx, hy) else { continue };
+                let (Some(hx), Some(hy)) = (hx.hull(), hy.hull()) else { continue };
                 tested = true;
                 inside(hx, mx, hy, my, &mut depth);
                 inside(hy, my, hx, mx, &mut depth);

@@ -1,7 +1,7 @@
 // Giving a skeleton to a model that has none: joints over the model, and how the body bends with them.
 import { h, icon, tool, working } from './dom.js';
 import { failed } from './errors.js';
-import { named, part } from './words.js';
+import { JOINTS, named, part } from './words.js';
 import { t } from './language.js';
 
 const { invoke } = window.__TAURI__.core;
@@ -55,7 +55,10 @@ export class Rig {
       const bar = document.getElementById('binding');
       if (bar) bar.value = payload;
     });
-    await this.work(t('Attaching the body…'), async () => { Object.assign(this, { poses: await invoke('rig_bind'), pose: 0 }); });
+    await this.work(t('Attaching the body…'), async () => {
+      const { poses, whole } = await invoke('rig_bind');
+      Object.assign(this, { poses, whole, pose: 0 });
+    });
     this.binding = false;
     stop();
   }
@@ -108,7 +111,7 @@ export class Rig {
     };
     const dots = joints.list.map((j) => {
       const dot = draw('circle', {
-        r: 1.1, tabindex: 0, role: 'button', 'aria-label': part(j.name), 'data-tip': j.doubts.length ? t('Check this place. Drag it or use the arrow keys') : t('Drag it or use the arrow keys'),
+        r: 1.1, tabindex: 0, role: 'button', 'aria-label': JOINTS[j.name] ?? part(j.name), 'data-tip': j.doubts.length ? t('Check this place. Drag it or use the arrow keys') : t('Drag it or use the arrow keys'),
         class: `${j.doubts.length ? 'doubt' : ''} ${this.chosen === j.name ? 'chosen' : ''}`,
       });
       const send = () => this.move(j.name, across === 0 ? j.at[0] : null, across === 1 ? j.at[1] : null, j.at[2]);
@@ -158,9 +161,14 @@ export class Rig {
     if (this.poses) {
       return [
         h('h2', {}, t('How the body bends')),
-        this.poses.map((pose, i) => h('button', { type: 'button', cls: `version ${this.pose === i ? 'lit' : ''}`, 'aria-pressed': this.pose === i, onclick: () => { this.pose = i; this.changed(); } },
-          h('span', { cls: 'grow' }, POSES[pose.name] ?? pose.name, pose.torn.length > 0 && [h('br'), h('span', { cls: 'warn' }, t('Stretches: {bones}', { bones: bones(pose.torn) }))]),
-          h('span', { cls: pose.torn.length ? 'warn' : 'good' }, icon(pose.torn.length ? 'bad' : 'ok')))),
+        this.poses.map((pose, i) => {
+          const still = pose.open.map((hand) => t('{hand} hardly closes, its knuckles may be too far out', { hand: hand === 'hand_l' ? t('Left hand') : t('Right hand') }));
+          const found = [pose.torn.length > 0 && t('Stretches: {bones}', { bones: bones(pose.torn) }), ...still, ...pose.fingers.map(faulty), ...pose.damage.map(harmed)].filter(Boolean);
+          return h('button', { type: 'button', cls: `version ${this.pose === i ? 'lit' : ''}`, 'aria-pressed': this.pose === i, onclick: () => { this.pose = i; this.changed(); } },
+            h('span', { cls: 'grow' }, POSES[pose.name] ?? pose.name, found.map((line) => [h('br'), h('span', { cls: 'warn' }, line)])),
+            h('span', { cls: found.length ? 'warn' : 'good' }, icon(found.length ? 'bad' : 'ok')));
+        }),
+        this.whole.map((hand) => h('p', { cls: 'm' }, asWhole(hand))),
         error, wait,
         h('div', { cls: 'buttons end' }, button(t('Back to joints'), () => { this.poses = null; this.changed(); }), button(t('Next'), () => this.save(), true)),
       ];
@@ -172,12 +180,39 @@ export class Rig {
         h('p', {}, t('The joints are in place already. If one is off, drag it.')),
         this.view.joints.backwards && h('p', { cls: 'warn' }, t('The model seems to stand with its back to you. Turn it.')),
         doubts.length > 0 && h('h2', { cls: 'warn' }, t('Check these places')),
-        doubts.map((j) => h('button', { type: 'button', cls: `version ${this.chosen === j.name ? 'lit' : ''}`, onclick: () => { this.chosen = j.name; this.changed(); } }, part(j.name))),
+        doubts.map((j) => h('button', { type: 'button', cls: `version ${this.chosen === j.name ? 'lit' : ''}`, onclick: () => { this.chosen = j.name; this.changed(); } }, JOINTS[j.name] ?? part(j.name))),
       ],
       error, wait,
       h('div', { cls: 'buttons end' }, button(t('Cancel'), cancel), this.view && button(t('Attach the body'), () => this.bind(), true)),
     ];
   }
+}
+
+/** What goes wrong with a separate piece of the model, such as a shirt or a belt. */
+function harmed({ harm, piece, at, other }) {
+  const said = (name, bone) => `${name || t('A piece')} (${bones([bone])})`;
+  const values = { piece: said(piece, at), other: other && said(other.piece, other.at) };
+  if (harm === 'through') return t('The body comes through: {piece}', values);
+  if (harm === 'lifted') return t('Stands off the body: {piece}', values);
+  if (harm === 'apart' && other.piece === piece && other.at === at) return t('Came apart in itself: {piece}', values);
+  if (harm === 'apart') return t('Came apart: {piece} and {other}', values);
+  return t('Crushed: {piece}', values);
+}
+
+/** What is wrong with one finger in a fist, from `thumb_l hardly moves` or `thumb_l goes into the palm`. */
+function faulty(line) {
+  const [name, ...what] = line.split(' ');
+  const values = { finger: bones([name]) };
+  return what.join(' ') === 'hardly moves' ? t('Hardly moves: {finger}', values) : t('Goes into the palm: {finger}', values);
+}
+
+/** Why a hand got no fingers. */
+function asWhole({ side, why }) {
+  const hand = { hand: side === 'l' ? t('Left hand') : t('Right hand') };
+  if (why === 'no hand') return t('{hand}: no surface of a hand found at its wrist, it moves as a whole; check the wrist joint', hand);
+  if (why === 'as said') return t('{hand}: it moves as a whole, as [fingers] says', hand);
+  if (why === 'torn') return t('{hand}: the fingers found on it tore the skin, it moves as a whole; write them in [fingers] if it has some', hand);
+  return t('{hand}: no separate fingers found, it moves as a whole; mark them in [fingers] if it has some', hand);
 }
 
 /** Names of the bones in a finished model, for people. */

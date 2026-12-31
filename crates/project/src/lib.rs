@@ -147,7 +147,8 @@ impl Project {
         self.root.join(CHARACTER)
     }
 
-    /// Clips in the folder and in its `clips` subfolder, by name. Broken clips are listed too.
+    /// Clips in the folder and in its `clips` subfolder, by name. Broken clips are listed too, also one
+    /// that is only half written: whoever reads it says what is wrong with it.
     pub fn clips(&self) -> Result<Vec<String>> {
         let mut found = Vec::new();
         for (folder, prefix) in [(self.root.clone(), ""), (self.root.join("clips"), "clips/")] {
@@ -155,9 +156,7 @@ impl Project {
             for entry in entries {
                 let path = entry?.path();
                 let Some(name) = path.file_name().and_then(|n| n.to_str()) else { continue };
-                if name.ends_with(".toml")
-                    && fs::read_to_string(&path).is_ok_and(|t| t.lines().any(|l| l.trim() == "[[key]]"))
-                {
+                if name.ends_with(".toml") && path.is_file() && (!prefix.is_empty() || is_clip(name, &path)) {
                     found.push(format!("{prefix}{name}"));
                 }
             }
@@ -379,6 +378,21 @@ impl Project {
     }
 }
 
+/// Whether a TOML file beside the character is meant to be a clip. Everything in `clips` is.
+fn is_clip(name: &str, path: &Path) -> bool {
+    if name == CHARACTER || name == "sprites.toml" || name.ends_with(".rig.toml") {
+        return false;
+    }
+    let Ok(text) = fs::read_to_string(path) else { return true };
+    let starts = |words: &[&str]| text.lines().any(|line| words.iter().any(|w| line.trim_start().starts_with(w)));
+    match toml::from_str::<toml::Table>(&text) {
+        // A file with nothing in it is one that is being written.
+        Ok(table) => text.trim().is_empty() || table.contains_key("key") || table.contains_key("frames"),
+        // Not the job of `align`, which names its pictures.
+        Err(_) => starts(&["[[key]]"]) || !starts(&["images", "sheet"]),
+    }
+}
+
 /// Replaces a file in one step, so that a reader never sees half of it.
 fn write(path: &Path, bytes: &[u8]) -> Result<()> {
     let folder = path.parent().context("a file needs a folder")?;
@@ -408,4 +422,32 @@ fn copy(from: &Path, to: &Path) -> Result<()> {
 
 pub fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_clip_that_cannot_be_read_is_listed_all_the_same() {
+        let folder = tempfile::tempdir().unwrap();
+        fs::create_dir_all(folder.path().join("clips")).unwrap();
+        let put = |name: &str, text: &[u8]| fs::write(folder.path().join(name), text).unwrap();
+        put(CHARACTER, b"model = 'a.glb'");
+        put("good.toml", b"name = 'good'\nframes = 4\n[[key]]\nframe = 0\n");
+        // Cut off in the middle of being written, or just begun.
+        put("begun.toml", b"name = \"wal");
+        put("empty.toml", b"");
+        put("short.toml", b"name = 'x'\nframes = 4\n");
+        put("bytes.toml", &[0xff, 0xfe, 0x00]);
+        put("clips/anything.toml", b"name = 'y'\n");
+        // Other files of a character are no clips.
+        put("sprites.toml", b"size = 64\n");
+        put("hero.rig.toml", b"model = \"a");
+        put("job.toml", b"name = 'walk'\nimages = ['a.png']\n");
+        put("broken-job.toml", b"name = 'walk'\nsheet = \"a");
+        put("notes.toml", b"title = 'mine'\n");
+        let clips = Project::open(folder.path()).unwrap().clips().unwrap();
+        assert_eq!(clips, ["begun.toml", "bytes.toml", "clips/anything.toml", "empty.toml", "good.toml", "short.toml"]);
+    }
 }

@@ -93,6 +93,9 @@ pub fn gather(
     let (character, rig) =
         Character::load(character_file).with_context(|| format!("character {}", character_file.display()))?;
     let model = fs::read(&character.model).with_context(|| format!("cannot read {}", character.model.display()))?;
+    // The engine gets the pictures that lie beside the model, as the window shows them.
+    let folder = character.model.parent().unwrap_or(Path::new(""));
+    let model = animwright_core::textures::embed(&model, folder)?.0.unwrap_or(model);
     let exporter = Exporter::new(&model, &character)?;
 
     let project = Project::of_character(character_file);

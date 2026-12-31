@@ -26,8 +26,17 @@ impl Volume {
     }
 
     pub fn of(parts: &[&Surface]) -> Self {
+        Self::cut(parts, FINE)
+    }
+
+    /// The same with half as many cubes along every side, for what only has to be compared.
+    pub fn coarse(parts: &[&Surface]) -> Self {
+        Self::cut(parts, FINE / 2.0)
+    }
+
+    fn cut(parts: &[&Surface], along: f32) -> Self {
         let (low, high) = bounds(parts.iter().flat_map(|p| &p.points));
-        let cell = (high - low).max_element() / FINE;
+        let cell = (high - low).max_element() / along;
         let volume = Self::with(parts, low, high, cell);
         let count = volume.solid.iter().filter(|s| **s).count();
         if count <= ENOUGH {
@@ -72,6 +81,12 @@ impl Volume {
         let c = ((p - self.origin) / self.cell).floor();
         let inside = (0..3).all(|i| c[i] >= 0.0 && (c[i] as usize) < self.size[i]);
         inside.then_some([c.x as usize, c.y as usize, c.z as usize])
+    }
+
+    /// Whether a cube has a neighbour on every side. The ones without are empty, so that a walk from
+    /// solid cube to solid cube never has to look where it is.
+    pub fn inner(&self, c: [usize; 3]) -> bool {
+        (0..3).all(|k| c[k] > 0 && c[k] + 1 < self.size[k])
     }
 
     pub fn center(&self, c: [usize; 3]) -> Vec3 {

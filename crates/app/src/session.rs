@@ -8,11 +8,12 @@ use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use animwright_cli::work::Figure;
 use animwright_core::check::{Kind, strike_path};
-use animwright_core::own::Player;
+use animwright_core::own::{Fit, MOTIONS, Player};
+use animwright_core::shell::Harm;
 use animwright_core::{Bone, Character, Clip, Motion, Report, Rig, check, solve};
 use animwright_project::{Author, Project, Version, shelf};
 use animwright_sprites::{Atlas, Settings, bake};
@@ -34,12 +35,24 @@ pub struct Session {
     /// Plays the animations that the model came with.
     player: Arc<Option<Player>>,
     /// Of `character.toml` and of the model, as they were when they were read.
-    sources: [Option<Stamp>; 2],
+    sources: [Option<Stamp>; 3],
     // Every change of a file asks for the whole list again, and solving every clip takes seconds.
     /// Name and checks of each clip file.
     measured: Mutex<HashMap<PathBuf, (Stamp, Value)>>,
     /// Which version each clip file holds.
     current: Mutex<HashMap<PathBuf, Found>>,
+}
+
+/// A file that cannot be read and has not been written for this long is as it was meant to be.
+const SETTLED: Duration = Duration::from_secs(3);
+
+/// Whether a file was written a moment ago, for a list that was begun at `began` and has come to the
+/// file at `looked`. It is counted from the beginning of the list: the clips before this one may take
+/// long to solve, and that does not make the file any older. A time further ahead than any clock of a
+/// file system is off says nothing, and the window would ask again for ever.
+fn fresh(written: SystemTime, began: SystemTime, looked: SystemTime) -> bool {
+    began.duration_since(written).is_ok_and(|age| age < SETTLED)
+        || written.duration_since(began).is_ok() && written.duration_since(looked).map_or(true, |ahead| ahead < SETTLED)
 }
 
 /// A new number for every reading.
@@ -66,7 +79,8 @@ const OWN: &str = "own:";
 /// None for a character of parts, whose file has another form.
 fn player(project: &Project) -> Option<Player> {
     let character = Character::read(&project.character()).ok()?;
-    Player::new(&std::fs::read(project.root().join(&character.model)).ok()?, &character).ok()
+    let model = std::fs::read(project.root().join(&character.model)).ok()?;
+    Player::with_motions(&model, &character, project.root()).ok()
 }
 
 impl Session {
@@ -78,7 +92,7 @@ impl Session {
         Ok(Self::new(project, Arc::new(figure), Arc::new(player), sources))
     }
 
-    fn new(project: Project, figure: Arc<Figure>, player: Arc<Option<Player>>, sources: [Option<Stamp>; 2]) -> Self {
+    fn new(project: Project, figure: Arc<Figure>, player: Arc<Option<Player>>, sources: [Option<Stamp>; 3]) -> Self {
         let (measured, current) = Default::default();
         Self { project, read: reading(), figure, player, sources, measured, current }
     }
@@ -101,6 +115,7 @@ impl Session {
 
     /// Everything but motion: the clip list, checks of the whole set, marks and what the agent is doing.
     pub fn overview(&self) -> Result<Value> {
+        let began = SystemTime::now();
         let project = &self.project;
         let marks = project.marks()?;
         let mut clips = Vec::new();
@@ -115,7 +130,7 @@ impl Session {
                 "stamp": format!("{:?}", stamp(&project.clip_path(&id)?).map(|s| s.0)),
                 "variants": project.variants(&id)?,
             });
-            merge(&mut item, self.measured(&id, &project.clip_path(&id)?));
+            merge(&mut item, self.measured(&id, &project.clip_path(&id)?, began));
             clips.push(item);
         }
         Ok(json!({
@@ -127,7 +142,7 @@ impl Session {
             "kind": Character::read(&project.character()).ok().map(|c| c.kind),
             "sprites": Settings::load(project.root()).map_or_else(|e| json!({ "error": format!("{e:#}") }), |s| json!(s)),
             "clips": clips,
-            "own": self.player.iter().flat_map(Player::list).map(|o| json!({ "id": format!("{OWN}{}", o.name), "name": o.name })).collect::<Vec<_>>(),
+            "own": self.own_list(),
             "marks": marks,
             "taste": project.taste()?,
             "activity": project.activity()?,
@@ -137,18 +152,22 @@ impl Session {
     }
 
     /// Name of a clip and its checks, or what is wrong with it. Solved again only after a change.
-    fn measured(&self, id: &str, path: &Path) -> Value {
+    fn measured(&self, id: &str, path: &Path, began: SystemTime) -> Value {
         let now = stamp(path);
+        let looked = SystemTime::now();
         // Not held while the clip is solved.
         if let Some((then, value)) = kept(&self.measured).get(path)
             && now == Some(*then)
         {
             return value.clone();
         }
-        let value = self
+        let mut value = self
             .measure(path)
             .unwrap_or_else(|error| json!({ "name": id.trim_end_matches(".toml"), "error": format!("{error:#}") }));
-        if let Some(now) = now {
+        // What was written a moment ago may be only half there. The window looks again, and nothing is kept.
+        if value["error"].is_string() && now.is_some_and(|(written, _)| fresh(written, began, looked)) {
+            value["unsettled"] = true.into();
+        } else if let Some(now) = now {
             kept(&self.measured).insert(path.to_owned(), (now, value.clone()));
         }
         value
@@ -159,7 +178,7 @@ impl Session {
             Figure::Solid(rig) => {
                 let clip = Clip::load(path, rig)?;
                 let report = check(&clip, rig, &solve(&clip, rig));
-                (clip.name.clone(), checks(&clip, &report), report.passed())
+                (clip.name.clone(), checks(&clip, &report, rig.height), report.passed())
             }
             Figure::Flat(puppet) => {
                 let clip = puppet.clip(path)?;
@@ -168,6 +187,16 @@ impl Session {
             }
         };
         Ok(json!({ "name": name, "checks": checks, "passed": passed }))
+    }
+
+    /// The animations of the model and of the added motion files. `file` names the file of the latter.
+    fn own_list(&self) -> Vec<Value> {
+        let Some(player) = self.player.as_ref() else { return Vec::new() };
+        let one = |o: animwright_core::own::Own| {
+            let file = player.file(&o.name).and_then(|f| f.file_name()).map(|f| f.to_string_lossy().into_owned());
+            json!({ "id": format!("{OWN}{}", o.name), "name": o.name, "file": file })
+        };
+        player.list().into_iter().map(one).collect()
     }
 
     /// One clip with its motion. Without a version it is the file as it is now.
@@ -224,6 +253,41 @@ impl Session {
         Ok(atlas.save(&root.join("sprites"))?.image)
     }
 
+    /// How the animations of a motion file suit the open character.
+    pub fn motion_fit(&self, motion: &[u8], name: &str) -> Result<Fit> {
+        Ok(self.player()?.fit(motion, name)?)
+    }
+
+    /// Keeps a motion file beside the character, where its animations are found from then on.
+    /// Returns the names that they got.
+    pub fn add_motion(&self, motion: &[u8], name: &str) -> Result<Vec<String>> {
+        let character = Character::read(&self.project.character())?;
+        let model = std::fs::read(self.project.root().join(&character.model))?;
+        // From the disk, so that the names are free also when another file was added a moment ago.
+        let mut player = Player::with_motions(&model, &character, self.project.root())?;
+        let (fit, file) = player.add(motion, name)?;
+        let folder = self.project.root().join(MOTIONS);
+        std::fs::create_dir_all(&folder).with_context(|| format!("cannot create {}", folder.display()))?;
+        let free = std::iter::once(format!("{name}.glb")).chain((2..).map(|n| format!("{name}-{n}.glb")));
+        let path = free.map(|f| folder.join(f)).find(|p| !p.exists()).context("no free name")?;
+        // In one step, because the window reads the folder when it changes.
+        let temporary = path.with_extension(format!("new{}", std::process::id()));
+        std::fs::write(&temporary, file)
+            .and_then(|()| std::fs::rename(&temporary, &path))
+            .with_context(|| format!("cannot write {}", path.display()))?;
+        Ok(fit.animations)
+    }
+
+    /// Deletes the motion file that an added animation came from, with all that is in it.
+    pub fn remove_motion(&self, name: &str) -> Result<()> {
+        let file = self.player()?.file(name).context("this animation is in the model and stays there")?;
+        std::fs::remove_file(file).with_context(|| format!("cannot delete {}", file.display()))
+    }
+
+    fn player(&self) -> Result<&Player> {
+        self.player.as_ref().as_ref().context("this character cannot play animations of a file")
+    }
+
     pub fn variant(&self, id: &str, index: usize) -> Result<Value> {
         self.clip_at(&self.variant_file(id, index)?)
     }
@@ -272,7 +336,7 @@ impl Session {
             "keys": clip.keys.iter().map(|k| json!({"frame": k.frame, "phase": k.phase, "pose": k.pose})).collect::<Vec<_>>(),
             "rows": rows.iter().map(|(name, keys)| json!({"name": name, "keys": keys})).collect::<Vec<_>>(),
             "contacts": contacts,
-            "checks": checks(&clip, &report),
+            "checks": checks(&clip, &report, rig.height),
             "fastest": report.fastest.map(|f| f.0),
             "motion": placements(rig, &motion), "shapes": shapes(&motion),
             "striker": clip.striker(),
@@ -449,7 +513,7 @@ fn belonging(rig: &Rig) -> serde_json::Map<String, Value> {
     }
     for hand in &rig.details.hands {
         for joint in hand.fingers.iter().flat_map(|f| &f.joints) {
-            put(joint.bone, json!(["row", format!("hand_{}", hand.side.suffix())]));
+            put(joint.bone, json!(["row", format!("fingers_{}", hand.side.suffix())]));
         }
     }
     for bone in rig.details.face.iter().flat_map(|f| f.jaw.into_iter().chain(f.eyes.iter().map(|e| e.1))) {
@@ -514,15 +578,37 @@ fn shapes(motion: &Motion) -> Vec<Vec<f32>> {
     motion.frames.iter().map(|f| f.shapes.iter().map(|w| *w as f32).collect()).collect()
 }
 
-fn checks(clip: &Clip, report: &Report) -> Vec<Value> {
+fn checks(clip: &Clip, report: &Report, height: f64) -> Vec<Value> {
     Kind::ALL
         .into_iter()
         .filter_map(|kind| {
             let worst = report.worst(kind)?;
             let hit = kind == Kind::Hit;
+            // A piece over the body is told in places and lengths, not in shares of what is allowed.
+            let damage = worst.damage.as_ref().map(|(frame, d)| {
+                let harm = match d.harm {
+                    Harm::Through => "through",
+                    Harm::Lifted => "lifted",
+                    Harm::Apart => "apart",
+                    Harm::Crushed => "crushed",
+                };
+                // For a crushed piece the percent of its surface that is left, else a length in metres.
+                let crushed = d.harm == Harm::Crushed;
+                let measure = if crushed { f64::from(d.worst) } else { f64::from(d.worst) / 100.0 * height };
+                let allowed = if crushed {
+                    100.0 - (100.0 - measure) / worst.value.max(1e-9)
+                } else {
+                    measure / worst.value.max(1e-9)
+                };
+                json!({ "harm": harm, "piece": d.piece, "at": d.at, "places": d.places,
+                    "measure": measure, "allowed": allowed, "frame": frame })
+            });
             Some(json!({
+                "damage": damage,
                 "kind": kind.name(),
-                "passed": worst.passed(),
+                // A warning fails nothing, so it counts as passed and is marked.
+                "passed": worst.passed() || !worst.counts(),
+                "warning": !worst.passed() && !worst.counts(),
                 "value": if hit { report.fastest?.0 as f64 } else { worst.value },
                 "limit": if hit { clip.require.hit_frame? as f64 } else { worst.limit },
                 "from": worst.frames.start(),
@@ -544,9 +630,9 @@ fn stamp(path: &Path) -> Option<Stamp> {
     Some((file.modified().ok()?, file.len()))
 }
 
-fn sources(project: &Project) -> [Option<Stamp>; 2] {
+fn sources(project: &Project) -> [Option<Stamp>; 3] {
     let model = Character::read(&project.character()).ok().map(|c| project.root().join(c.model));
-    [stamp(&project.character()), model.and_then(|m| stamp(&m))]
+    [stamp(&project.character()), model.and_then(|m| stamp(&m)), stamp(&project.root().join(MOTIONS))]
 }
 
 #[cfg(test)]
@@ -588,6 +674,41 @@ mod tests {
         assert_eq!(clip["passed"], true);
         assert_eq!(clip["current"], 3);
         assert_eq!(session.clip("attack.toml", None).unwrap()["motion"].as_array().unwrap().len(), 27);
+    }
+
+    #[test]
+    fn a_file_does_not_grow_old_while_the_clips_before_it_are_solved() {
+        let began = SystemTime::now();
+        let slow = began + SETTLED * 10;
+        let second = Duration::from_secs(1);
+        assert!(fresh(began - second, began, slow));
+        // Written while the list was being made.
+        assert!(fresh(began + SETTLED * 5, began, slow));
+        // A clock of a file system that is a little ahead.
+        assert!(fresh(slow + second, began, slow));
+        assert!(!fresh(began - SETTLED * 2, began, slow));
+        assert!(!fresh(slow + SETTLED * 2, began, slow));
+    }
+
+    #[test]
+    fn a_half_written_clip_is_listed_at_once_and_looked_at_again() {
+        let (folder, session) = session();
+        let path = folder.path().join("walk.toml");
+        let good = std::fs::read_to_string(folder.path().join("attack.toml")).unwrap();
+        std::fs::write(&path, "name = \"wal").unwrap();
+        let listed = || session.overview().unwrap()["clips"][1].clone();
+        let clip = listed();
+        assert!(clip["error"].is_string() && clip["unsettled"] == true, "{clip}");
+        // The rest arrives.
+        std::fs::write(&path, good.replacen("attack", "walk", 1)).unwrap();
+        let clip = listed();
+        assert!(clip["error"].is_null() && clip["unsettled"].is_null() && clip["name"] == "walk", "{clip}");
+        // One that has been broken for a while is not waited for.
+        std::fs::write(&path, "name = \"wal").unwrap();
+        let old = SystemTime::now() - SETTLED * 2;
+        std::fs::File::options().write(true).open(&path).unwrap().set_modified(old).unwrap();
+        let clip = listed();
+        assert!(clip["error"].is_string() && clip["unsettled"].is_null(), "{clip}");
     }
 
     /// Writes a file and leaves its time as it was, so that only the cache can hide the change.

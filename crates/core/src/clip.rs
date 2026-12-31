@@ -111,7 +111,7 @@ pub struct Require {
     pub max_finger_bend: Option<f64>,
     /// Degrees that the eyes may turn away from the direction of the head.
     pub max_eye_turn: Option<f64>,
-    /// How deep the body may stick into cloth, in model units.
+    /// How deep the body may stick into cloth, or into what lies over it, in model units.
     pub max_cloth_overlap: Option<f64>,
     /// How deep one part of an object may get into another. Model units.
     pub max_overlap: Option<f64>,

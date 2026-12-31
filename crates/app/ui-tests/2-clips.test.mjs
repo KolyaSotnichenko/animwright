@@ -1,8 +1,8 @@
 // What is done with a clip: variants and taste, sprites, accepting and export, marks.
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { cpSync, existsSync, readFileSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { mcp, press, scenario, sleep } from './lib.mjs';
+import { HERE, mcp, press, scenario, sleep } from './lib.mjs';
 
 /** A copy of the knight, open in the window. */
 const knight = (box) => {
@@ -104,8 +104,11 @@ scenario('sprites are baked, do not overlap, and reads answer meanwhile', knight
     await window.__TAURI__.core.invoke('overview');
     return { baking, ms: performance.now() - from, still: save().disabled };
   });
-  assert.ok(read.baking && read.still, `the read was answered while the sprites were baked (${JSON.stringify(read)})`);
+  // On a fast machine the atlas can be ready by the time the read is answered, so that the read did
+  // not wait for it shows only in how soon it came, and in the bake still going when it lasted longer.
+  assert.ok(read.baking, `the sprites were being baked when the read was asked (${JSON.stringify(read)})`);
   assert.ok(read.ms < 2000, `overview took ${Math.round(read.ms)} ms while sprites were baked`);
+  assert.ok(read.still || read.ms < 500, `the read was answered while the sprites were baked (${JSON.stringify(read)})`);
   await window.until('the large atlas', ready);
   const stale = await window.run(() => window.__offers.filter(([choices, atlas]) => window.__offers.some((o) => o[1] === atlas && o[0] !== choices)).map(([choices]) => choices));
   assert.deepEqual(stale, [], 'an atlas could be saved under choices that it was not made with');
@@ -215,4 +218,55 @@ scenario('a press on the body in Mark mode marks the part by its name', knight, 
   await window.until('no marks', () => !document.querySelector('#side .card'));
   assert.equal(json(folder, 'marks.json').length, 0);
   await window.clean();
+});
+
+/** A character whose belt is bound to its leg, so that its one clip passes with warnings about clothes. */
+const dressed = (box) => {
+  const folder = join(box.root, 'dressed');
+  cpSync(join(HERE, 'fixtures', 'dressed'), folder, { recursive: true });
+  return { args: [folder], folder };
+};
+
+scenario('a warning about clothes is said in centimetres, beside what passed, and leads to its worst frame', dressed, async (window) => {
+  await window.character();
+  await window.click('Tests', '#tabs');
+  const summary = await window.until('the summary', () => {
+    const text = document.querySelector('#tests [role="status"]')?.innerText;
+    return text && /warning/.test(text) && text;
+  });
+  assert.match(summary, /^All \d+ passed, 1 warning$/);
+  const cell = await window.run(() => {
+    const button = document.querySelector('#tests td button.tell');
+    return { text: button.innerText, tip: button.dataset.tip };
+  });
+  assert.match(cell.text, /^[\d.,]+ cm$/);
+  assert.match(cell.tip, /places?, [\d.,]+ cm at worst\. A warning, the clip is not failed by it\. Worst place: frame [1-9]\d*\.$/);
+  // Only the tile of the warning has the dashed frame of a button, not the words that count it.
+  const framed = await window.run(() => [...document.querySelectorAll('#tests .tell')].map((e) => `${e.tagName} ${getComputedStyle(e).borderTopStyle}`));
+  assert.deepEqual([...new Set(framed)].sort(), ['BUTTON dashed', 'P none', 'SPAN none']);
+  const worst = cell.tip.match(/frame (\d+)\.$/)[1];
+  await window.run(() => document.querySelector('#tests td button.tell').click());
+  await window.until(`frame ${worst}`, (frame) => document.querySelector('#counter').innerText === `Frame ${frame} / 16`, worst);
+  // What the pointer would be told is also written under the tiles, since a click hides the tooltip.
+  const said = await window.until('the warning in words', () => document.querySelector('#side .warnings')?.innerText);
+  assert.ok(said.includes(cell.tip), `${said} / ${cell.tip}`);
+  assert.match(said, /.+ at .+: .+, [\d.,]+ cm at worst\./);
+  assert.equal(await window.run(() => getComputedStyle(document.querySelector('#side .tiles .tell')).borderTopStyle), 'dashed');
+  await window.clean();
+});
+
+scenario('a folder that is no project of the engine is told when it is shown, not on Export', knight, async (window, box) => {
+  await window.character();
+  await window.click('Export', '#tabs');
+  await window.run(() => [...document.querySelectorAll('#export .engines button')].find((b) => /Godot/.test(b.innerText)).click());
+  // The folder was chosen once, and is a project no longer. The system's dialog cannot be driven.
+  await window.run((folder) => {
+    const key = Object.keys(localStorage).find((k) => k.startsWith('export:'));
+    localStorage.setItem(key, JSON.stringify({ ...JSON.parse(localStorage.getItem(key)), engine: 'godot', folders: { godot: folder } }));
+    location.reload();
+  }, box.root);
+  await window.character();
+  await window.click('Export', '#tabs');
+  await window.until('the refusal', () => /not in a Godot project/.test(document.querySelector('#export [role="alert"]')?.innerText ?? ''));
+  assert.equal(await window.run(() => /Exported/.test(document.querySelector('#export').innerText)), false);
 });

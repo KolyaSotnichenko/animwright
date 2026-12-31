@@ -18,7 +18,7 @@ const COMMON = [0.3, 3];
 /** Scales that a file in another unit needs, the likeliest first. The last is for a file that was made much too small. */
 const UNITS = [[1, t('metres, as in the file')], [0.01, t('centimetres')], [0.001, t('millimetres')], [0.0254, t('inches')], [100, t('a hundred times larger')]];
 const PROBLEMS = [
-  ['has no mesh', t('This file holds only motion, without a model. Choose the file with the character.')],
+  ['has no mesh', t('The file has no model in it. Choose the file with the character.')],
   ['cannot read the model', t('The file is damaged, or it is not a GLB.')],
   ['already has a character', t('This folder already has a character. Choose another one.')],
   ['pivot of what it aims at', t('Both parts have the same pivot. Choose another part to point at, or move the pivot.')],
@@ -26,9 +26,11 @@ const PROBLEMS = [
   ['carry each other in a circle', t('These parts carry each other in a circle. Choose what carries them again.')],
   ['single .glb file', t('The model has to be a single GLB file.')],
 ];
+/** A refusal that is known has its own words here, and is said once. */
 const explain = (error) => {
-  failed(error);
-  return PROBLEMS.find(([words]) => String(error).includes(words))?.[1] ?? String(error);
+  const known = PROBLEMS.find(([words]) => String(error).includes(words))?.[1];
+  if (!known) failed(error);
+  return known ?? String(error);
 };
 
 let M = null; // the model on the screen
@@ -38,6 +40,8 @@ let done;
  * Lets the person pick a model file. `show` is called unless they changed their mind.
  * `given` is a file that was dropped on the window.
  * `moves` is the open character and how many clips it has, and `carry` whether they go along at first.
+ * A file with motion and no model is nothing to make a character of. With a character open it is
+ * returned, as `{ motion, file }`, to be added to that one.
  */
 export async function pick(whenDone, show, moves, carry = false, given = null) {
   const path = given ?? await invoke('choose_model');
@@ -48,7 +52,24 @@ export async function pick(whenDone, show, moves, carry = false, given = null) {
   M = { fresh: true, path, name, folder: '', character: structuredClone(EMPTY), moves, carry, busy: t('Reading the model…') };
   show();
   try {
-    if (/\.fbx$/i.test(file)) M.path = await convert(path);
+    const asked = M;
+    let motion;
+    if (/\.fbx$/i.test(file)) {
+      const made = await convert(path);
+      Object.assign(asked, { path: made.path, missing: made.missing });
+      motion = made.motion;
+    } else motion = await invoke('motion_only', { path });
+    // The person may have left the screen meanwhile.
+    if (M !== asked) return;
+    if (motion && moves) {
+      M = null;
+      await done(null);
+      return { motion: asked.path, file };
+    }
+    if (motion) {
+      Object.assign(M, { error: t('This file holds only motion, without a model. Choose the file with the character. To add the motion to a character, open the character and drop the file on it.'), busy: '' });
+      return draw();
+    }
     M.folder = await invoke('new_place', { name });
   } catch (error) {
     Object.assign(M, { error: explain(error), busy: '' });
@@ -61,7 +82,27 @@ async function convert(path) {
   M.busy = t('Converting the FBX…');
   draw();
   const [{ fbxToGlb }, bytes] = await Promise.all([import('./vendor/convert.js'), invoke('read_model', { path })]);
-  return invoke('keep_model', new Uint8Array(await fbxToGlb(bytes, M.name)));
+  const beside = async (names) => {
+    const { path: found, looked } = await invoke('find_texture', { model: path, names });
+    return { looked, bytes: found && await invoke('read_model', { path: found }) };
+  };
+  let made;
+  try {
+    made = await fbxToGlb(bytes, M.name, beside);
+  } catch (error) {
+    // The file is refused. This is not a mistake of the window.
+    throw String(error?.message ?? error);
+  }
+  return { path: await invoke('keep_model', new Uint8Array(made.glb)), missing: made.missing, motion: made.motion };
+}
+
+/** The pictures that the model names and that could not be had, so that nobody takes grey for its colour. */
+function without(missing) {
+  return missing.length > 0 && h('div', { id: 'missing-textures', role: 'alert' },
+    h('p', { cls: 'warn' }, t('Textures not found: {n}. The model is shown without them.', { n: missing.length })),
+    missing.map((m) => h('p', { cls: 'm path' }, m.unreadable
+      ? t('{name}: this picture cannot be read. Save it as PNG or JPEG beside the model.', { name: m.name })
+      : t('{name}: looked for in {places}', { name: m.name, places: m.looked.join(', ') || '-' }))));
 }
 
 /** Whether leaving now would lose what the person chose. */
@@ -80,6 +121,9 @@ export async function edit(whenDone, swap) {
   await examine(false);
 }
 
+/** The kind that the person has chosen, which the last answer may not be about yet. */
+const kindOf = (character) => character.kind ?? 'biped';
+
 /** The part of an object that is shown moving. */
 const chosen = (model) => (model.at && partAt(model.character, model.at)?.name) || null;
 
@@ -87,8 +131,10 @@ let latest = 0;
 async function examine(guess) {
   const turn = ++latest;
   const model = M;
+  const asked = { asked: kindOf(model.character), part: chosen(model) };
   try {
-    const found = await invoke('examine', { model: model.path, character: model.character, part: chosen(model) });
+    // The answer first. The picture of a part that moves takes longer, and is asked for after it.
+    const found = await invoke('examine', { model: model.path, character: model.character, part: null });
     if (turn !== latest || model !== M) return;
     if (guess && found.kind === 'creature') {
       model.character.kind = 'creature';
@@ -103,7 +149,13 @@ async function examine(guess) {
       model.character.hide = held.filter((p) => p !== weapon).map((p) => p.name);
       if (found.scale || held.length) return examine(false);
     }
-    Object.assign(model, { found, error: '', busy: '' });
+    Object.assign(model, { found: { ...found, ...asked, part: null }, error: '', busy: '' });
+    if (asked.part) {
+      draw();
+      const shown = await invoke('examine', { model: model.path, character: model.character, part: asked.part });
+      if (turn !== latest || model !== M) return;
+      model.found = { ...shown, ...asked };
+    }
   } catch (error) {
     if (turn !== latest || model !== M) return;
     if (model.fresh && !model.rigged && String(error).includes('has no skeleton')) {
@@ -125,6 +177,7 @@ function question(leave) {
     h('h2', {}, t('What is it?')),
     answer('biped', () => { become(M.character, 'biped'); rig(M); }),
     answer('object', draw),
+    without(M.missing ?? []),
     h('div', { cls: 'buttons end' }, h('button', { type: 'button', cls: 'b', onclick: leave }, t('Cancel'))),
   ];
 }
@@ -150,11 +203,13 @@ function change(apply) {
 
 async function save() {
   const { fresh } = M;
-  const carry = M.carry && M.moves?.kind === (M.character.kind ?? 'biped');
+  const carry = M.carry && M.moves?.kind === kindOf(M.character);
+  // The bones of a biped say where its front is.
+  const character = kindOf(M.character) === 'biped' ? { ...M.character, forward: null } : M.character;
   let left = [];
   try {
-    if (fresh) left = await invoke('adopt_model', { folder: M.folder, model: M.path, name: M.name, character: M.character, carry, rigged: !!M.rigged });
-    else await invoke('change_character', { character: M.character });
+    if (fresh) left = await invoke('adopt_model', { folder: M.folder, model: M.path, name: M.name, character, carry, rigged: !!M.rigged });
+    else await invoke('change_character', { character });
   } catch (error) {
     M.error = explain(error);
     return draw();
@@ -176,10 +231,22 @@ function boneRow(role, joints) {
   return h('div', { cls: 'r' }, h('label', { for: `bone-${role.name}`, cls: `grow ${lost ? 'warn' : ''}` }, label), select);
 }
 
-/** Bones and parts belong to the kind they were chosen for. */
+/**
+ * Bones, parts and a weapon belong to the kind they were chosen for, and come back with it. The rest
+ * of what the person chose, such as the front and the height, goes for every kind.
+ */
 function become(character, kind) {
-  Object.assign(character, { kind, bones: {}, part: [], root: null, forward: null });
-  if (kind !== 'biped') character.weapon = null;
+  const { bones = {}, part: parts = [], root = null, weapon = null } = character;
+  M.chosenAs = { ...M.chosenAs, [kindOf(character)]: { bones, part: parts, root, weapon } };
+  Object.assign(character, { kind, bones: {}, part: [], root: null, weapon: null }, M.chosenAs[kind]);
+}
+
+/** Selecting a piece changes nothing, so only the picture of its motion may still have to be drawn. */
+function choose(node) {
+  M.at = node;
+  const moved = chosen(M);
+  draw();
+  if (moved && M.found.part !== moved) examine(false);
 }
 
 const KINDS = {
@@ -190,7 +257,7 @@ const KINDS = {
 
 /** What the model is. The engine guesses it, and the person can say otherwise. */
 function kinds() {
-  const now = M.character.kind ?? 'biped';
+  const now = kindOf(M.character);
   return h('div', { cls: 'r' }, h('span', { cls: 'grow' }, KINDS[now][1]),
     now !== 'biped' && tool('rerun', t('Turn the model'), t('It should face you in the left picture'), () => change((c) => {
       const from = WAYS.indexOf(c.forward ?? '+z');
@@ -199,7 +266,12 @@ function kinds() {
     Object.entries(KINDS).map(([kind, [picture, label, does]]) => h('button', { type: 'button', cls: `i ${now === kind ? 'lit' : ''}`, 'aria-label': label, 'data-tip': does, 'aria-pressed': now === kind, onclick: () => {
       if (now === kind) return;
       M.at = null;
-      change((c) => become(c, kind));
+      // Which way the model was seen to face goes along, or it would stand sideways as another kind.
+      const faced = M.found?.asked === now && M.found.forward !== '+z' ? M.found.forward : null;
+      change((c) => {
+        if (faced) c.forward ??= faced;
+        become(c, kind);
+      });
     } }, icon(picture))));
 }
 
@@ -258,13 +330,18 @@ export function draw() {
   const wasOpen = $('all-bones')?.open;
   // A chair or a sword may have joints too. Asking for every bone of a person would make no sense there.
   const strange = lost.length > known.length;
+  // Nothing is concluded about a kind before the program has answered about it.
+  const answered = found?.asked === kindOf(character);
+  const moved = chosen(M);
+  const moving = moved && found?.part === moved && found.moving;
+  const drawing = moved && found && found.part !== moved && !M.error;
   const picture = found?.picture
-    ? h('img', { src: found.picture, alt: t('The model from the front and the side') })
+    ? h('img', { src: moving || found.picture, alt: t('The model from the front and the side') })
     : !M.busy && h('p', { cls: 'm' }, lost.length && !strange ? t('The model appears as soon as every bone is found.') : '');
-  const busy = M.busy && working(M.busy);
+  const busy = (M.busy || drawing) && working(M.busy || t('Checking…'));
   if (M.ask && !M.error) return fill(place, h('main', { cls: M.busy ? 'busy' : '' }, picture, busy), h('aside', { 'aria-label': t('Model') }, question(leave)));
   fill(place,
-    h('main', { cls: M.busy ? 'busy' : '' }, picture, busy),
+    h('main', { cls: M.busy || drawing ? 'busy' : '' }, picture, busy),
     h('aside', { 'aria-label': t('Model') },
       M.fresh && [
         h('label', { for: 'model-name', cls: 'm' }, t('Name')),
@@ -282,21 +359,19 @@ export function draw() {
             draw();
           } }, icon('folder'))),
       ],
-      M.moves?.count > 0 && M.moves.kind === (character.kind ?? 'biped') && h('div', { cls: 'r' },
+      M.moves?.count > 0 && M.moves.kind === kindOf(character) && h('div', { cls: 'r' },
         h('input', { type: 'checkbox', id: 'carry', checked: M.carry, onchange: (e) => { M.carry = e.target.checked; } }),
         h('label', { for: 'carry', cls: 'grow' }, t('Bring over the clips of “{name}”: {n}', { name: M.moves.name, n: M.moves.count })),
         sign('info', t('Bring over the clips'), 'm', t('Steps are fitted to the length of the legs, and all tests run again. The old character stays as it was.'))),
-      M.carry && found && M.moves?.count > 0 && M.moves.kind !== (character.kind ?? 'biped') && h('p', { cls: 'warn' }, t('The clips of “{name}” cannot come along: this character has another build.', { name: M.moves.name })),
+      M.carry && found && M.moves?.count > 0 && M.moves.kind !== kindOf(character) && h('p', { cls: 'warn' }, t('The clips of “{name}” cannot come along: this character has another build.', { name: M.moves.name })),
       M.swap && h('div', { cls: 'r' }, h('span', { cls: 'grow' }, t('Another character with these clips')), tool('swap', t('Swap the character'), t('Choose a model, and all clips move to it'), M.swap)),
       M.error && h('p', { cls: 'warn', role: 'alert' }, M.error),
+      without([...(M.missing ?? []), ...(found?.missing ?? [])]),
       found && kinds(),
-      found && character.kind === 'creature' && build(found),
-      found && character.kind === 'object' && movement({
-        found, character, at: M.at,
-        choose: (node) => { M.at = node; M.busy = t('Checking…'); draw(); examine(false); },
-        change: (apply) => change(apply),
-      }),
-      found && (character.kind ?? 'biped') === 'biped' && [
+      found && !answered && !M.error && working(t('Checking…')),
+      answered && character.kind === 'creature' && build(found),
+      answered && character.kind === 'object' && movement({ found, character, at: M.at, choose, change: (apply) => change(apply) }),
+      answered && kindOf(character) === 'biped' && [
         h('h2', { cls: lost.length ? 'warn' : 'good', role: 'status' }, strange ? t('This does not look like a biped') : lost.length ? t('Bones not found: {n}', { n: lost.length }) : t('All bones found')),
         !strange && lost.map((r) => boneRow(r, found.joints)),
         h('details', { id: 'all-bones', open: wasOpen }, h('summary', {}, strange ? t('Name the bones yourself') : t('Bones')), (strange ? found.roles : known).map((r) => boneRow(r, found.joints))),

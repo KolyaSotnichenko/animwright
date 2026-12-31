@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use animwright_autorig::{AutoRig, Bound, Facing, Kind, Painter};
+use animwright_autorig::{AutoRig, Bound, Damage, Facing, Harm, Kind, Painter, Whole, Why};
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
 
@@ -92,10 +92,15 @@ impl Rigging {
         for pose in &bound.poses {
             let pictures = painter.pose(pose, &bound.cut, POSE_PIXELS).iter().map(jpeg).collect::<Result<Vec<_>>>()?;
             let torn: Vec<&str> = pose.torn.iter().map(|t| t.bone.as_str()).collect();
-            poses.push(json!({ "name": pose.name, "pictures": pictures, "torn": torn }));
+            let damage: Vec<Value> = pose.damage.iter().map(damage).collect();
+            poses.push(json!({
+                "name": pose.name, "pictures": pictures, "torn": torn, "damage": damage,
+                "open": pose.open, "fingers": pose.fingers,
+            }));
         }
+        let whole: Vec<Value> = bound.whole.iter().map(whole).collect();
         self.bound = Some(bound);
-        Ok(json!(poses))
+        Ok(json!({ "poses": poses, "whole": whole }))
     }
 
     /// Writes the model with its bones. From here on it is a model like any other.
@@ -114,6 +119,29 @@ impl Rigging {
         file.output = format!("{name}.glb").into();
         file.save(&folder.join(format!("{name}.rig.toml")))
     }
+}
+
+/// What went wrong with a piece, for the window to say in its own language.
+fn damage(damage: &Damage) -> Value {
+    let harm = match damage.harm {
+        Harm::Through => "through",
+        Harm::Lifted => "lifted",
+        Harm::Apart => "apart",
+        Harm::Crushed => "crushed",
+    };
+    let other = damage.other.as_ref().map(|(piece, at)| json!({ "piece": piece, "at": at }));
+    json!({ "harm": harm, "piece": damage.piece, "at": damage.at, "other": other })
+}
+
+/// A hand without fingers, and why.
+fn whole(hand: &Whole) -> Value {
+    let why = match hand.why {
+        Why::NotFound => "not found",
+        Why::NoHand => "no hand",
+        Why::AsSaid => "as said",
+        Why::Torn => "torn",
+    };
+    json!({ "side": hand.side, "why": why })
 }
 
 #[cfg(test)]
@@ -142,7 +170,9 @@ mod tests {
         let hand = moved["list"].as_array().unwrap().iter().find(|j| j["name"] == "hand_l").unwrap();
         assert!((hand["at"][2].as_f64().unwrap() - 33.0).abs() < 0.01);
         let poses = rigging.bind(&|_| ()).unwrap();
-        assert_eq!(poses[0]["pictures"].as_array().unwrap().len(), 3);
+        assert_eq!(poses["poses"][0]["pictures"].as_array().unwrap().len(), 3);
+        // With the left wrist moved off its hand there are no fingers there, and the window is told.
+        assert_eq!(poses["whole"], json!([{ "side": "l", "why": "not found" }]));
         assert!(rigging.save().unwrap().is_file());
         rigging.keep(place.path(), "Hero").unwrap();
         assert!(place.path().join("Hero.rig.toml").is_file() && place.path().join("Hero-original.glb").is_file());

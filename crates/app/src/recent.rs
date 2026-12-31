@@ -97,7 +97,8 @@ mod tests {
             }
             add(&list, &root, String::new()).unwrap();
         }
-        let made = |name: &str, at| Made { root: place.path().join(name), at, agent: "x".into(), clip: None };
+        let made =
+            |name: &str, at| Made { root: place.path().join(name), at, agent: "x".into(), clip: None, shown: false };
         let names = |made: &[Made], open: Option<&Path>| -> Vec<(String, bool)> {
             let all = show(&list, made, open);
             all.iter().map(|s| (s["name"].as_str().unwrap().to_owned(), !s["news"].is_null())).collect()

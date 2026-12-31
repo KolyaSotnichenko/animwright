@@ -428,9 +428,18 @@ impl<'a> Painter<'a> {
             let cells: Vec<RgbImage> = frames.par_iter().map(draw).collect();
             let y = GAP + row as u32 * (CELL + label);
             let worst: Vec<String> = pose.torn.iter().take(4).map(|t| format!("{} x{:.1}", t.bone, t.worst)).collect();
-            let state =
-                if worst.is_empty() { "no torn skin".into() } else { format!("stretched at {}", worst.join(", ")) };
-            text(&mut sheet, GAP, y, 1, if worst.is_empty() { INK } else { DOUBT }, &format!("{}: {state}", pose.name));
+            let mut state: Vec<String> = Vec::new();
+            if !worst.is_empty() {
+                state.push(format!("stretched at {}", worst.join(", ")));
+            }
+            state.extend(pose.fingers.iter().cloned());
+            state.extend(pose.open.iter().map(|hand| format!("{hand} hardly closes")));
+            state.extend(pose.damage.iter().take(3).map(|d| d.label()));
+            let ink = if state.is_empty() { INK } else { DOUBT };
+            if state.is_empty() {
+                state.push("no torn skin".into());
+            }
+            text(&mut sheet, GAP, y, 1, ink, &format!("{}: {}", pose.name, state.join("; ")));
             for (column, cell) in cells.iter().enumerate() {
                 sheet.copy_from(cell, GAP + column as u32 * (CELL + GAP), y + 12).expect("the cell fits the sheet");
             }

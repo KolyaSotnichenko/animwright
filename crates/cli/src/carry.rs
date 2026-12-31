@@ -3,7 +3,8 @@
 use std::path::Path;
 
 use animwright_core::carry::carry;
-use animwright_core::{Clip, Report, Rig, check, solve};
+use animwright_core::own::{MOTIONS, Player};
+use animwright_core::{Character, Clip, Report, Rig, check, solve};
 use animwright_project::{Author, Project};
 use anyhow::{Context, Result, ensure};
 
@@ -36,6 +37,40 @@ pub fn carry_set(from: &Project, to: &Project) -> Result<(Rig, Vec<Carried>)> {
         }
     })?;
     Ok((new, set))
+}
+
+/// Takes the motion files that were added to one character to another one, where the bones suit.
+/// Returns the names of the files that stayed behind.
+pub fn carry_motions(from: &Project, to: &Project) -> Result<Vec<String>> {
+    let Ok(entries) = std::fs::read_dir(from.root().join(MOTIONS)) else { return Ok(Vec::new()) };
+    let mut files: Vec<_> = entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|e| e.eq_ignore_ascii_case("glb")))
+        .collect();
+    files.sort();
+    if files.is_empty() {
+        return Ok(Vec::new());
+    }
+    let character = Character::read(&to.character())?;
+    let model = std::fs::read(to.root().join(&character.model))?;
+    let mut player = Player::with_motions(&model, &character, to.root())?;
+    let folder = to.root().join(MOTIONS);
+    let mut left = Vec::new();
+    for file in files {
+        let target = folder.join(file.file_name().context("a motion file has a name")?);
+        let name = file.file_stem().context("a motion file has a name")?.to_string_lossy().into_owned();
+        // What is there already is not touched, as with clips.
+        let taken = if target.exists() { None } else { std::fs::read(&file).ok() };
+        match taken.and_then(|bytes| player.add_kept(&bytes).ok()) {
+            Some((_, kept)) => {
+                std::fs::create_dir_all(&folder)?;
+                std::fs::write(&target, kept).with_context(|| format!("cannot write {}", target.display()))?;
+            }
+            None => left.push(name),
+        }
+    }
+    Ok(left)
 }
 
 fn carry_one(from: &Project, to: &Project, clip: &str, old: &Rig, new: &Rig, name: &str) -> Result<(Clip, Report)> {

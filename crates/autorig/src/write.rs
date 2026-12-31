@@ -6,9 +6,9 @@ use anyhow::{Context, Result, bail};
 use glam::{Mat4, Vec3};
 use serde_json::{Value, json};
 
-use crate::bind::{Cut, Weights, bone_of};
+use crate::Bound;
+use crate::bind::bone_of;
 use crate::file::RigFile;
-use crate::joints::Bone;
 use crate::model::Model;
 use crate::patch::{self, Patch};
 
@@ -42,14 +42,9 @@ impl Output {
     }
 }
 
-pub fn glb(
-    file: &RigFile,
-    model: &Model,
-    bones: &[Bone],
-    weights: &[Vec<Weights>],
-    cut: &Cut,
-    patch: Option<&Patch>,
-) -> Result<Vec<u8>> {
+pub fn glb(file: &RigFile, model: &Model, bound: &Bound) -> Result<Vec<u8>> {
+    let Bound { bones, weights, cut, patch, shells, .. } = bound;
+    let patch = patch.as_ref();
     let (mut root, bin) = split(&model.bytes)?;
     let mut out = Output { bin: Vec::new(), views: Vec::new(), accessors: Vec::new() };
     let empty = Vec::new();
@@ -207,6 +202,10 @@ pub fn glb(
     }
     let inverse = out.floats(bones.iter().map(|b| Mat4::from_translation(-b.at).to_cols_array()), "MAT4");
     let joints: Vec<usize> = (0..bones.len()).collect();
+    // For the checks of clips: this model has thin pieces over its body that may go wrong.
+    if *shells && (root["asset"]["extras"].is_null() || root["asset"]["extras"].is_object()) {
+        root["asset"]["extras"][animwright_core::shell::MARK] = json!(true);
+    }
     root["skins"] = json!([{"inverseBindMatrices": inverse, "joints": joints, "skeleton": 0}]);
     root["nodes"] = json!(nodes);
     root["meshes"] = json!(meshes);

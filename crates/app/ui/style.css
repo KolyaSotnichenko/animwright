@@ -58,7 +58,8 @@ input[type=checkbox] { accent-color: var(--main); }
 .on { background: var(--on); }
 .lit { background: var(--picked); }
 .m { color: var(--quiet); }
-.warn { color: var(--hot); }
+/* What warns is said in the colour of what fails. Only a button for it is framed. */
+.warn, .tell { color: var(--hot); }
 .good { color: var(--ok); }
 /* The one decision on the screen: easy to hit, still an icon. */
 .wide { min-width: 48px; padding: 0 12px; display: flex; align-items: center; justify-content: center; gap: 6px; }
@@ -101,6 +102,9 @@ aside { flex: none; background: var(--panel); overflow-y: auto; }
 #clips .f { margin-bottom: 8px; }
 #clips button { display: flex; align-items: center; gap: 10px; width: 100%; padding: 2px 8px 2px 4px; text-align: left; }
 #clips .grow { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#clips .added { display: flex; align-items: center; gap: 2px; }
+#clips .added button:first-child { flex: 1; min-width: 0; }
+#clips .added button.i { width: auto; padding: 2px 4px; flex: none; }
 #clips button:hover { background: var(--tile); }
 #clips button.lit { background: var(--picked); }
 .thumb { flex: none; width: 40px; height: 40px; border-radius: 3px; background: var(--thumb) center / cover; }
@@ -133,6 +137,8 @@ aside { flex: none; background: var(--panel); overflow-y: auto; }
 .tiles svg { color: var(--quiet); }
 .tiles .warn { background: var(--hot-dim); }
 .tiles .warn svg { color: inherit; }
+.warnings { margin-bottom: 8px; }
+.warnings button { display: block; width: 100%; padding: 4px 0; text-align: left; overflow-wrap: anywhere; }
 .head { display: flex; align-items: center; min-height: 28px; margin: 14px 0 4px; }
 .head h2 { margin: 0; flex: 1; }
 .head:first-child { margin-top: 0; }
@@ -271,6 +277,7 @@ header nav [aria-current=true] { background: var(--on); }
 .o, .f { background: var(--field); }
 .tiles button, #tests .yes { background: none; border: 1px solid var(--line); }
 .tiles .warn, #tests .no { background: var(--hot-dim); border-color: transparent; color: var(--hot); }
+.tiles button.tell, #tests td button.tell { background: none; border: 1px dashed var(--hot); color: var(--hot); }
 .card { background: none; border: 1px solid var(--line); }
 #bar > div, #note, #toast, #tip, #dialog section { border: 1px solid var(--edge); }
 #first .starting .logo { padding: 0; text-align: center; }

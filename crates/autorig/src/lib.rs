@@ -5,8 +5,10 @@
 //! an ordinary skinned GLB, which the rest of Animwright reads like any other.
 
 mod bind;
+mod digits;
 mod draft;
 mod draw;
+mod dress;
 mod file;
 mod fingers;
 mod joints;
@@ -14,8 +16,10 @@ mod legs;
 mod limbs;
 mod model;
 mod patch;
+mod pieces;
 mod pose;
 mod region;
+mod stubs;
 mod volume;
 mod write;
 
@@ -27,15 +31,17 @@ use anyhow::{Context, Result, bail};
 use glam::Vec3;
 use image::RgbImage;
 
+pub use animwright_core::shell::{Damage, Harm};
 pub use bind::{Cut, Weights};
 pub use draw::{Painter, Plain, Shown, describe};
 pub use file::{Facing, Joint, Kind, Part, Region, RigFile, Side, Soft, Stroke, Up};
-pub use fingers::Finger;
+pub use fingers::{Finger, Whole, Why};
 pub use joints::{BIPED, Bone, Mark};
 pub use limbs::Limb;
 pub use model::Model;
 pub use pose::{TestPose, Torn};
 
+use animwright_core::shell::{Layers, Surface};
 use region::Regions;
 use volume::Volume;
 
@@ -58,6 +64,10 @@ pub struct Bound {
     patch: Option<patch::Patch>,
     /// What the regions of the file became, and what is odd about them and the hands.
     pub regions: Vec<String>,
+    /// The hands that move as a whole, and why.
+    pub whole: Vec<Whole>,
+    /// Whether thin pieces lie over the body, which the checks of clips then watch.
+    shells: bool,
 }
 
 /// How to look at the model. Everything may be left out.
@@ -77,6 +87,8 @@ pub struct Picture {
     pub regions: Vec<String>,
     /// The fingers in the words of the rig file, so that a wrong one can be copied and corrected.
     pub fingers: Vec<String>,
+    /// What was seen of the hand that was looked at closely, and why it was taken for a finger or not.
+    pub why: Vec<String>,
 }
 
 impl AutoRig {
@@ -175,6 +187,7 @@ impl AutoRig {
         let painter = Painter::new(&self.model)?;
         let mut chains = Vec::new();
         let mut fingers = Vec::new();
+        let mut why: [Vec<String>; 2] = Default::default();
         let (mut legend, mut lines) = (Vec::new(), Vec::new());
         // A stroke in the wrong place is easiest to correct on a picture that shows it.
         let regions = if sight.plain { Ok(None) } else { self.regions(&painter, &marks) };
@@ -202,6 +215,7 @@ impl AutoRig {
             chains.extend(soft);
             let loose = |i: usize| regions.as_ref().is_some_and(|r| r.is_woven(i));
             let hands = fingers::all(&self.file, &self.model, &marks, &loose)?;
+            why = hands.why;
             for (side, all) in ["l", "r"].iter().zip(&hands.fingers) {
                 fingers.extend(all.iter().map(|f| f.describe(side, &self.model)));
                 chains.extend(all.iter().flat_map(|f| f.at.windows(2)).map(|w| (w[0], w[1])));
@@ -222,7 +236,12 @@ impl AutoRig {
             legend: &legend,
         };
         let marks = if sight.plain { &[][..] } else { &marks };
-        Ok(Picture { image: painter.marks(marks, &shown), regions: lines, fingers })
+        let why = match sight.near.as_deref() {
+            Some("hand_l") => std::mem::take(&mut why[0]),
+            Some("hand_r") => std::mem::take(&mut why[1]),
+            _ => Vec::new(),
+        };
+        Ok(Picture { image: painter.marks(marks, &shown), regions: lines, fingers, why })
     }
 
     /// A stroke in space. Its depth means nothing.
@@ -275,8 +294,9 @@ impl AutoRig {
         let loose = |i: usize| regions.as_ref().is_some_and(|r| r.is_woven(i));
         let hands = fingers::all(&self.file, &self.model, &marks, &loose)?;
         fingers::bones(&hands.fingers, &mut bones);
+        let layers = layers(&self.model, |name| self.file.rigid.contains_key(name));
         let bind::Binding { weights, cut } =
-            bind::bind(&self.file, &self.model, &self.volume, &bones, regions.as_ref(), &hands, progress)?;
+            bind::bind(&self.file, &self.model, &self.volume, &bones, regions.as_ref(), (&hands, &layers), progress)?;
         let mut about = Vec::new();
         let mut patch = None;
         if let Some(regions) = &regions {
@@ -293,18 +313,31 @@ impl AutoRig {
         if let Some(patch) = &patch {
             about.push(format!("{} holes under such parts closed with new skin, \"{}\"", patch.holes, patch::NAME));
         }
-        let mut bound = Bound { bones, weights, poses: Vec::new(), cut, regions: about, patch };
+        let mut bound = Bound {
+            bones,
+            weights,
+            poses: Vec::new(),
+            cut,
+            regions: about,
+            whole: hands.whole.clone(),
+            patch,
+            shells: layers.any(),
+        };
         let (model, weights) = self.patched(&bound);
-        bound.poses = pose::poses(&self.file, &model, &bound.bones, &weights, &bound.cut);
-        self.keep_whole(&mut bound, &hands.given);
+        let pieces = hands.pieces();
+        let poses =
+            pose::poses(&self.file, &model, &bound.bones, &weights, &bound.cut, &layers, regions.as_ref(), &pieces);
+        drop((model, weights));
+        bound.poses = poses;
+        self.keep_whole(&mut bound, &hands, &layers, regions.as_ref());
         Ok(bound)
     }
 
     /// A hand whose skin tears when it closes had something else taken for fingers. It is better whole.
-    fn keep_whole(&self, bound: &mut Bound, given: &[bool; 2]) {
+    fn keep_whole(&self, bound: &mut Bound, hands: &fingers::Hands, layers: &Layers, regions: Option<&Regions>) {
         let Some(fists) = bound.poses.iter().find(|p| p.name == pose::FISTS) else { return };
-        let sides = ["l", "r"].into_iter().zip(given);
-        let torn: Vec<(&str, f32)> = sides
+        let sides = ["l", "r"].into_iter().zip(&hands.given);
+        let torn: Vec<(&'static str, f32)> = sides
             .filter(|(_, given)| !**given)
             .map(|(side, _)| (side, fists.worst(side)))
             .filter(|(_, worst)| *worst > pose::RUINED)
@@ -315,13 +348,20 @@ impl AutoRig {
         for (side, worst) in torn {
             let patched = bound.patch.iter_mut().flat_map(|p| &mut p.weights);
             fingers::fold(side, &mut bound.bones, bound.weights.iter_mut().flatten().chain(patched));
+            // What was taken for fingers with no air around it was none: the hand is a mitten or a block.
+            if hands.block[usize::from(side == "r")] {
+                bound.whole.push(Whole { side, why: Why::NotFound });
+                continue;
+            }
+            bound.whole.push(Whole { side, why: Why::Torn });
             bound.regions.push(format!(
                 "? the fingers found on hand_{side} tore the skin (up to {worst:.0}x), so this hand moves as a whole: \
                  look at it with `near = \"hand_{side}\"` and write its fingers in [fingers] if it has any"
             ));
         }
         let (model, weights) = self.patched(bound);
-        bound.poses = pose::poses(&self.file, &model, &bound.bones, &weights, &bound.cut);
+        let pieces = hands.pieces();
+        bound.poses = pose::poses(&self.file, &model, &bound.bones, &weights, &bound.cut, layers, regions, &pieces);
     }
 
     /// The model and its weights together with the new skin.
@@ -347,8 +387,7 @@ impl AutoRig {
         if model == folder.join(&self.file.model) {
             bail!("output must not be the model itself, or the original would be lost");
         }
-        let bytes =
-            write::glb(&self.file, &self.model, &bound.bones, &bound.weights, &bound.cut, bound.patch.as_ref())?;
+        let bytes = write::glb(&self.file, &self.model, bound)?;
         std::fs::write(&model, bytes).with_context(|| format!("cannot write {}", model.display()))?;
         let character = folder.join("character.toml");
         let new_character = !character.exists();
@@ -433,4 +472,14 @@ fn read(at: &Path, file: &RigFile) -> Result<(Model, Volume)> {
     let model = Model::read(bytes, file)?;
     let volume = Volume::new(&model, |name| file.rigid.contains_key(name));
     Ok((model, volume))
+}
+
+/// What lies over what in the model. `held` names nodes that are hard things of their own.
+fn layers(model: &model::Model, held: impl Fn(&str) -> bool) -> Layers {
+    let mut surfaces = Vec::new();
+    for p in &model.parts {
+        let (name, points, triangles) = (p.name.as_str(), p.points.clone(), p.triangles.clone());
+        surfaces.push(Surface { name, points, triangles, held: held(&p.name) });
+    }
+    Layers::new(&surfaces, model.height)
 }

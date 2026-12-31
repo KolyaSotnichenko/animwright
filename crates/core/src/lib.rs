@@ -19,9 +19,11 @@ pub mod object;
 pub mod own;
 mod path;
 pub mod rig;
+pub mod shell;
 mod skeleton;
 mod solid;
 pub mod solve;
+pub mod textures;
 pub mod vary;
 
 pub use biped::{own_pose, upright};

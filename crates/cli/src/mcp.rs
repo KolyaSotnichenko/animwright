@@ -339,7 +339,7 @@ impl Server {
             let last = || project.activity().ok()?.clip.and_then(|clip| project.clip_path(&clip).ok());
             let clip = input.clip.or_else(|| last().filter(|path| path.is_file()));
             let name = clip.as_ref().and_then(|path| project.clip_name(path));
-            let _ = shelf::note(project.root(), &agent, name.as_deref());
+            let _ = shelf::shown(project.root(), &agent, name.as_deref());
             Ok(vec![ContentBlock::text(window::show(&file, clip.as_deref())?)])
         })
         .await

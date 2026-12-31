@@ -348,7 +348,7 @@ pub(crate) fn solve_frame(pose: &dyn Fn(&str) -> Vec<f64>, rig: &Rig, frame: &mu
                 })
                 .collect();
             let first = finger.joints[0].bone;
-            let base = carried(rig, frame, Bone::Hand(hand.side), first);
+            let base = carried(rig, frame, Some(Bone::Hand(hand.side)), first);
             for (joint, placed) in finger.joints.iter().zip(finger.placed(rig, base, &turns).0) {
                 frame.bones.insert(joint.bone, placed);
             }

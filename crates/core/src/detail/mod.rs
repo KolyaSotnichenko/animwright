@@ -1,6 +1,7 @@
 //! What a body has besides the bones of its plan: fingers, a face and cloth.
 //!
-//! These work on any kind of body. They have their own bones, at the end of `Rig::bones`,
+//! Fingers and a face belong to bodies, and an object has neither, whatever its bones are called.
+//! Cloth works on any kind. All of them have their own bones, at the end of `Rig::bones`,
 //! and never move the bones of the body.
 
 pub mod cloth;
@@ -66,8 +67,10 @@ impl Found {
             bone
         };
         let free = |node: usize| !taken.values().any(|i| *i == node);
-        hands::find(joints, taken, &free, &mut found, &mut add);
-        face::find(joints, taken, &free, &mut found, &mut add);
+        if character.kind != Kind::Object {
+            hands::find(joints, taken, &free, &mut found, &mut add);
+            face::find(joints, taken, &free, &mut found, &mut add);
+        }
         for cloth in &character.cloth {
             let chains = cloth::find(joints, &free, cloth, &mut found, &mut add)?;
             found.cloth.push(chains);
@@ -146,8 +149,21 @@ pub(crate) fn check(clip: &Clip, rig: &Rig, frames: &[Frame], checks: &mut Vec<C
     }
 }
 
-/// Where a bone would be if it were fixed to its parent.
-pub(crate) fn carried(rig: &Rig, frame: &Frame, parent: Bone, bone: Bone) -> Placed {
+/// Where a bone would be if it were fixed to its parent. A bone of the model may hang from no bone
+/// that has a place yet, and then the first bone of the body carries it.
+pub(crate) fn carried(rig: &Rig, frame: &Frame, parent: Option<Bone>, bone: Bone) -> Placed {
+    let parent = parent.filter(|p| frame.bones.contains_key(p)).unwrap_or(rig.bones[0].bone);
     let above = frame.bones[&parent];
     Placed { position: above.carry(rig.joints[&bone] - rig.joints[&parent]), ..above }
+}
+
+/// Gives a place to every bone that the solver of the body left out, such as the bones of cloth in a
+/// picture that does not move it. Every bone of `Rig::bones` needs one.
+pub(crate) fn hold(rig: &Rig, frame: &mut Frame) {
+    for bone in &rig.bones {
+        if !frame.bones.contains_key(&bone.bone) {
+            let placed = carried(rig, frame, bone.parent, bone.bone);
+            frame.bones.insert(bone.bone, placed);
+        }
+    }
 }

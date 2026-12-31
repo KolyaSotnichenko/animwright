@@ -30,6 +30,8 @@ pub(crate) struct Skeleton {
     /// The parts of a creature.
     pub anatomy: Option<Anatomy>,
     pub object: Option<object::Build>,
+    /// Which way the model faces, as it was read or as the character says.
+    pub front: DVec3,
 }
 
 /// Names and family of the joints, for finding out which is which.
@@ -119,7 +121,7 @@ impl Skeleton {
                 (of.into_iter().map(|(node, bone)| (bone, node)).collect(), Vec::new(), Some(anatomy), facing)
             }
             Kind::Object => {
-                let build = object::find(&known, character)?;
+                let build = object::find(&known, character, &object::animated(document, &character.moved))?;
                 let (list, of) = object::bones(&build, &|_| String::new());
                 names = named(list);
                 object = Some(build);
@@ -173,7 +175,8 @@ impl Skeleton {
         let rest = (0..nodes.len()).map(|i| place(&bind, i)).collect();
         let height = if soles.is_finite() { top - off } else { 0.0 };
         let world = fix * DMat4::from_scale(DVec3::splat(character.scale.unwrap_or(1.0)));
-        Ok(Self { rest, world, joints, skins, bones, missing, anatomy, object, height, parents, found })
+        let front = facing.transpose().z_axis;
+        Ok(Self { rest, world, joints, skins, bones, missing, anatomy, object, height, parents, found, front })
     }
 
     /// The bone that moves a node: its own, or that of the closest node above it.
