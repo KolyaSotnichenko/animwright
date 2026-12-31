@@ -452,6 +452,17 @@ impl Places<'_> {
         let (t, share, far) = self.grid.find(p, self.reach, points, triangles, |_, far| Some(far))?;
         Some((std::array::from_fn(|k| (triangles[t][k], share[k])), far))
     }
+
+    /// As `spot`, of the places that `on` takes, which are given by their corners and the shares.
+    pub fn spot_where(&self, p: Vec3, on: impl Fn([usize; 3], [f32; 3]) -> bool) -> Option<([(usize, f32); 3], f32)> {
+        let (points, triangles) = (&self.layers.points, &self.layers.triangles);
+        let score = |t: usize, far: f32| {
+            let [a, b, c] = triangles[t].map(|i| points[i]);
+            on(triangles[t], nearest(p, a, b, c)).then_some(far)
+        };
+        let (t, share, far) = self.grid.find(p, self.reach, points, triangles, score)?;
+        Some((std::array::from_fn(|k| (triangles[t][k], share[k])), far))
+    }
 }
 
 /// Triangles by the cubes of space that they pass.

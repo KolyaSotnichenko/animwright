@@ -139,6 +139,14 @@ impl Skin {
     }
 }
 
+/// Whether a point is inside what these triangles close off: most of three rays from it leave through
+/// them an odd number of times, so that a hole for an arm or a head does not mislead.
+fn inside(p: Vec3, (low, high): (Vec3, Vec3), triangles: &[[Vec3; 3]]) -> bool {
+    let ways = [Vec3::new(0.91, 0.33, 0.25), Vec3::new(-0.29, 0.21, 0.93), Vec3::new(-0.37, -0.89, -0.27)];
+    let odd = |way: &&Vec3| triangles.iter().filter(|t| ray(p, **way, t).is_some()).count() % 2 == 1;
+    p.cmpge(low).all() && p.cmple(high).all() && ways.iter().filter(odd).count() >= 2
+}
+
 /// How far along a ray a triangle is.
 fn ray(from: Vec3, way: Vec3, [a, b, c]: &[Vec3; 3]) -> Option<f32> {
     let (one, two) = (*b - *a, *c - *a);
@@ -691,6 +699,19 @@ pub fn pin(dress: &Dress, weights: &mut [Weights]) -> Vec<Vec<usize>> {
     // Below this a small thing on what goes round the trunk is on a belt and not on the chest.
     let waist = dress.bones.iter().find(|b| b.name == "spine_02").map_or(f32::MIN, |b| b.at.y);
     let mut hard = vec![false; islands.len()];
+    // What of a limb is inside a garment of the trunk, such as the end of a sleeve in a shirt or the foot of a
+    // neck, is hidden there, and nothing lies on it.
+    let round: Vec<usize> = (0..islands.len()).filter(|i| garment[*i] && goes_round(*i)).collect();
+    let hidden: Vec<bool> = (0..points.len())
+        .into_par_iter()
+        .map(|p| {
+            let limb = island[p] != usize::MAX && garment[island[p]] && !goes_round(island[p]);
+            limb && round.iter().any(|k| inside(points[p], boxes[*k], &triangles[*k]))
+        })
+        .collect();
+    let seen = |corners: [usize; 3], shares: [f32; 3]| {
+        (0..3).filter(|k| hidden[corners[*k]]).map(|k| shares[k]).sum::<f32>() <= 0.5
+    };
     for step in 1..=STEPS {
         let now: Vec<usize> = (0..islands.len()).filter(|i| band[*i] && step_of[*i] == Some(step)).collect();
         if now.is_empty() {
@@ -712,7 +733,7 @@ pub fn pin(dress: &Dress, weights: &mut [Weights]) -> Vec<Vec<usize>> {
             let (mut places, mut round) = (0, 0);
             let mut on = std::collections::BTreeMap::<usize, usize>::new();
             for p in islands[i] {
-                let Some((spot, _)) = under.spot(points[*p]) else { continue };
+                let Some((spot, _)) = under.spot_where(points[*p], seen) else { continue };
                 let below = island[spot[0].0];
                 places += 1;
                 *on.entry(below).or_default() += 1;
