@@ -4,7 +4,7 @@
 
 use std::path::Path;
 
-use animwright_autorig::{AutoRig, Joint, Kind, Region, RigFile, Side, Stroke};
+use animwright_autorig::{AutoRig, Bone, Joint, Kind, Region, RigFile, Side, Stroke, Weights};
 use glam::{DVec3, Quat, Vec3};
 
 mod common;
@@ -1154,4 +1154,96 @@ fn a_radio_stays_together() {
         println!("{}: {worst:.2} apart, {:?}", t.name, t.weights[0]);
     }
     assert!(parts.iter().flat_map(|t| &t.weights).all(|w| apart(w, one) < 0.02));
+}
+
+/// Where the points go with the arms in one of the test poses: the upper arms turned from level to a
+/// way, the trunk bent or turned at each bone of the spine.
+fn posed(bones: &[Bone], points: &[Vec3], weights: &[Weights], arm: Vec3, spine: Quat) -> Vec<Vec3> {
+    let mut placed: Vec<(Vec3, Quat)> = Vec::new();
+    for bone in bones {
+        let own = match bone.name.as_str() {
+            "upperarm_l" => Quat::from_rotation_arc(Vec3::X, arm.normalize()),
+            "upperarm_r" => Quat::from_rotation_arc(Vec3::NEG_X, (arm * Vec3::new(-1.0, 1.0, 1.0)).normalize()),
+            n if n.starts_with("spine") => spine,
+            _ => Quat::IDENTITY,
+        };
+        placed.push(match bone.parent {
+            Some(p) => (placed[p].0 + placed[p].1 * (bone.at - bones[p].at), placed[p].1 * own),
+            None => (bone.at, own),
+        });
+    }
+    let moved = |p: Vec3, (b, w): &(u16, f32)| {
+        let b = usize::from(*b);
+        (placed[b].0 + placed[b].1 * (p - bones[b].at)) * *w
+    };
+    points.iter().zip(weights).map(|(p, w)| w.iter().map(|w| moved(*p, w)).sum()).collect()
+}
+
+/// The tips of a collar reach down into the shirt, over the end of a sleeve that is hidden in it.
+/// They lie on the shirt, not on that end: the arms do not pull them out long.
+#[test]
+fn a_collar_over_the_end_of_a_sleeve_in_the_shirt_stays_on_the_shirt() {
+    let collared = || {
+        let mut all = worn();
+        all.retain(|p| !p.name.starts_with("collar"));
+        for (name, x) in [("collar_l", 7.0), ("collar_r", -7.0)] {
+            // The tip is deep in the shirt, the rest comes out to its surface.
+            let path: Vec<(DVec3, DVec3)> = (0..15)
+                .map(|k| {
+                    let y = 67.0 + f64::from(k) * 0.5;
+                    on_shirt(x, y, true, (-3.5 + f64::from(k) * 0.4).min(0.3))
+                })
+                .collect();
+            all.push(piece(name, ribbon(&path, 2.0, 0.8)));
+        }
+        all
+    };
+    let folder = tempfile::tempdir().unwrap();
+    let rig = written(folder.path(), false, 1.0, collared());
+    let binding = rig.bind(&|_| ()).unwrap();
+    let weights = binding.weights.concat();
+    let points: Vec<Vec3> = rig.model.parts.iter().flat_map(|p| p.points.iter().copied()).collect();
+    let poses = [
+        ("squat", Vec3::new(0.25, 0.0, 1.0), Quat::from_rotation_x(8f32.to_radians())),
+        ("arms up", Vec3::new(0.3, 1.0, 0.0), Quat::IDENTITY),
+        ("turn", Vec3::new(0.45, -1.0, 0.0), Quat::from_rotation_y(18f32.to_radians())),
+    ];
+    let mut wrong = Vec::new();
+    for (pose, arm, spine) in poses {
+        let moved = posed(&binding.bones, &points, &weights, arm, spine);
+        let mut start = 0;
+        for p in collared() {
+            if p.name.starts_with("collar") {
+                let longer = |t: &[u32; 3]| {
+                    let sides = [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])];
+                    sides.map(|(a, b)| {
+                        let (a, b) = (start + a as usize, start + b as usize);
+                        moved[a].distance(moved[b]) / points[a].distance(points[b])
+                    })
+                };
+                let worst = p.mesh.triangles.iter().flat_map(longer).fold(0.0, f32::max);
+                println!("{pose} {}: an edge {worst:.1} times as long", p.name);
+                if worst > 2.0 {
+                    wrong.push(format!("{pose} {}: {worst}", p.name));
+                }
+            }
+            start += p.mesh.points.len();
+        }
+    }
+    let mut start = 0;
+    for p in collared() {
+        if p.name.starts_with("collar") {
+            let of_arm = |w: &Weights| {
+                let arm = w.iter().filter(|w| binding.bones[usize::from(w.0)].name.starts_with("upperarm"));
+                arm.map(|w| w.1).sum::<f32>()
+            };
+            let most = weights[start..start + p.mesh.points.len()].iter().map(of_arm).fold(0.0, f32::max);
+            println!("{}: upper arm {most:.2} at most", p.name);
+            if most > 0.2 {
+                wrong.push(format!("{}: upper arm {most}", p.name));
+            }
+        }
+        start += p.mesh.points.len();
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
