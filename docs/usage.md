@@ -91,6 +91,8 @@ It takes the accepted version of every clip and writes a folder with the charact
 - a sequence for each clip, with the notifies `Hit`, `Step_L` and `Step_R`, and sync markers for the steps of a loop. Each notify is a small Blueprint, `AnimNotify_Hit` and so on: put what must happen, such as a sound, in its `Received Notify`;
 - a montage for each clip that does not loop. `Play Montage` hears its `Hit`. The character's Animation Blueprint needs a `DefaultSlot` node to show it. After a clip that ends in another pose, such as a death, the montage stays in that pose.
 
+In Git Bash on Windows, write `/Game/...` paths as they are: the shell turns them into Windows paths, and the app undoes that and says so.
+
 One model unit is one metre, so a model that is 1.8 units tall is 180 cm in Unreal. `scale` in `character.toml` changes the size. Running the script again updates the same assets and leaves your own notify tracks alone. The script also compares the joints in Unreal with Animwright's; `animwright imported for-unreal` shows the result.
 
 For Paper2D, `animwright unreal-sprites folder` adds a similar script to a folder of sprite sheets. It makes the texture, the sprites and a flipbook for each direction. Flipbooks have no notifies, so the times of the strike and the steps, in seconds, are in the flipbook's metadata, as `Animwright.Hit` and `Animwright.Step_L`. Sprites seen from above reach a little below the point on the ground, so a floor in front of them would cut them off.

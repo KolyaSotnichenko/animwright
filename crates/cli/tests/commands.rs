@@ -146,3 +146,20 @@ fn an_export_with_nothing_accepted_says_how_to_accept() {
     let (code, said) = run(folder.path(), &["export", "glb", ".", "out", "--drafts"]);
     assert_eq!(code, 0, "{said}");
 }
+
+#[test]
+fn an_unreal_path_that_git_bash_rewrote_is_undone() {
+    let folder = copy();
+    let given = "C:/Program Files/Git/Game/Characters/Knight";
+    let joined = format!("--skeleton={given}/SK_Knight_Skeleton");
+    let (code, said) = run(folder.path(), &["unreal", ".", "out", "attack.toml", "--drafts", "--to", given, &joined]);
+    assert_eq!(code, 0, "{said}");
+    assert!(said.contains(&format!("note: \"{given}\" was read as /Game/Characters/Knight:")), "{said}");
+    let manifest = std::fs::read_to_string(folder.path().join("out/animwright.json")).unwrap();
+    assert!(manifest.contains("\"to\": \"/Game/Characters/Knight\""), "{manifest}");
+    assert!(manifest.contains("\"skeleton\": \"/Game/Characters/Knight/SK_Knight_Skeleton\""), "{manifest}");
+
+    let (code, said) = run(folder.path(), &["unreal", ".", "no", "--drafts", "--to", "C:/Program Files/Git/"]);
+    assert_eq!(code, 2, "{said}");
+    assert!(said.contains("MSYS_NO_PATHCONV=1") && said.contains("//Game/X"), "{said}");
+}

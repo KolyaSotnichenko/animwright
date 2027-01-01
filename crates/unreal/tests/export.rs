@@ -116,7 +116,7 @@ fn sprite_sheets_get_their_own_script() {
     let sheet =
         json!({"meta": {"image": "attack.png", "animwright": {"clip": "attack"}}, "animations": [], "frames": {}});
     fs::write(folder.path().join("attack.json"), sheet.to_string()).unwrap();
-    let (script, sheets) = add_sprite_import(folder.path(), Some("/Game/Sprites")).unwrap();
+    let (script, sheets, _) = add_sprite_import(folder.path(), Some("/Game/Sprites")).unwrap();
     assert!(script.ends_with(SPRITE_SCRIPT_NAME) && script.exists());
     assert_eq!(sheets, ["attack"]);
     assert!(result(folder.path()).unwrap().is_none());

@@ -31,9 +31,10 @@ pub fn imported(folder: &Path) -> Result<Option<(bool, String)>> {
 
 /// Prepares a folder of sprite sheets for Unreal and says what to do next.
 pub fn unreal_sprites(folder: &Path, to: Option<&str>) -> Result<String> {
-    let (script, sheets) = animwright_unreal::add_sprite_import(folder, to)?;
+    let (script, sheets, note) = animwright_unreal::add_sprite_import(folder, to)?;
+    let note = note.map(|note| format!("note: {note}\n")).unwrap_or_default();
     let sheets = sheets.join(", ");
-    Ok(format!("sheets: {sheets}\nIn Unreal, run {} (Tools > Execute Python Script).", script.display()))
+    Ok(format!("{note}sheets: {sheets}\nIn Unreal, run {} (Tools > Execute Python Script).", script.display()))
 }
 
 /// The files that the skill refers to, for agents that cannot open them.
