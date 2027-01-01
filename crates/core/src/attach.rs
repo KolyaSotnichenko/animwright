@@ -14,12 +14,14 @@ use crate::skeleton::Skeleton;
 pub(crate) const UNSIGNED_SHORT: u32 = 5123;
 
 /// Gives the whole model one skin that is written for the pose the joints rest in, with the stiff
-/// parts in it. Hidden parts are left alone.
+/// parts in it. `frames` is how the written nodes stand. No mesh keeps a transform of its own: every
+/// vertex is written where it is seen. Hidden parts are left alone.
 pub(crate) fn attach(
     json: &mut Value,
     blob: &mut Vec<u8>,
     document: &gltf::Document,
     skeleton: &Skeleton,
+    frames: &[DMat4],
     hide: &[String],
 ) {
     let source = blob.clone();
@@ -36,7 +38,7 @@ pub(crate) fn attach(
         let mut copy = json["meshes"][mesh.index()].clone();
         if let Some(skin) = node.skin() {
             let slots: Vec<u16> = skin.joints().map(|j| slot(j.index())).collect();
-            let moves = to_rest(&skin, &source, skeleton);
+            let moves = to_rest(&skin, &source, &skeleton.rest);
             for primitive in mesh.primitives() {
                 let part = &mut copy["primitives"][primitive.index()];
                 let places = vertex_places(&primitive, &source, &moves);
@@ -53,12 +55,23 @@ pub(crate) fn attach(
             }
             let meshes = list(json, "meshes");
             meshes.push(copy);
-            json["nodes"][node.index()]["mesh"] = json!(meshes.len() - 1);
-            json["nodes"][node.index()]["skin"] = json!(0);
+            let new_mesh = meshes.len() - 1;
+            move_to_top(json, node.index(), &skeleton.parents, &skeleton.joints, new_mesh, Some(0));
             continue;
         }
         let above = std::iter::successors(Some(node.index()), |i| skeleton.parents[*i]);
-        let Some(joint) = above.into_iter().find(|i| skeleton.joints.contains(i)) else { continue };
+        let Some(joint) = above.into_iter().find(|i| skeleton.joints.contains(i)) else {
+            // Nothing moves it, so it stays where it is.
+            for primitive in mesh.primitives() {
+                let part = &mut copy["primitives"][primitive.index()];
+                place_vertices(json, blob, &source, &primitive, part, &|_| skeleton.rest[node.index()]);
+            }
+            let meshes = list(json, "meshes");
+            meshes.push(copy);
+            let new_mesh = meshes.len() - 1;
+            move_to_top(json, node.index(), &skeleton.parents, &skeleton.joints, new_mesh, None);
+            continue;
+        };
         for primitive in mesh.primitives() {
             let part = &mut copy["primitives"][primitive.index()];
             place_vertices(json, blob, &source, &primitive, part, &|_| skeleton.rest[node.index()]);
@@ -71,11 +84,10 @@ pub(crate) fn attach(
         let meshes = list(json, "meshes");
         meshes.push(copy);
         let new_mesh = meshes.len() - 1;
-        move_to_top(json, node.index(), skeleton, new_mesh);
+        move_to_top(json, node.index(), &skeleton.parents, &skeleton.joints, new_mesh, Some(0));
     }
 
-    let mut inverse: Vec<f32> =
-        joints.iter().flat_map(|j| skeleton.rest[*j].inverse().as_mat4().to_cols_array()).collect();
+    let mut inverse: Vec<f32> = joints.iter().flat_map(|j| frames[*j].inverse().as_mat4().to_cols_array()).collect();
     if let Some(root) = one_root(json, skeleton) {
         joints.push(root);
         inverse.extend(DMat4::IDENTITY.as_mat4().to_cols_array());
@@ -86,16 +98,16 @@ pub(crate) fn attach(
 
 /// For each joint of a skin, what takes a vertex to its place in the rest pose. The same for all,
 /// unless another skin holds the joint in another pose.
-fn to_rest(skin: &gltf::Skin, source: &[u8], skeleton: &Skeleton) -> Vec<DMat4> {
+pub(crate) fn to_rest(skin: &gltf::Skin, source: &[u8], rest: &[DMat4]) -> Vec<DMat4> {
     let reader = skin.reader(|buffer| (buffer.index() == 0).then_some(source));
     let inverse: Vec<DMat4> = match reader.read_inverse_bind_matrices() {
         Some(all) => all.map(|m| glam::Mat4::from_cols_array_2d(&m).as_dmat4()).collect(),
         None => skin.joints().map(|_| DMat4::IDENTITY).collect(),
     };
-    skin.joints().zip(inverse).map(|(joint, m)| skeleton.rest[joint.index()] * m).collect()
+    skin.joints().zip(inverse).map(|(joint, m)| rest[joint.index()] * m).collect()
 }
 
-fn vertex_places(primitive: &gltf::Primitive, source: &[u8], moves: &[DMat4]) -> Vec<DMat4> {
+pub(crate) fn vertex_places(primitive: &gltf::Primitive, source: &[u8], moves: &[DMat4]) -> Vec<DMat4> {
     let count = primitive.get(&gltf::Semantic::Positions).map_or(0, |a| a.count());
     let reader = primitive.reader(|buffer| (buffer.index() == 0).then_some(source));
     let mut sums = vec![(DMat4::ZERO, 0.0); count];
@@ -139,20 +151,32 @@ fn one_root(json: &mut Value, skeleton: &Skeleton) -> Option<usize> {
     Some(root)
 }
 
-/// A skinned mesh does not follow its node, so it belongs at the top of the scene.
-fn move_to_top(json: &mut Value, node: usize, skeleton: &Skeleton, mesh: usize) {
+/// A skinned mesh does not follow its node, so it belongs at the top of the scene, and one whose
+/// vertices are written where they are seen needs no node above it either. Returns the node that
+/// shows the mesh now.
+pub(crate) fn move_to_top(
+    json: &mut Value,
+    node: usize,
+    parents: &[Option<usize>],
+    joints: &BTreeSet<usize>,
+    mesh: usize,
+    skin: Option<usize>,
+) -> usize {
     let mut part = json["nodes"][node].clone();
-    let holds_others = part.get("children").is_some() || skeleton.joints.contains(&node);
+    let holds_others = part.get("children").is_some() || joints.contains(&node);
     if let Value::Object(part) = &mut part {
         for field in ["matrix", "translation", "rotation", "scale", "children"] {
             part.remove(field);
         }
     }
     part["mesh"] = json!(mesh);
-    part["skin"] = json!(0);
+    if let Some(skin) = skin {
+        part["skin"] = json!(skin);
+    }
     let place = if holds_others {
         if let Value::Object(old) = &mut json["nodes"][node] {
             old.remove("mesh");
+            old.remove("skin");
             old.remove("weights");
         }
         let nodes = list(json, "nodes");
@@ -160,7 +184,7 @@ fn move_to_top(json: &mut Value, node: usize, skeleton: &Skeleton, mesh: usize) 
         nodes.len() - 1
     } else {
         json["nodes"][node] = part;
-        if let Some(parent) = skeleton.parents[node] {
+        if let Some(parent) = parents[node] {
             let parent = &mut json["nodes"][parent];
             if let Some(children) = parent["children"].as_array_mut() {
                 children.retain(|c| *c != json!(node));
@@ -173,11 +197,13 @@ fn move_to_top(json: &mut Value, node: usize, skeleton: &Skeleton, mesh: usize) 
     };
     let scene = json["scene"].as_u64().unwrap_or(0) as usize;
     if let Some(nodes) = json["scenes"][scene]["nodes"].as_array_mut() {
+        nodes.retain(|n| *n != json!(place));
         nodes.push(json!(place));
     }
+    place
 }
 
-fn place_vertices(
+pub(crate) fn place_vertices(
     json: &mut Value,
     blob: &mut Vec<u8>,
     source: &[u8],

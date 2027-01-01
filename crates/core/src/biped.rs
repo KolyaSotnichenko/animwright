@@ -515,6 +515,11 @@ mod tests {
             ("LThigh", "thigh", Some(Side::Left)),
             ("ik_foot_l", "ikfoot", Some(Side::Left)),
             ("spine_02", "spine02", None),
+            ("hand.l", "hand", Some(Side::Left)),
+            ("foot.R", "foot", Some(Side::Right)),
+            ("lowerleg_R", "lowerleg", Some(Side::Right)),
+            ("armLeft", "arm", Some(Side::Left)),
+            ("Right_Leg", "leg", Some(Side::Right)),
         ] {
             assert_eq!(read_name(name), (base.to_owned(), side), "{name}");
         }

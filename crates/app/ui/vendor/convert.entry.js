@@ -29,6 +29,67 @@ function moving(model, file, solid) {
 }
 
 /**
+ * The loader takes these signs out of names, which three.js needs for itself to name tracks, and
+ * puts "_" for a space: "upperarm.l" would become "upperarml". Each such sign is kept as a sign
+ * that names do not have, until the tracks know their nodes by other means.
+ */
+const RESERVED = '[]./:';
+const kept = (name) => name.replace(/[[\]./:]/g, (sign) => String.fromCharCode(0xe000 + RESERVED.indexOf(sign)));
+const given = (name) => name.replace(/[\ue000-\ue004]/g, (sign) => RESERVED[sign.charCodeAt(0) - 0xe000]);
+
+function parsed(manager, data) {
+  const sanitize = PropertyBinding.sanitizeNodeName;
+  PropertyBinding.sanitizeNodeName = kept;
+  try {
+    return new FBXLoader(manager).parse(data, '');
+  } finally {
+    PropertyBinding.sanitizeNodeName = sanitize;
+  }
+}
+
+/**
+ * The loader makes a bone anew for each mesh whose skin has it, one inside the other: a model of six
+ * meshes would have six skeletons. Every skin gets the outermost one, which holds the others.
+ */
+function oneSkeleton(model) {
+  const first = new Map();
+  const again = [];
+  // A parent comes before its children.
+  model.traverse((node) => {
+    if (!node.isBone || node.ID === undefined) return;
+    if (!first.has(node.ID)) first.set(node.ID, node);
+    else again.push(node);
+  });
+  model.traverse((node) => {
+    if (node.isSkinnedMesh) node.skeleton.bones = node.skeleton.bones.map((bone) => first.get(bone.ID) ?? bone);
+  });
+  for (const copy of again) {
+    // A copy stands where the bone does, so what hangs from it can hang from the bone.
+    for (const child of [...copy.children]) first.get(copy.ID).add(child);
+    copy.removeFromParent();
+  }
+}
+
+/**
+ * Gives every node the name that it has in the file. Tracks find their node by its number instead,
+ * which the writer of the GLB takes as well.
+ */
+function named(model) {
+  for (const clip of model.animations) {
+    for (const track of clip.tracks) {
+      const { nodeName } = PropertyBinding.parseTrackName(track.name);
+      const node = PropertyBinding.findNode(model, nodeName);
+      if (node) track.name = node.uuid + track.name.slice(nodeName.length);
+    }
+  }
+  model.traverse((node) => {
+    node.name = given(node.name);
+    // Only for the loader's own use, and it would be written into the GLB.
+    delete node.userData.originalName;
+  });
+}
+
+/**
  * The colours of a material. An FBX gives them as they are seen, but Blender writes the numbers that
  * light is counted with. "Diffuse" is the colour times "DiffuseFactor", a number that programs leave
  * at 0.8 and others pass by, so the colour itself is taken where it is given.
@@ -198,10 +259,12 @@ export async function fbxToGlb(data, file, fetch) {
   const pictures = new Promise((resolve) => { manager.onLoad = resolve; });
   let waiting = false;
   manager.onStart = () => { waiting = true; };
-  const model = new FBXLoader(manager).parse(data, '');
+  const model = parsed(manager, data);
+  oneSkeleton(model);
   let solid = false;
   model.traverse((node) => { solid ||= node.isMesh; });
   const animations = moving(model, file, solid);
+  named(model);
   if (!solid && !animations.length) throw new Error('the file has no mesh');
   if (waiting) await Promise.race([pictures, new Promise((resolve) => setTimeout(resolve, 15000))]);
   const missing = await textured(model, fetch);
