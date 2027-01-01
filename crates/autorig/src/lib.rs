@@ -93,7 +93,8 @@ pub struct Picture {
 
 impl AutoRig {
     /// Opens a rig file, or a model. A model without a rig file gets one, with
-    /// guessed joints.
+    /// guessed joints. One that has a skeleton gets it too, and is then refused
+    /// until the file says to replace the skeleton.
     pub fn open(path: &Path, kind: Kind) -> Result<Self> {
         let is_model = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("glb"));
         let at = if is_model { RigFile::beside(path) } else { path.to_owned() };
@@ -102,7 +103,9 @@ impl AutoRig {
             let (model, volume) = read(&at, &file)?;
             return Ok(Self { path: at, file, model, volume });
         }
-        let mut file = RigFile { kind, ..RigFile::new(path)? };
+        // A model with a skeleton gets joints and a file too, so that saying yes to a new one is all that is left.
+        let rigged = model::has_skeleton(path);
+        let mut file = RigFile { kind, replace_skeleton: rigged, ..RigFile::new(path)? };
         let (mut model, mut volume) = read(&at, &file)?;
         // A new file says `+z`. Many models look another way, and the feet tell which.
         let by_feet = (kind == Kind::Biped).then(|| legs::facing(&volume, &limbs::depth(&volume), model.height));
@@ -116,6 +119,11 @@ impl AutoRig {
                 .push("`facing` is set by where the feet point; change it if the model looks another way".into());
         }
         file.joints = first(kind, &model, &volume);
+        if rigged {
+            file.replace_skeleton = false;
+            file.save_offering_a_new_skeleton(&at)?;
+            bail!("{}", model::has_skeleton_already(&at));
+        }
         file.save(&at)?;
         Ok(Self { path: at, file, model, volume })
     }
@@ -469,7 +477,7 @@ fn first(kind: Kind, model: &Model, volume: &Volume) -> BTreeMap<String, Joint> 
 fn read(at: &Path, file: &RigFile) -> Result<(Model, Volume)> {
     let path = at.parent().unwrap_or(Path::new("")).join(&file.model);
     let bytes = std::fs::read(&path).with_context(|| format!("cannot read {}", path.display()))?;
-    let model = Model::read(bytes, file)?;
+    let model = Model::read(bytes, file, at)?;
     let volume = Volume::new(&model, |name| file.rigid.contains_key(name));
     Ok((model, volume))
 }

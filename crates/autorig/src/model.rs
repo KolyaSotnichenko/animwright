@@ -4,6 +4,7 @@
 
 use anyhow::{Context, Result, bail};
 use glam::{Mat3, Mat4, Vec3};
+use std::path::Path;
 
 use crate::file::{Facing, RigFile, Up};
 
@@ -56,8 +57,26 @@ impl Surface {
     }
 }
 
+/// Whether the model comes with bones that move it. A file that cannot be read has none: reading it says why.
+pub fn has_skeleton(path: &Path) -> bool {
+    let Ok(bytes) = std::fs::read(path) else { return false };
+    let bytes = animwright_core::material::readable(&bytes).ok().flatten().unwrap_or(bytes);
+    gltf::Gltf::from_slice(&bytes).is_ok_and(|gltf| gltf.document.skins().next().is_some())
+}
+
+/// What to do about a model that has a skeleton, for whoever wants a new one.
+pub fn has_skeleton_already(at: &Path) -> String {
+    format!(
+        "the model already has a skeleton, use it: name the model in character.toml. \
+         To make a new one instead, put the line replace_skeleton = true at the top of {}, \
+         by removing the \"# \" before it if it is there, and call `joints` again",
+        at.display()
+    )
+}
+
 impl Model {
-    pub fn read(bytes: Vec<u8>, file: &RigFile) -> Result<Self> {
+    /// `at` is the rig file, which a complaint may name.
+    pub fn read(bytes: Vec<u8>, file: &RigFile, at: &Path) -> Result<Self> {
         let bytes = animwright_core::material::readable(&bytes)?.unwrap_or(bytes);
         // A .gltf is text and starts with a brace, anything else that is not a GLB is another kind of file.
         if !bytes.starts_with(b"glTF") && bytes.iter().find(|b| !b.is_ascii_whitespace()) != Some(&b'{') {
@@ -80,10 +99,7 @@ impl Model {
         };
         let had_skeleton = document.skins().next().is_some();
         if had_skeleton && !file.replace_skeleton {
-            bail!(
-                "the model already has a skeleton, use it: name the model in character.toml. \
-                 To make a new one instead, set replace_skeleton = true in the rig file"
-            );
+            bail!("{}", has_skeleton_already(at));
         }
         let world = globals(&document);
         let turn = turn(file);

@@ -242,6 +242,37 @@ impl Computer {
         self.forget(kind, NAME)
     }
 
+    /// Takes away every connection that starts `program` or one that is no longer there, for when Animwright is
+    /// uninstalled. An agent that starts another Animwright, or a command that it finds by itself, keeps it.
+    /// Returns those that were disconnected, and what had to stay.
+    pub fn disconnect_all(&self, program: &Path) -> (Vec<Kind>, Vec<(Kind, Problem)>) {
+        let (mut done, mut left) = (Vec::new(), Vec::new());
+        let real = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_owned());
+        for kind in Kind::ALL {
+            for name in [NAME, OLD_NAME] {
+                match self.registered(kind, name) {
+                    Ok(Some(command))
+                        if real(&command) == real(program) || command.is_absolute() && !command.is_file() =>
+                    {
+                        match self.forget(kind, name) {
+                            Ok(()) => done.push(kind),
+                            Err(problem) => left.push((kind, problem)),
+                        }
+                    }
+                    // A file that is not understood matters only if Animwright may be in it.
+                    Err(problem) if self.mentions(kind, name) => left.push((kind, problem)),
+                    Ok(_) | Err(_) => {}
+                }
+            }
+        }
+        done.dedup();
+        (done, left)
+    }
+
+    fn mentions(&self, kind: Kind, name: &str) -> bool {
+        read(&self.servers(kind, name)).ok().flatten().is_some_and(|text| text.contains(name))
+    }
+
     /// The new connection works even if something of the old one has to stay, such as a linked folder.
     fn forget_old(&self, kind: Kind) {
         if matches!(self.registered(kind, OLD_NAME), Ok(Some(_))) {
@@ -255,21 +286,20 @@ impl Computer {
         }
         let path = self.servers(kind, name);
         if let Some(old) = read(&path)? {
+            // A file without Animwright in it is not written again, so that it keeps its own form.
             let new = if kind == Kind::Codex {
                 let mut all = parse_toml(&path, &old)?;
-                if let Some(servers) = all.get_mut("mcp_servers").and_then(Item::as_table_like_mut) {
-                    servers.remove(name);
-                }
-                all.to_string()
+                let servers = all.get_mut("mcp_servers").and_then(Item::as_table_like_mut);
+                servers.and_then(|servers| servers.remove(name)).map(|_| all.to_string())
             } else {
                 let mut all = parse_json(&path, &old)?;
-                if let Some(servers) = all.get_mut(kind.list()).and_then(Value::as_object_mut) {
-                    // `remove` would move the last server into the gap.
-                    servers.shift_remove(name);
-                }
-                pretty(&all)
+                let servers = all.get_mut(kind.list()).and_then(Value::as_object_mut);
+                // `remove` would move the last server into the gap.
+                servers.and_then(|servers| servers.shift_remove(name)).map(|_| pretty(&all))
             };
-            write(&path, new.as_bytes())?;
+            if let Some(new) = new {
+                write(&path, new.as_bytes())?;
+            }
         }
         if kind == Kind::Codex { remove_ours(&self.codex_skill(name)) } else { Ok(()) }
     }

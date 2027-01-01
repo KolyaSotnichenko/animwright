@@ -37,6 +37,8 @@ cargo run --release -- bind hero.rig.toml poses.png
 
 Small loose things that are stacked or hang together, such as badges, snaps or a net, move as one with what is under them. `joints` guesses the joints, writes them to `hero.rig.toml` and draws them over the model with rulers. The agent or a person corrects the text. `bind` finds the fingers and writes `hero-rigged.glb`, with bones named as in Unreal's mannequin, and a `character.toml`, and draws the model in test poses. With `--kind creature` it finds the middle of every limb, tail, wing and neck of any other body, and the agent names and corrects them. It runs on the processor and needs no neural network.
 
+A model that has a skeleton is used as it is. If its skeleton is bad, `joints` writes the rig file all the same and then refuses: remove the `# ` before `replace_skeleton = true` at the top of the file and call `joints` again. The clips and animations of the old bones do not fit the new ones.
+
 A sculpted or generated model is often one piece: the hair, sleeves and skirt have grown together with the body. The agent draws strokes over the parts on the pictures. `joints` grows regions from them, `bind` gives each its own chains of bones and cuts what was only stuck together, and the engine then swings them in every clip. `animwright guide autorig` explains the file.
 
 ## Creatures
@@ -131,6 +133,12 @@ On Linux it needs WebKitGTK: `apt install libwebkit2gtk-4.1-dev`.
 
 When a new version is released, a button appears in the header. One click downloads it, checks its signature, installs it and starts the app again. Connected agents get the new guide by themselves. An app built from source is not updated.
 
+## Uninstalling
+
+On Windows the uninstaller disconnects the agents that start the app and removes the app's cache, which also holds the chosen language and export folders. The list of recent characters stays unless you tick "Delete the application data" (silently: `uninstall.exe /S /DELETEAPPDATA`). Your characters are never touched. Updates and installing over an older version keep everything.
+
+On macOS and Linux nothing runs on removal, so before you delete the app or the package, disconnect the agents in the window, or run the app's program with `disconnect --all`.
+
 ## Connecting an agent
 
 The button writes only what belongs to Animwright and leaves the rest of the agent's settings as they are:
@@ -139,7 +147,7 @@ The button writes only what belongs to Animwright and leaves the rest of the age
 - Codex gets the server in `~/.codex/config.toml` and the skill in `~/.agents/skills/animwright`.
 - Cursor, Gemini CLI and VS Code get the server in their own settings.
 
-Without the window, install the command with `cargo install --path crates/cli` and run `animwright connect`, or `animwright connect codex` for only one. `animwright disconnect codex` undoes it. For any other agent, the server is started with `animwright mcp`; give it the full path of the program.
+Without the window, install the command with `cargo install --path crates/cli` and run `animwright connect`, or `animwright connect codex` for only one. `animwright disconnect codex` undoes it, and `animwright disconnect --all` does so for every agent that starts this program or one that is gone. For any other agent, the server is started with `animwright mcp`; give it the full path of the program.
 
 The agent gets these tools: `guide`, `rig`, `joints`, `bind`, `look`, `show`, `check`, `vary`, `sprites`, `align`, `cut`, `feedback`, `close_mark`, `unreal`, `unreal_sprites`, `export`, `export_sprites` and `imported`. `joints`, `bind`, `look`, `vary`, `sprites` and `align` return pictures in the answer, and `show` opens the window on a character for the person. `skills/animwright` holds the same guide as a skill, with details in `references`; `animwright guide` and `animwright guide <topic>` print them.
 

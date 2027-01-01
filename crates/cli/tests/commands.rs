@@ -163,3 +163,65 @@ fn an_unreal_path_that_git_bash_rewrote_is_undone() {
     assert_eq!(code, 2, "{said}");
     assert!(said.contains("MSYS_NO_PATHCONV=1") && said.contains("//Game/X"), "{said}");
 }
+
+/// What the uninstaller of the app runs before it deletes the program.
+#[test]
+fn every_agent_is_disconnected_at_once() {
+    let home = tempfile::tempdir().unwrap();
+    // The home folder is another one, so that the settings of whoever runs the tests are not touched.
+    let run = |args: &[&str]| {
+        let done = Command::new(env!("CARGO_BIN_EXE_animwright"))
+            .args(args)
+            .env("HOME", home.path())
+            .env("USERPROFILE", home.path())
+            .env("APPDATA", home.path().join("AppData/Roaming"))
+            .env_remove("CLAUDE_CONFIG_DIR")
+            .env_remove("CODEX_HOME")
+            .output()
+            .unwrap();
+        let said = [done.stdout, done.stderr].concat();
+        (done.status.code().unwrap_or(-1), String::from_utf8_lossy(&said).into_owned())
+    };
+    let here = |path: &str| home.path().join(path).exists();
+    for agent in ["claude", "codex"] {
+        assert_eq!(run(&["connect", agent]).0, 0);
+    }
+    assert!(here(".claude/skills/animwright") && here(".agents/skills/animwright"));
+    assert_eq!(run(&["disconnect", "claude", "--all"]).0, 2);
+    assert_eq!(run(&["disconnect"]).0, 2);
+    let (code, said) = run(&["disconnect", "--all"]);
+    assert_eq!(code, 0, "{said}");
+    assert!(said.contains("Claude Code is disconnected") && said.contains("Codex is disconnected"), "{said}");
+    assert!(!here(".claude/skills/animwright") && !here(".agents/skills/animwright"));
+    assert!(!std::fs::read_to_string(home.path().join(".codex/config.toml")).unwrap().contains("animwright"));
+    assert_eq!(run(&["disconnect", "--all"]), (0, String::new()));
+}
+
+/// Does what `joints` says about a model with a bad skeleton, and nothing else.
+#[test]
+fn a_skeleton_is_replaced_as_joints_says() {
+    let folder = tempfile::tempdir().unwrap();
+    std::fs::copy(Path::new(EXAMPLE).join("Knight.glb"), folder.path().join("hero.glb")).unwrap();
+    let rig = folder.path().join("hero.rig.toml");
+    for args in
+        [&["joints", "hero.glb", "x.png"][..], &["joints", "hero.glb", "x.png"], &["bind", "hero.rig.toml", "x.png"]]
+    {
+        let (code, said) = run(folder.path(), args);
+        assert_eq!(code, 2, "{args:?}: {said}");
+        assert!(said.contains("put the line replace_skeleton = true at the top of hero.rig.toml"), "{said}");
+    }
+
+    let text = std::fs::read_to_string(&rig).unwrap();
+    assert!(text.contains("\n# replace_skeleton = true\n"), "{text}");
+    std::fs::write(&rig, text.replace("\n# replace_skeleton", "\nreplace_skeleton")).unwrap();
+    let (code, said) = run(folder.path(), &["joints", "hero.glb", "x.png"]);
+    assert_eq!(code, 0, "{said}");
+    assert!(said.contains("go on with `bind`"), "{said}");
+    let (code, said) = run(folder.path(), &["bind", "hero.rig.toml", "bound.png"]);
+    assert_eq!(code, 0, "{said}");
+    assert!(said.contains("can be animated now"), "{said}");
+    // The new bones, and none of the old ones.
+    let (code, said) = run(folder.path(), &["rig", "."]);
+    assert_eq!(code, 0, "{said}");
+    assert!(said.contains("pelvis") && !said.contains("wrist"), "{said}");
+}
