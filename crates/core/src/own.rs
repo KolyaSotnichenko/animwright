@@ -11,11 +11,10 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::export::glb;
-use crate::object;
 use crate::rig::{Bone, Character, Kind, Rig, engine, plain, shape_name};
 use crate::skeleton::Skeleton;
 use crate::solve::{Frame, Motion, Placed};
-use crate::{Clip, Error, Result};
+use crate::{Clip, Error, Result, clean, object};
 
 /// Ten minutes of motion are a mistake in the file rather than a clip.
 const LONGEST: f64 = 600.0;
@@ -108,7 +107,11 @@ struct Track {
 impl Player {
     pub fn new(model: &[u8], character: &Character) -> Result<Self> {
         let prepared = object::prepare(model, character)?;
-        let gltf::Gltf { document, blob } = gltf::Gltf::from_slice(prepared.as_deref().unwrap_or(model))?;
+        let model = prepared.as_deref().unwrap_or(model);
+        // The model and its motion files are compared node by node, so both are cleaned alike. The
+        // parts of an object are its nodes, which stay as they are.
+        let cleaned = if character.kind == Kind::Object { None } else { clean::clean(model)? };
+        let gltf::Gltf { document, blob } = gltf::Gltf::from_slice(cleaned.as_deref().unwrap_or(model))?;
         let blob = crate::binary(&document, blob)?;
         let mut skeleton = Skeleton::read(&document, &blob, character)?;
         // The skin may be bound at another height than the scene stands at, and the animations belong to the scene.
@@ -194,19 +197,8 @@ impl Player {
         Ok((fit, named))
     }
 
-    /// The animations of a motion file, with every track on the node of the model that has the name
-    /// of its own.
-    fn read_motion(&self, motion: &[u8], stem: Option<&str>) -> Result<(Fit, Animations)> {
-        let gltf::Gltf { document, blob } = gltf::Gltf::from_slice(motion)?;
-        let blob = blob.ok_or_else(|| Error::Invalid("the motion has to be a single .glb file".into()))?;
-        let parents = |document: &gltf::Document| {
-            let mut out = vec![None; document.nodes().len()];
-            for node in document.nodes() {
-                node.children().for_each(|c| out[c.index()] = Some(node.index()));
-            }
-            out
-        };
-        let theirs: Vec<&str> = document.nodes().map(|n| n.name().unwrap_or_default()).collect();
+    /// For each node of a motion file, the node of the model that has its name.
+    fn like(&self, motion: &gltf::Document) -> Vec<Option<usize>> {
         let ours: Vec<&str> = self.document.nodes().map(|n| n.name().unwrap_or_default()).collect();
         // Bones first: a mesh or a group may be called like one.
         let order: Vec<usize> = self
@@ -220,14 +212,47 @@ impl Player {
             let name = plain(name.rsplit(':').next().unwrap_or(name));
             name.strip_prefix("mixamorig").map_or(name.clone(), |rest| rest.trim_start_matches(char::is_numeric).into())
         };
-        let like: Vec<Option<usize>> = theirs
-            .iter()
-            .map(|name| {
-                let exact = order.iter().find(|i| ours[**i] == *name);
+        motion
+            .nodes()
+            .map(|node| {
+                let name = node.name().unwrap_or_default();
+                let exact = order.iter().find(|i| ours[**i] == name);
+                // Characters that were made before have names without the dots and colons.
+                let written = || order.iter().find(|i| !plain(name).is_empty() && plain(ours[**i]) == plain(name));
                 let near = || order.iter().find(|i| !loose(name).is_empty() && loose(ours[**i]) == loose(name));
-                exact.or_else(near).copied().filter(|_| !name.is_empty())
+                exact.or_else(written).or_else(near).copied().filter(|_| !name.is_empty())
             })
+            .collect()
+    }
+
+    /// A motion file without the sizes and turns above its bones, as the model is read.
+    fn clean_motion(&self, motion: &[u8]) -> Result<Option<Vec<u8>>> {
+        let document = gltf::Gltf::from_slice(motion)?.document;
+        let bones = self
+            .like(&document)
+            .iter()
+            .enumerate()
+            .filter_map(|(from, to)| self.skeleton.joints.contains(&(*to)?).then_some(from))
             .collect();
+        clean::clean_motion(motion, &bones)
+    }
+
+    /// The animations of a motion file, with every track on the node of the model that has the name
+    /// of its own.
+    fn read_motion(&self, motion: &[u8], stem: Option<&str>) -> Result<(Fit, Animations)> {
+        let cleaned = self.clean_motion(motion)?;
+        let gltf::Gltf { document, blob } = gltf::Gltf::from_slice(cleaned.as_deref().unwrap_or(motion))?;
+        let blob = blob.ok_or_else(|| Error::Invalid("the motion has to be a single .glb file".into()))?;
+        let parents = |document: &gltf::Document| {
+            let mut out = vec![None; document.nodes().len()];
+            for node in document.nodes() {
+                node.children().for_each(|c| out[c.index()] = Some(node.index()));
+            }
+            out
+        };
+        let theirs: Vec<&str> = document.nodes().map(|n| n.name().unwrap_or_default()).collect();
+        let ours: Vec<&str> = self.document.nodes().map(|n| n.name().unwrap_or_default()).collect();
+        let like = self.like(&document);
 
         let their_parents = parents(&document);
         let (their_own, our_own) = (nodes(&document), nodes(&self.document));
@@ -248,12 +273,8 @@ impl Player {
         let ratio = ratios.get(ratios.len() / 2).copied().filter(|r| (r - 1.0).abs() > 0.02).unwrap_or(1.0);
         // A file whose rest pose is the character's, only turned as a whole, has nothing to be turned
         // bone by bone.
-        let whole = turned_whole(
-            &self.skeleton.parents,
-            &like,
-            (&their_parents, &their_own, &their_scene),
-            (&our_own, &our_scene),
-        );
+        let whole =
+            turned_whole(&self.skeleton, &like, (&their_parents, &their_own, &their_scene), (&our_own, &our_scene));
         let retarget = match whole {
             Some(_) => None,
             None => {
@@ -276,10 +297,17 @@ impl Player {
                 let Some(to) = like[from] else { continue };
                 track.node = to;
                 let above = self.skeleton.parents[to];
+                if !self.skeleton.carried(to) {
+                    track.follow(whole, ratio, their_own[from], our_own[to]);
+                    own.push(track);
+                    continue;
+                }
                 let turned = retarget.as_ref().map(|r| r.bone(from, to));
                 if let (Some((before, after)), Values::Turn(all)) = (turned, &mut track.values) {
                     all.iter_mut().for_each(|q| *q = before * *q * after);
-                } else if their_parents[from].and_then(|p| like[p]) == above && above.is_some() {
+                } else if their_parents[from].and_then(|p| like[p]) == above
+                    && above.is_some_and(|a| self.skeleton.carried(a))
+                {
                     if let Values::Place(all) = &mut track.values {
                         let before = turned.map_or(DQuat::IDENTITY, |t| t.0);
                         all.iter_mut().for_each(|p| *p = before * *p * ratio);
@@ -471,7 +499,7 @@ fn unnamed(name: &str) -> bool {
 /// How the whole of the file's rest pose is turned against the character's, when that is all that
 /// differs: every bone under another stands the same way beside it in both. None otherwise.
 fn turned_whole(
-    parents: &[Option<usize>],
+    skeleton: &Skeleton,
     like: &[Option<usize>],
     (their_parents, their_own, their_scene): (&[Option<usize>], &[Local], &[DMat4]),
     (our_own, our_scene): (&[Local], &[DMat4]),
@@ -479,9 +507,11 @@ fn turned_whole(
     const SAME: f64 = 0.05;
     let mut under = 0;
     let mut whole: Option<DQuat> = None;
-    for (from, to) in like.iter().enumerate().filter_map(|(from, to)| Some((from, (*to)?))) {
-        let above = parents[to];
-        if their_parents[from].and_then(|p| like[p]) == above && above.is_some() {
+    // An armature that only holds the skeleton says nothing about how the bones stand.
+    let bones = like.iter().enumerate().filter_map(|(from, to)| Some((from, (*to)?)));
+    for (from, to) in bones.filter(|(_, to)| skeleton.carried(*to)) {
+        let above = skeleton.parents[to];
+        if their_parents[from].and_then(|p| like[p]) == above && above.is_some_and(|a| skeleton.carried(a)) {
             let (there, here) = (&their_own[from], &our_own[to]);
             let apart = there.2.length() > 1e-6 && here.2.length() > 1e-6 && there.2.angle_between(here.2) > SAME;
             if there.1.angle_between(here.1) > SAME || apart {
@@ -679,6 +709,25 @@ impl Track {
             }),
             Values::Turn(all) => all.iter_mut().for_each(|q| *q = here_turn.inverse() * there_turn * *q),
             Values::Size(all) => all.iter_mut().for_each(|s| *s *= size),
+            Values::Shapes(_) => {}
+        }
+    }
+
+    /// For a node that only holds the skeleton: what the file's does since its rest, the model's
+    /// does since its own. `whole` turns the file as a whole to the model.
+    fn follow(&mut self, whole: DMat4, ratio: f64, theirs: Local, ours: Local) {
+        let whole = turn_of(whole);
+        let cubic = self.how == Interpolation::CubicSpline;
+        match &mut self.values {
+            Values::Place(all) => all.iter_mut().enumerate().for_each(|(i, p)| {
+                let slope = cubic && i % 3 != 1;
+                let by = whole * if slope { *p } else { *p - theirs.2 } * ratio;
+                *p = if slope { by } else { ours.2 + by };
+            }),
+            Values::Turn(all) => {
+                all.iter_mut().for_each(|q| *q = whole * *q * theirs.1.inverse() * whole.inverse() * ours.1);
+            }
+            Values::Size(all) => all.iter_mut().for_each(|s| *s *= ours.0 / theirs.0),
             Values::Shapes(_) => {}
         }
     }

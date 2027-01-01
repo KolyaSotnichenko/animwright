@@ -236,10 +236,22 @@ impl RigFile {
     }
 
     pub fn save(&self, path: &Path) -> Result<()> {
+        self.write(path, "")
+    }
+
+    /// Saves the file for a model that has a skeleton, with the line that replaces it left out.
+    pub(crate) fn save_offering_a_new_skeleton(&self, path: &Path) -> Result<()> {
+        let offer = "# The model has a skeleton of its own. To throw it away and bind the body to these joints\n\
+                     # instead, remove the \"# \" before the next line.\n\
+                     # replace_skeleton = true\n";
+        self.write(path, offer)
+    }
+
+    fn write(&self, path: &Path, more: &str) -> Result<()> {
         let text = format!(
             "# Joints in percent of the model's height: left of the middle of the body, up from the ground,\n\
              # forward of the centre. Without `forward` a joint sits in the middle of the body.\n\
-             # A missing `_r` joint mirrors its `_l` one. `doubt = \"why\"` marks a place you are not sure of.\n{}",
+             # A missing `_r` joint mirrors its `_l` one. `doubt = \"why\"` marks a place you are not sure of.\n{more}{}",
             toml::to_string(self)?
         );
         std::fs::write(path, text).with_context(|| format!("cannot write {}", path.display()))

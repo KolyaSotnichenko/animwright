@@ -16,9 +16,10 @@ pub const SPRITE_SCRIPT_NAME: &str = "animwright_sprites.py";
 const SETTINGS: &str = "animwright_sprites.json";
 const RESULT: &str = "imported_sprites.json";
 
-/// Prepares every sheet in the folder for Unreal. Returns the script and the sheets' names.
-pub fn add_sprite_import(folder: &Path, to: Option<&str>) -> Result<(PathBuf, Vec<String>)> {
-    let to = unreal_path(to.unwrap_or("/Game/Animwright/Sprites"))?;
+/// Prepares every sheet in the folder for Unreal. Returns the script, the sheets' names, and a note if `to`
+/// was read otherwise than it was given.
+pub fn add_sprite_import(folder: &Path, to: Option<&str>) -> Result<(PathBuf, Vec<String>, Option<String>)> {
+    let (to, note) = unreal_path(to.unwrap_or("/Game/Animwright/Sprites"))?;
     let sheets = sheets(folder)?;
     let write = |name: &str, bytes: &[u8]| {
         let path = folder.join(name);
@@ -27,7 +28,7 @@ pub fn add_sprite_import(folder: &Path, to: Option<&str>) -> Result<(PathBuf, Ve
     let settings = json!({"id": animwright_project::now(), "to": to, "sheets": sheets});
     write(SETTINGS, &serde_json::to_vec_pretty(&settings)?)?;
     write(SPRITE_SCRIPT_NAME, SCRIPT.as_bytes())?;
-    Ok((std::path::absolute(folder)?.join(SPRITE_SCRIPT_NAME), sheets))
+    Ok((std::path::absolute(folder)?.join(SPRITE_SCRIPT_NAME), sheets, note))
 }
 
 #[derive(Debug, Clone, Deserialize)]

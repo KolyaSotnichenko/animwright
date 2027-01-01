@@ -9,6 +9,7 @@ mod attach;
 pub mod biped;
 pub mod carry;
 pub mod check;
+pub mod clean;
 pub mod clip;
 pub mod creature;
 pub mod detail;

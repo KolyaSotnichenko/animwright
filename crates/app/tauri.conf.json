@@ -17,5 +17,5 @@
       "windows": { "installMode": "passive" }
     }
   },
-  "bundle": { "active": true, "targets": "all", "macOS": { "signingIdentity": "-" }, "icon": ["icons/icon.png", "icons/icon.icns", "icons/icon.ico"] }
+  "bundle": { "active": true, "targets": "all", "macOS": { "signingIdentity": "-" }, "windows": { "nsis": { "installerHooks": "./windows/hooks.nsh" } }, "icon": ["icons/icon.png", "icons/icon.icns", "icons/icon.ico"] }
 }

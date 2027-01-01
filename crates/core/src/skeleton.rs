@@ -12,7 +12,7 @@ use crate::{Error, Result, biped, creature, object};
 /// The model's nodes at rest, in glTF's space.
 pub(crate) struct Skeleton {
     pub parents: Vec<Option<usize>>,
-    /// Where each node is in the scene.
+    /// Where each node is in the scene. Joints are where the bind pose has them.
     pub rest: Vec<DMat4>,
     /// Turns, moves and sizes the file's scene into the space of `rest`.
     pub world: DMat4,
@@ -65,33 +65,8 @@ impl Skeleton {
                 parents[child.index()] = Some(node.index());
             }
         }
-        let own: Vec<DMat4> =
-            nodes.iter().map(|n| glam::Mat4::from_cols_array_2d(&n.transform().matrix()).as_dmat4()).collect();
-        let in_scene =
-            |i: usize| std::iter::successors(Some(i), |i| parents[*i]).fold(DMat4::IDENTITY, |m, i| own[i] * m);
-
-        // Joints take their place from the bind pose, because the nodes may be
-        // saved in the middle of an animation.
-        let mut bind: HashMap<usize, DMat4> = HashMap::new();
-        let mut skins = Vec::new();
-        for skin in document.skins() {
-            let reader = skin.reader(|buffer| (buffer.index() == 0).then_some(blob));
-            let joints: Vec<usize> = skin.joints().map(|j| j.index()).collect();
-            let inverse: Vec<DMat4> = match reader.read_inverse_bind_matrices() {
-                Some(all) => all.map(|m| glam::Mat4::from_cols_array_2d(&m).as_dmat4()).collect(),
-                None => joints.iter().map(|_| DMat4::IDENTITY).collect(),
-            };
-            let place = joints
-                .iter()
-                .zip(&inverse)
-                .find(|(j, _)| !std::iter::successors(parents[**j], |i| parents[*i]).any(|p| joints.contains(&p)))
-                .map_or(DMat4::IDENTITY, |(j, m)| upright(in_scene(*j) * *m));
-            let place = DMat4::from_scale(DVec3::splat(character.scale.unwrap_or(1.0))) * place;
-            for (joint, m) in joints.into_iter().zip(inverse) {
-                bind.entry(joint).or_insert(place * m.inverse());
-            }
-            skins.push(place);
-        }
+        let own = locals(document);
+        let (mut bind, mut skins) = bound(document, blob, &parents, &own, character.scale.unwrap_or(1.0));
         if bind.is_empty() {
             return Err(Error::Invalid("the model has no skeleton".into()));
         }
@@ -133,18 +108,6 @@ impl Skeleton {
         let found = Found::read(&known, &bones, &|b| names[&b].clone(), character, names.len())?;
         bones.extend(found.bones.iter().map(|(b, node)| (b.bone, *node)));
 
-        // Every node hangs from the joint above it, or stays where the scene has it.
-        let place = |bind: &HashMap<usize, DMat4>, node: usize| {
-            let mut m = DMat4::IDENTITY;
-            for i in std::iter::successors(Some(node), |i| parents[*i]) {
-                if let Some(b) = bind.get(&i) {
-                    return *b * m;
-                }
-                m = own[i] * m;
-            }
-            m
-        };
-
         let turn = DMat4::from_mat3(facing);
         let mut soles = f64::INFINITY;
         let mut top = f64::NEG_INFINITY;
@@ -157,7 +120,7 @@ impl Skeleton {
                 // A sword may hang lower than the feet, and what is outside the skeleton does not belong to the body.
                 None if known.line(node.index()).any(in_hand) => continue,
                 None if !known.line(node.index()).any(|i| joints.contains(&i)) => continue,
-                None => place(&bind, node.index()),
+                None => hung(&bind, &parents, &own, node.index()),
             };
             for primitive in mesh.primitives() {
                 let reader = primitive.reader(|buffer| (buffer.index() == 0).then_some(blob));
@@ -172,11 +135,23 @@ impl Skeleton {
         let fix = DMat4::from_translation(DVec3::NEG_Y * off) * turn;
         skins.iter_mut().for_each(|m| *m = fix * *m);
         bind.values_mut().for_each(|m| *m = fix * *m);
-        let rest = (0..nodes.len()).map(|i| place(&bind, i)).collect();
         let height = if soles.is_finite() { top - off } else { 0.0 };
         let world = fix * DMat4::from_scale(DVec3::splat(character.scale.unwrap_or(1.0)));
+        // What no joint carries is turned and sized like the rest of the model.
+        let rest = (0..nodes.len())
+            .map(|i| {
+                let carried = std::iter::successors(Some(i), |i| parents[*i]).any(|p| bind.contains_key(&p));
+                let place = hung(&bind, &parents, &own, i);
+                if carried { place } else { world * place }
+            })
+            .collect();
         let front = facing.transpose().z_axis;
         Ok(Self { rest, world, joints, skins, bones, missing, anatomy, object, height, parents, found, front })
+    }
+
+    /// Whether the node is a joint or hangs from one. What only holds the skeleton is neither.
+    pub fn carried(&self, node: usize) -> bool {
+        std::iter::successors(Some(node), |i| self.parents[*i]).any(|i| self.joints.contains(&i))
     }
 
     /// The bone that moves a node: its own, or that of the closest node above it.
@@ -193,6 +168,55 @@ impl Skeleton {
     pub fn role(&self, node: usize) -> Option<Bone> {
         self.bones.iter().find(|(_, i)| **i == node).map(|(b, _)| *b)
     }
+}
+
+/// Where each node is beside its parent, as the file has it.
+pub(crate) fn locals(document: &gltf::Document) -> Vec<DMat4> {
+    document.nodes().map(|n| glam::Mat4::from_cols_array_2d(&n.transform().matrix()).as_dmat4()).collect()
+}
+
+/// Where the bind pose has every joint, and where each skin places its vertices then.
+pub(crate) fn bound(
+    document: &gltf::Document,
+    blob: &[u8],
+    parents: &[Option<usize>],
+    own: &[DMat4],
+    scale: f64,
+) -> (HashMap<usize, DMat4>, Vec<DMat4>) {
+    let in_scene = |i: usize| std::iter::successors(Some(i), |i| parents[*i]).fold(DMat4::IDENTITY, |m, i| own[i] * m);
+    let mut bind: HashMap<usize, DMat4> = HashMap::new();
+    let mut skins = Vec::new();
+    for skin in document.skins() {
+        let reader = skin.reader(|buffer| (buffer.index() == 0).then_some(blob));
+        let joints: Vec<usize> = skin.joints().map(|j| j.index()).collect();
+        let inverse: Vec<DMat4> = match reader.read_inverse_bind_matrices() {
+            Some(all) => all.map(|m| glam::Mat4::from_cols_array_2d(&m).as_dmat4()).collect(),
+            None => joints.iter().map(|_| DMat4::IDENTITY).collect(),
+        };
+        let place = joints
+            .iter()
+            .zip(&inverse)
+            .find(|(j, _)| !std::iter::successors(parents[**j], |i| parents[*i]).any(|p| joints.contains(&p)))
+            .map_or(DMat4::IDENTITY, |(j, m)| upright(in_scene(*j) * *m));
+        let place = DMat4::from_scale(DVec3::splat(scale)) * place;
+        for (joint, m) in joints.into_iter().zip(inverse) {
+            bind.entry(joint).or_insert(place * m.inverse());
+        }
+        skins.push(place);
+    }
+    (bind, skins)
+}
+
+/// Every node hangs from the joint above it, or stays where the scene has it.
+pub(crate) fn hung(bind: &HashMap<usize, DMat4>, parents: &[Option<usize>], own: &[DMat4], node: usize) -> DMat4 {
+    let mut m = DMat4::IDENTITY;
+    for i in std::iter::successors(Some(node), |i| parents[*i]) {
+        if let Some(b) = bind.get(&i) {
+            return *b * m;
+        }
+        m = own[i] * m;
+    }
+    m
 }
 
 /// Keeps the size and the quarter turns of a placement. The rest of it is the pose

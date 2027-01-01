@@ -1,10 +1,11 @@
 // What was found wrong by hand: face names on objects, pictures and motion of FBX files, and what the
 // window says while it has not yet looked.
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { deflateSync, inflateSync } from 'node:zlib';
-import { REPO, scenario } from './lib.mjs';
+import { CLI, HERE, REPO, scenario } from './lib.mjs';
 
 // ---- Files ----
 
@@ -650,5 +651,74 @@ scenario('an FBX keeps the colours that it is seen in', (sandbox) => {
     await window.click('Animwright', 'header');
     await window.until('the launch screen', () => !document.querySelector('#first').hidden);
   }
+  await window.clean();
+});
+
+/**
+ * What a program that applies every node would see otherwise than one that follows the format: sizes
+ * on nodes, and transforms on or above a skinned mesh.
+ */
+function leftOver(glb) {
+  const { nodes, skins } = json(glb);
+  const joints = new Set(skins.flatMap((skin) => skin.joints));
+  const above = new Map(nodes.flatMap((node, i) => (node.children ?? []).map((child) => [child, i])));
+  const near = (values, wanted) => !values || values.every((v, k) => Math.abs(v - wanted[k]) < 1e-4);
+  return nodes.flatMap((node, i) => {
+    let under = i;
+    while (under !== undefined && !joints.has(under)) under = above.get(under);
+    const out = [];
+    if (node.matrix || !near(node.scale, [1, 1, 1])) out.push(`${node.name}: size`);
+    if (node.skin !== undefined && (above.has(i) || !near(node.translation, [0, 0, 0]) || !near(node.rotation, [0, 0, 0, 1]))) out.push(`${node.name}: skinned mesh with a transform`);
+    if (under === undefined && !near(node.rotation, [0, 0, 0, 1])) out.push(`${node.name}: turned above the skeleton`);
+    return out;
+  });
+}
+
+// fixtures/blender/make.py made them, as Blender writes an FBX with its default settings.
+scenario('an FBX from Blender comes in with one clean skeleton, its bones under their own names', (sandbox) => {
+  const files = join(HERE, 'fixtures/blender');
+  return { rig: join(files, 'rig.fbx'), wave: join(files, 'wave.fbx') };
+}, async (window, box, { rig, wave }) => {
+  await window.launchScreen();
+  await dropped(window, rig);
+  assert.equal(await window.run(() => document.querySelector('#model button.i[aria-label^="Person"]')?.getAttribute('aria-pressed')), 'true');
+  await created(window, 'rig');
+  const [file, character] = await window.runAsync(() => window.__TAURI__.core.invoke('character'));
+  assert.equal(character.scale, 0.01);
+
+  const kept = readFileSync(file);
+  assert.deepEqual(leftOver(kept), []);
+  const { nodes, skins } = json(kept);
+  const names = nodes.map((node) => node.name).filter(Boolean);
+  for (const name of ['root', 'hips', 'upperarm.l', 'lowerleg.r', 'Body', 'Legs']) assert.equal(names.filter((n) => n === name).length, 1, `${name} in ${names}`);
+  assert.equal(skins.length, 2);
+  assert.deepEqual(new Set(skins[0].joints), new Set(skins[1].joints));
+  // The head still nods in the file's own animation, on the bone of that name.
+  assert.ok(json(kept).animations[0].channels.some((c) => nodes[c.target.node].name === 'head'));
+  await window.until('its animation', () => [...document.querySelectorAll('#clips button')].some((b) => b.innerText.trim() === 'Nod'));
+
+  await window.drop(wave);
+  await window.until('the offer', () => !document.querySelector('#dialog').hidden && !!document.querySelector('#dialog-add'));
+  assert.match(await window.text('#dialog'), /Animations: wave/);
+  assert.doesNotMatch(await window.text('#dialog'), /turned to fit|does not have/);
+  await window.click('Add motion', '#dialog');
+  await window.until('the added motion', () => [...document.querySelectorAll('#clips button')].some((b) => b.innerText.trim() === 'wave'));
+  // The arm goes up as far as Blender turned it, and stays as long as it was.
+  const [, motion] = await window.runAsync(async () => {
+    const answer = await window.__TAURI__.core.invoke('clip', { id: 'own:wave', version: null });
+    return [answer.frames, answer.motion];
+  });
+  const furthest = Math.max(...JSON.stringify(motion).match(/-?\d+(\.\d+)?(e-?\d+)?/g).map((n) => Math.abs(Number(n))));
+  assert.ok(furthest < 3, `something is ${furthest} m away`);
+
+  // As an engine gets it.
+  const folder = join(file, '..');
+  writeFileSync(join(folder, 'stand.toml'), 'name = "stand"\nframes = 10\nfps = 30\n[[key]]\nframe = 0\n');
+  const out = join(box.root, 'unreal');
+  execFileSync(CLI, ['unreal', join(folder, 'character.toml'), out, join(folder, 'stand.toml'), '--drafts'], { env: box.env });
+  const { corners, model } = JSON.parse(readFileSync(join(out, 'animwright.json'), 'utf8'));
+  assert.deepEqual(leftOver(readFileSync(join(out, model))), []);
+  const tall = Math.abs(corners[1][2] - corners[0][2]);
+  assert.ok(tall > 190 && tall < 200, `the character is ${tall} cm tall in Unreal`);
   await window.clean();
 });

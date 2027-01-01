@@ -71,21 +71,19 @@ impl Exporter {
         let rig = Rig::from_glb(model, character)?;
         let added = add_bones(&mut json, &mut skeleton, &rig);
 
+        // Engines show a skeleton as it is written, sizes and turns above the joints included: Unreal
+        // applies even those of a skinned mesh's node, which the format says to pass over. So no node
+        // has a size, and what only holds the skeleton has no turn either.
+        let frames = crate::clean::frames(&skeleton.parents, &skeleton.rest, &skeleton.joints);
         let mut order: Vec<usize> = skeleton.joints.iter().copied().collect();
         let depth = |i: usize| std::iter::successors(Some(i), |i| skeleton.parents[*i]).count();
         order.sort_by_key(|i| depth(*i));
-        for &i in &order {
-            let above = skeleton.parents[i].map_or(DMat4::IDENTITY, |p| skeleton.rest[p]);
-            let (scale, turn, place) = (above.inverse() * skeleton.rest[i]).to_scale_rotation_translation();
-            let node =
-                json["nodes"][i].as_object_mut().ok_or_else(|| Error::Invalid("the model has no nodes".into()))?;
-            node.remove("matrix");
-            node.insert("translation".into(), json!(place.as_vec3().to_array()));
-            node.insert("rotation".into(), json!(turn.as_quat().normalize().to_array()));
-            node.insert("scale".into(), json!(scale.as_vec3().to_array()));
+        for (i, parent) in skeleton.parents.iter().enumerate() {
+            let above = parent.map_or(DMat4::IDENTITY, |p| frames[p]);
+            crate::clean::set_local(&mut json["nodes"][i], above.inverse() * frames[i])?;
         }
 
-        attach(&mut json, &mut blob, &document, &skeleton, &character.hide);
+        attach(&mut json, &mut blob, &document, &skeleton, &frames, &character.hide);
         for mesh in character.cloth.iter().filter_map(|c| c.mesh.as_ref()) {
             tie_mesh(&mut json, &mut blob, &skeleton, &rig, mesh)?;
         }
@@ -99,8 +97,8 @@ impl Exporter {
                 Joint {
                     node: new_place[&i],
                     parent: skeleton.parents[i].and_then(|p| order.iter().position(|o| *o == p)),
-                    above: skeleton.parents[i].map_or(DMat4::IDENTITY, |p| skeleton.rest[p]),
-                    rest: skeleton.rest[i],
+                    above: skeleton.parents[i].map_or(DMat4::IDENTITY, |p| frames[p]),
+                    rest: frames[i],
                     bone: skeleton.role(i),
                     follows: match character.kind {
                         Kind::Biped => helper(&plain(&name)),
@@ -521,7 +519,7 @@ fn drop_hidden(document: &mut Value, hide: &[String], skeleton: &Skeleton) -> BT
 }
 
 /// Removes meshes that no node shows and data that nothing reads.
-fn drop_unused(document: &mut Value, blob: &[u8]) -> Vec<u8> {
+pub(crate) fn drop_unused(document: &mut Value, blob: &[u8]) -> Vec<u8> {
     let used = |items: &mut Vec<Value>, field: &str| -> Vec<usize> {
         items.iter().filter_map(|n| n.get(field)?.as_u64()).map(|i| i as usize).collect()
     };
@@ -558,6 +556,15 @@ fn each_accessor(document: &mut Value, visit: &mut dyn FnMut(&mut Value)) {
     for skin in list(document, "skins") {
         if let Some(a) = skin.get_mut("inverseBindMatrices") {
             visit(a);
+        }
+    }
+    for animation in list(document, "animations") {
+        for sampler in animation["samplers"].as_array_mut().into_iter().flatten() {
+            for end in ["input", "output"] {
+                if let Some(a) = sampler.get_mut(end) {
+                    visit(a);
+                }
+            }
         }
     }
     for mesh in list(document, "meshes") {

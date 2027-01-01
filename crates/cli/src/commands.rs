@@ -56,6 +56,8 @@ animwright: check game animations written as text
                                                    make agents start this program and know the guide; all that are
                                                    found on this computer, or only the one named
   animwright disconnect <agent>                        undo that
+  animwright disconnect --all                          undo it for every agent that starts this program or one
+                                                   that is gone, as the uninstaller of the app does
   animwright mcp                                       serve the same to an agent over MCP
   animwright version                                   print the version
   animwright solve <character.toml> <clip.toml>        print bone positions as JSON
@@ -85,7 +87,7 @@ const USAGE: [Usage; 22] = [
     ("check", &["<character.toml>", "<clip.toml>"], None, "check <character.toml> <clip.toml>... [--json]"),
     ("connect", &[], Some(1), "connect [claude|codex|cursor|gemini|vscode]"),
     ("cut", &["<character.toml>", "<out-folder>"], Some(0), "cut <character.toml> <out-folder> [--height 256]"),
-    ("disconnect", &["<agent>"], Some(0), "disconnect <agent>"),
+    ("disconnect", &["<agent>"], Some(0), "disconnect <agent> | disconnect --all"),
     (
         "export",
         &["<godot|unity|glb>", "<character.toml>", "<out-folder>"],
@@ -211,6 +213,7 @@ fn run(mut args: Vec<String>) -> Result<bool> {
     };
     let (drafts, still_root) = (flag("--drafts"), flag("--no-root-motion"));
     let (guess, plain) = (flag("--guess"), flag("--plain"));
+    let all = flag("--all");
     let for_unreal = Options {
         to: option(&mut args, "--to")?,
         skeleton: option(&mut args, "--skeleton")?,
@@ -256,7 +259,10 @@ fn run(mut args: Vec<String>) -> Result<bool> {
     }
     let command = args.first().map(String::as_str);
     if let Some(command) = command {
-        counted(command, &paths)?;
+        // `disconnect --all` needs no agent.
+        if !(all && command == "disconnect" && paths.is_empty()) {
+            counted(command, &paths)?;
+        }
     }
     // These two count their steps, and the others that only answer or wait for an agent need no word.
     let silent = ["vary", "bind", "mcp", "guide", "help", "--help", "-h", "version"];
@@ -271,6 +277,8 @@ fn run(mut args: Vec<String>) -> Result<bool> {
         (Some("show"), [character, clip]) => show_window(character, Some(clip))?,
         (Some("connect"), []) => connect(None)?,
         (Some("connect"), [_]) => connect(Some(&args[1]))?,
+        (Some("disconnect"), []) => return disconnect_all(),
+        (Some("disconnect"), [_]) if all => bail!("`disconnect --all` takes no agent"),
         (Some("disconnect"), [_]) => computer()?.disconnect(Kind::named(&args[1])?)?,
         (Some("rig"), [character]) => println!("{}", work::describe(character)?),
         (Some("check"), [character, clips @ ..]) if !clips.is_empty() => {
@@ -344,6 +352,18 @@ fn connect(only: Option<&str>) -> Result<()> {
         println!("{} is connected. Start it again if it is open.", kind.name());
     }
     Ok(())
+}
+
+/// Whether nothing of Animwright had to stay in the settings of an agent.
+fn disconnect_all() -> Result<bool> {
+    let (done, left) = computer()?.disconnect_all(&std::env::current_exe()?);
+    for kind in done {
+        println!("{} is disconnected.", kind.name());
+    }
+    for (kind, problem) in &left {
+        eprintln!("error: {}: {problem}", kind.name());
+    }
+    Ok(left.is_empty())
 }
 
 fn option(args: &mut Vec<String>, name: &str) -> Result<Option<String>> {

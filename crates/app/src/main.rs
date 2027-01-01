@@ -446,7 +446,8 @@ async fn keep_model(app: AppHandle, request: tauri::ipc::Request<'_>) -> Answer<
         let folder = app.path().app_cache_dir()?;
         std::fs::create_dir_all(&folder)?;
         let path = folder.join("converted.glb");
-        std::fs::write(&path, bytes)?;
+        // An FBX comes with a size and a turn on the armature and on the meshes.
+        std::fs::write(&path, animwright_core::clean::clean(&bytes)?.unwrap_or(bytes))?;
         Ok(path)
     })
     .await
